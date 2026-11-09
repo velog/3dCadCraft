@@ -3384,6 +3384,77 @@ fn radial_prims(kind: DimKind, radial: super::annot::RadialLayout) -> Vec<Prim> 
     }
 }
 
+/// Linear Diametric: the line runs from the outline's arrowhead to the far
+/// end of the text, wherever the text is (spec 4.14).
+#[test]
+fn linear_diametric_runs_from_the_outline_to_the_text() {
+    use super::annot::{Placement, resolve};
+    let lines = dim_types_view();
+    let pl = Placement {
+        position: [0.0, 0.0],
+        scale: 1.0,
+        center: lines.center(),
+        breaks: lines.breaks,
+    };
+    let axis = pl.to_sheet([0.0, 0.0])[0];
+    let outline = pl.to_sheet([60.0, 0.0])[0];
+    let y = 200.0;
+    let span_at = |x: f64| {
+        let end = |edge: &str| PointRef {
+            view: 1,
+            edge: edge.into(),
+            role: PointRole::Start,
+            other: None,
+        };
+        let d = Dimension {
+            dim: DimKind::LinearDiameter,
+            a: end("M"),
+            b: Some(end("P")),
+            c: None,
+            text: [x, y],
+            precision: 2,
+            format: Default::default(),
+            shift: 0.0,
+            arrows: Default::default(),
+            radial: Default::default(),
+            hide_ext: [false; 2],
+        };
+        let view = |v: u32| (v == 1).then_some((pl, &lines));
+        let shown = match resolve(&AnnotationKind::Dimension(d), &view) {
+            Ok(s) => s,
+            Err(e) => panic!("{e:?}"),
+        };
+        close(
+            shown.value.unwrap_or(0.0),
+            120.0,
+            1e-9,
+            "twice the distance",
+        );
+        let mut range = (f64::MAX, f64::MIN);
+        for p in &shown.prims {
+            if let Prim::Line { a, b, .. } = p
+                && (a[1] - y).abs() < 1e-9
+                && (b[1] - y).abs() < 1e-9
+            {
+                range = (range.0.min(a[0].min(b[0])), range.1.max(a[0].max(b[0])));
+            }
+        }
+        range
+    };
+    // Past the outline: the line stays outside, on the text's side.
+    let (lo, hi) = span_at(outline + 30.0);
+    close(lo, outline, 1e-9, "starts on the outline");
+    assert!(hi > outline + 30.0);
+    // Between: it stops at the text, short of the axis.
+    let (lo, hi) = span_at(outline - 20.0);
+    close(hi, outline, 1e-9, "ends on the outline");
+    assert!(lo < outline - 20.0 && lo > axis);
+    // Past the axis: it crosses the axis up to the text.
+    let (lo, hi) = span_at(axis - 20.0);
+    close(hi, outline, 1e-9, "from the outline");
+    assert!(lo < axis - 20.0);
+}
+
 fn line_count(p: &[Prim]) -> usize {
     p.iter().filter(|x| matches!(x, Prim::Line { .. })).count()
 }

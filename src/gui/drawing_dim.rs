@@ -132,11 +132,11 @@ impl CadCraftApp {
                 if let Some(v) = check(ui, inside(0), "1st Arrowhead Inside") {
                     next.arrows[0] = side(v);
                 }
+                if let Some(v) = check(ui, inside(1), "2nd Arrowhead Inside") {
+                    next.arrows[1] = side(v);
+                }
+                ui.separator();
             }
-            if let Some(v) = check(ui, inside(1), "2nd Arrowhead Inside") {
-                next.arrows[1] = side(v);
-            }
-            ui.separator();
             if !one_end && let Some(v) = check(ui, dim.hide_ext[0], "Hide 1st Extension Line") {
                 next.hide_ext[0] = v;
             }

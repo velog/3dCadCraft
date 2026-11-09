@@ -968,7 +968,12 @@ impl Draw<'_> {
         let label = self.label(d, value, symbol);
         // The text slides along the line (`shift`); past an extension line
         // the dimension line runs on under it.
-        let mid = add(mul(add(la, lb), 0.5), mul(v, d.shift));
+        // A Linear Diametric's text stays where it was placed.
+        let mid = if on_axis {
+            add(t, mul(v, d.shift))
+        } else {
+            add(mul(add(la, lb), 0.5), mul(v, d.shift))
+        };
         let half = label.width * 0.5 + ds.gap;
         let s_mid = dot(sub(mid, la), v);
         let (mut s0, mut s1) = (0.0_f64, span);
@@ -987,22 +992,30 @@ impl Draw<'_> {
             ArrowSide::Outside => true,
         };
         let tail = ds.arrow_size + 2.0;
-        if out(0) || on_axis {
+        if out(0) {
             s0 = s0.min(-tail);
         }
         if out(1) {
             s1 = s1.max(span + tail);
         }
-        prims.push(line(add(la, mul(v, s0)), add(la, mul(v, s1))));
-        if span > 1e-9 {
-            let (d0, d1) = (
-                if out(0) { v } else { mul(v, -1.0) },
-                if out(1) { mul(v, -1.0) } else { v },
-            );
-            if !on_axis {
+        if on_axis {
+            // One arrowhead on the outline, coming from the text's side; the
+            // line ends at the far end of the text, wherever that is. The
+            // arrowhead options do not change it.
+            let towards = if s_mid < span { 1.0 } else { -1.0 };
+            let end = s_mid - towards * label.width * 0.5;
+            prims.push(line(lb, add(la, mul(v, end))));
+            self.arrow(&mut prims, lb, mul(v, towards));
+        } else {
+            prims.push(line(add(la, mul(v, s0)), add(la, mul(v, s1))));
+            if span > 1e-9 {
+                let (d0, d1) = (
+                    if out(0) { v } else { mul(v, -1.0) },
+                    if out(1) { mul(v, -1.0) } else { v },
+                );
                 self.arrow(&mut prims, la, d0);
+                self.arrow(&mut prims, lb, d1);
             }
-            self.arrow(&mut prims, lb, d1);
         }
         // Text above the line, readable from the bottom or the right (ISO),
         // or always horizontal (ANSI).
