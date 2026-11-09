@@ -2490,6 +2490,8 @@ fn drawing_r29_project() -> Project {
             shift: 0.0,
             c: None,
             arrows: Default::default(),
+            radial: Default::default(),
+            hide_ext: [false; 2],
             dim: DimKind::Horizontal,
             a: p("E1", PointRole::Start),
             b: Some(p("E1", PointRole::End)),
@@ -2626,6 +2628,8 @@ fn drawing_r38_project() -> Project {
             shift: 0.0,
             c: None,
             arrows: Default::default(),
+            radial: Default::default(),
+            hide_ext: [false; 2],
         }));
         d.add_annotation(AnnotationKind::Dimension(Dimension {
             dim: DimKind::Horizontal,
@@ -2640,6 +2644,8 @@ fn drawing_r38_project() -> Project {
             shift: 12.5,
             c: None,
             arrows: [ArrowSide::Outside, ArrowSide::Auto],
+            radial: Default::default(),
+            hide_ext: [false; 2],
         }));
     }
     project
@@ -2995,6 +3001,8 @@ fn drawing_r69_project() -> Project {
             format: Default::default(),
             shift: 0.0,
             arrows: Default::default(),
+            radial: Default::default(),
+            hide_ext: [false; 2],
         })
     };
     if let Some(DocumentData::Drawing(d)) = project.document_mut(id).map(|d| &mut d.data) {

@@ -1544,14 +1544,19 @@ impl CadCraftApp {
             if let Some(id) = self.drw.hover_ann {
                 self.drw.sel_ann = Some(id);
                 self.drw.sel = None;
-                // A symbol's right click goes on to the sheet's menu, which
-                // lists Edit Symbol / Edit Definition for it.
-                let symbol = self
+                // A symbol's or a dimension's right click goes on to the
+                // sheet's menu, which lists their commands.
+                let menu = self
                     .drawing()
                     .and_then(|d| d.sheet())
                     .and_then(|s| s.annotations.iter().find(|a| a.id == id))
-                    .is_some_and(|a| matches!(a.kind, AnnotationKind::Symbol(_)));
-                taken = !(symbol && response.secondary_clicked());
+                    .is_some_and(|a| {
+                        matches!(
+                            a.kind,
+                            AnnotationKind::Symbol(_) | AnnotationKind::Dimension(_)
+                        )
+                    });
+                taken = !(menu && response.secondary_clicked());
             } else {
                 self.drw.sel_ann = None;
             }
@@ -2052,6 +2057,8 @@ fn dimension_from(draft: &DimDraft, t: [f64; 2], views: &[ShownView]) -> Option<
         shift: 0.0,
         c,
         arrows: Default::default(),
+        radial: Default::default(),
+        hide_ext: [false; 2],
         dim,
         a,
         b,
@@ -2147,6 +2154,8 @@ fn dimension_from(draft: &DimDraft, t: [f64; 2], views: &[ShownView]) -> Option<
             shift: 0.0,
             c: None,
             arrows: Default::default(),
+            radial: Default::default(),
+            hide_ext: [false; 2],
             dim: if *full {
                 DimKind::Diameter
             } else {
@@ -2197,6 +2206,8 @@ fn dimension_from(draft: &DimDraft, t: [f64; 2], views: &[ShownView]) -> Option<
                             shift: 0.0,
                             c: None,
                             arrows: Default::default(),
+                            radial: Default::default(),
+                            hide_ext: [false; 2],
                             dim: DimKind::Angle,
                             a: pr(f, PointRole::Start),
                             b: Some(pr(s, PointRole::Start)),
@@ -2220,6 +2231,8 @@ fn dimension_from(draft: &DimDraft, t: [f64; 2], views: &[ShownView]) -> Option<
                 shift: 0.0,
                 c: None,
                 arrows: Default::default(),
+                radial: Default::default(),
+                hide_ext: [false; 2],
                 dim,
                 a: pr(f, PointRole::Start),
                 b: Some(pr(s, role)),
@@ -2241,6 +2254,8 @@ fn dimension_from(draft: &DimDraft, t: [f64; 2], views: &[ShownView]) -> Option<
                 shift: 0.0,
                 c: None,
                 arrows: Default::default(),
+                radial: Default::default(),
+                hide_ext: [false; 2],
                 dim: orient(pl.to_sheet(e.a), pl.to_sheet(e.b)),
                 a: pr(f, PointRole::Start),
                 b: Some(pr(f, PointRole::End)),
@@ -2257,6 +2272,8 @@ fn dimension_from(draft: &DimDraft, t: [f64; 2], views: &[ShownView]) -> Option<
                 shift: 0.0,
                 c: None,
                 arrows: Default::default(),
+                radial: Default::default(),
+                hide_ext: [false; 2],
                 dim: orient(f.at, s.at),
                 a: pr(f, *r1),
                 b: Some(pr(s, r2)),

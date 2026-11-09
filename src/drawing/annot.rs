@@ -245,6 +245,44 @@ pub struct Dimension {
     /// Arrowheads at the first and second end.
     #[serde(default, skip_serializing_if = "is_auto")]
     pub arrows: [ArrowSide; 2],
+    /// Diameter and radius: how the leader and arrowheads are laid out.
+    #[serde(default, skip_serializing_if = "RadialLayout::is_default")]
+    pub radial: RadialLayout,
+    /// The first and second extension line are hidden.
+    #[serde(default, skip_serializing_if = "no_hidden_ext")]
+    pub hide_ext: [bool; 2],
+}
+
+/// The layout of a diameter or radius dimension (Options of its menu).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RadialLayout {
+    /// Arrowheads Inside.
+    pub inside: bool,
+    /// Single Dimension Line (diameter): one arrowhead, the far side bare.
+    pub single: bool,
+    /// Leader from Center.
+    pub from_center: bool,
+}
+
+impl Default for RadialLayout {
+    fn default() -> Self {
+        Self {
+            inside: false,
+            single: true,
+            from_center: false,
+        }
+    }
+}
+
+impl RadialLayout {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+fn no_hidden_ext(h: &[bool; 2]) -> bool {
+    !h[0] && !h[1]
 }
 
 fn precision() -> u8 {
@@ -803,9 +841,7 @@ impl Draw<'_> {
                 }
                 let diameter = d.dim == DimKind::Diameter;
                 let rim = add(cs, mul(dir, rs));
-                // The leader runs from the far rim (diameter) or the centre
-                // (radius) to the text, with a short shoulder under the text.
-                let from = if diameter { add(cs, mul(dir, -rs)) } else { cs };
+                let far = add(cs, mul(dir, -rs));
                 let shoulder = if dir[0] >= 0.0 { 1.0 } else { -1.0 };
                 let symbol = match (diameter, ds.diameter_symbol) {
                     (true, true) => "Ø",
@@ -815,12 +851,35 @@ impl Draw<'_> {
                 let label = self.label(d, if diameter { 2.0 * r } else { r }, symbol);
                 let w = label.width;
                 let end = [t[0] + shoulder * w, t[1]];
-                prims.push(line(from, t));
-                prims.push(line(t, end));
-                self.arrow(&mut prims, rim, dir);
-                if diameter {
-                    self.arrow(&mut prims, add(cs, mul(dir, -rs)), mul(dir, -1.0));
+                let back = mul(dir, -1.0);
+                let opt = d.radial;
+                if len < rs {
+                    // The text inside the circle: arrowheads out to the rim.
+                    prims.push(line(if diameter { far } else { cs }, rim));
+                    self.arrow(&mut prims, rim, dir);
+                    if diameter {
+                        self.arrow(&mut prims, far, back);
+                    }
+                } else if diameter && !opt.single {
+                    if opt.inside {
+                        prims.push(line(far, t));
+                        self.arrow(&mut prims, rim, dir);
+                        self.arrow(&mut prims, far, back);
+                    } else {
+                        prims.push(line(rim, t));
+                        self.arrow(&mut prims, rim, back);
+                        prims.push(line(far, add(far, mul(back, ds.arrow_size + 2.0))));
+                        self.arrow(&mut prims, far, dir);
+                    }
+                } else {
+                    // A diameter's single line reaches inside only from the
+                    // centre; a radius's also with Arrowheads Inside.
+                    let to_center = opt.from_center || (!diameter && opt.inside);
+                    prims.push(line(if to_center { cs } else { rim }, t));
+                    let out = opt.inside && to_center;
+                    self.arrow(&mut prims, rim, if out { dir } else { back });
                 }
+                prims.push(line(t, end));
                 let text_at = [t[0] + shoulder * w * 0.5, t[1] + ds.gap.min(1.0)];
                 prims.extend(label.prims(text_at, 0.0));
                 return Ok(Shown {
@@ -882,7 +941,7 @@ impl Draw<'_> {
         let lb = add(pb, mul(n, dot(sub(t, pb), n)));
         // Extension lines (skipped when the point lies on the dimension line).
         for (k, (p, l)) in [(pa, la), (pb, lb)].into_iter().enumerate() {
-            if on_axis && k == 0 {
+            if (on_axis && k == 0) || d.hide_ext[k] {
                 continue;
             }
             let len = norm(sub(l, p));
@@ -999,8 +1058,11 @@ impl Draw<'_> {
         let c = g.vertex;
         let at = |a: f64| [c[0] + r * a.cos(), c[1] + r * a.sin()];
         // Extension lines from an edge's far end out to the arc.
-        for (dir, reach) in [(g.a0, g.reach[0]), (g.a0 + g.sweep, g.reach[1])] {
-            if reach + ds.origin_offset < r {
+        for (k, (dir, reach)) in [(g.a0, g.reach[0]), (g.a0 + g.sweep, g.reach[1])]
+            .into_iter()
+            .enumerate()
+        {
+            if reach + ds.origin_offset < r && !d.hide_ext[k] {
                 let u = [dir.cos(), dir.sin()];
                 prims.push(line(
                     add(c, mul(u, reach + ds.origin_offset)),
@@ -1008,19 +1070,27 @@ impl Draw<'_> {
                 ));
             }
         }
+        // An arrowhead outside the arc gets a tail past its end.
+        let s = g.sweep.signum();
+        let outside = |k: usize| d.arrows[k] == ArrowSide::Outside;
+        let tail = (ds.arrow_size + 2.0) / r.max(1e-9) * s;
+        let start = g.a0 - if outside(0) { tail } else { 0.0 };
+        let stop = g.a0 + g.sweep + if outside(1) { tail } else { 0.0 };
         let n = 48;
         let pts: Vec<[f64; 2]> = (0..=n)
-            .map(|k| at(g.a0 + g.sweep * k as f64 / n as f64))
+            .map(|k| at(start + (stop - start) * k as f64 / n as f64))
             .collect();
         for w in pts.windows(2) {
             prims.push(line(w[0], w[1]));
         }
-        // Arrowheads along the arc's tangent, pointing out of it.
-        let s = g.sweep.signum();
+        // Arrowheads along the arc's tangent, pointing out of it (inside)
+        // or into it (outside).
         let t0 = g.a0;
         let t1 = g.a0 + g.sweep;
-        self.arrow(&mut prims, at(t0), [s * t0.sin(), -s * t0.cos()]);
-        self.arrow(&mut prims, at(t1), [-s * t1.sin(), s * t1.cos()]);
+        let flip = |k: usize| if outside(k) { -1.0 } else { 1.0 };
+        let (f0, f1) = (flip(0), flip(1));
+        self.arrow(&mut prims, at(t0), [f0 * s * t0.sin(), -f0 * s * t0.cos()]);
+        self.arrow(&mut prims, at(t1), [-f1 * s * t1.sin(), f1 * s * t1.cos()]);
         // The value in degrees, the angular precision.
         let mut st = ds.clone();
         st.precision = ds.angular_precision;
@@ -1461,6 +1531,8 @@ pub fn set_members<'a>(
             shift: 0.0,
             c: None,
             arrows: Default::default(),
+            radial: Default::default(),
+            hide_ext: [false; 2],
             dim: if ax == 0 {
                 DimKind::Horizontal
             } else {

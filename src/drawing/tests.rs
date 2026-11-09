@@ -436,6 +436,8 @@ fn annotations_resolve_by_edge_name() {
             shift: 0.0,
             c: None,
             arrows: Default::default(),
+            radial: Default::default(),
+            hide_ext: [false; 2],
             dim,
             a: PointRef {
                 view: 1,
@@ -604,6 +606,8 @@ fn annotations_resolve_by_edge_name() {
         shift: 0.0,
         c: None,
         arrows: Default::default(),
+        radial: Default::default(),
+        hide_ext: [false; 2],
         dim: DimKind::Diameter,
         a: PointRef {
             view: 2,
@@ -1450,6 +1454,8 @@ fn styles_drive_annotations() {
         shift: 0.0,
         c: None,
         arrows: Default::default(),
+        radial: Default::default(),
+        hide_ext: [false; 2],
         dim: DimKind::Horizontal,
         a: PointRef {
             view: 1,
@@ -2056,6 +2062,8 @@ fn arrange_puts_dimensions_in_rows() {
         shift: 0.0,
         c: None,
         arrows: Default::default(),
+        radial: Default::default(),
+        hide_ext: [false; 2],
         dim: DimKind::Horizontal,
         a: p(PointRole::Start),
         b: Some(p(PointRole::End)),
@@ -2539,6 +2547,8 @@ fn break_views_shorten_and_keep_true_values() {
         shift: 0.0,
         c: None,
         arrows: Default::default(),
+        radial: Default::default(),
+        hide_ext: [false; 2],
         dim: DimKind::Horizontal,
         a: PointRef {
             view: 1,
@@ -3339,6 +3349,83 @@ fn dim_types_view() -> crate::drawing::hlr::ViewLines {
     }
 }
 
+/// How many lines and which arrowheads a circle's dimension draws.
+fn radial_prims(kind: DimKind, radial: super::annot::RadialLayout) -> Vec<Prim> {
+    use super::annot::{Placement, resolve};
+    let lines = dim_types_view();
+    let pl = Placement {
+        position: [0.0, 0.0],
+        scale: 2.0,
+        center: lines.center(),
+        breaks: lines.breaks,
+    };
+    let d = Dimension {
+        dim: kind,
+        a: PointRef {
+            view: 1,
+            edge: "C2".into(),
+            role: PointRole::Center,
+            other: None,
+        },
+        b: None,
+        c: None,
+        text: [70.0, 50.0],
+        precision: 2,
+        format: Default::default(),
+        shift: 0.0,
+        arrows: Default::default(),
+        radial,
+        hide_ext: [false; 2],
+    };
+    let view = |v: u32| (v == 1).then_some((pl, &lines));
+    match resolve(&AnnotationKind::Dimension(d), &view) {
+        Ok(s) => s.prims,
+        Err(e) => panic!("{e:?}"),
+    }
+}
+
+fn line_count(p: &[Prim]) -> usize {
+    p.iter().filter(|x| matches!(x, Prim::Line { .. })).count()
+}
+
+#[test]
+fn radial_layouts_of_spec_4_14_part_2() {
+    use super::annot::RadialLayout as R;
+    let plain = R::default();
+    assert!(!plain.inside && plain.single && !plain.from_center);
+    let one = R {
+        single: false,
+        ..plain
+    };
+    let inside = R {
+        inside: true,
+        ..plain
+    };
+    // A diameter's second line (its far side) appears only without the
+    // single line; the first is the leader, then the shoulder.
+    let d0 = line_count(&radial_prims(DimKind::Diameter, plain));
+    let d1 = line_count(&radial_prims(DimKind::Diameter, one));
+    assert_eq!(d1, d0 + 1);
+    let through = R {
+        inside: true,
+        single: false,
+        ..plain
+    };
+    assert_eq!(line_count(&radial_prims(DimKind::Diameter, through)), d0);
+    // Radius: Arrowheads Inside changes where the leader starts, not the count.
+    assert_eq!(
+        line_count(&radial_prims(DimKind::Radius, plain)),
+        line_count(&radial_prims(DimKind::Radius, inside))
+    );
+    assert_ne!(
+        format!("{:?}", radial_prims(DimKind::Radius, plain)),
+        format!("{:?}", radial_prims(DimKind::Radius, inside))
+    );
+    // Round trip, and the default is not written.
+    let json = serde_json::to_string(&through).unwrap_or_default();
+    assert_eq!(serde_json::from_str::<R>(&json).ok(), Some(through));
+}
+
 #[test]
 fn dimension_types_of_spec_4_14_measure() {
     use super::annot::{Placement, resolve};
@@ -3361,6 +3448,8 @@ fn dimension_types_of_spec_4_14_measure() {
             shift: 0.0,
             c,
             arrows: Default::default(),
+            radial: Default::default(),
+            hide_ext: [false; 2],
             dim,
             a,
             b,

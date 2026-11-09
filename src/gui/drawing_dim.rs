@@ -34,6 +34,143 @@ const SYMBOLS: [&str; 6] = ["Ø", "R", "±", "°", "SØ", "SR"];
 
 impl CadCraftApp {
     /// Double-click on a dimension.
+    /// The right-click menu of the selected dimension (spec 4.14 §3.5);
+    /// `false` when the selection is no dimension.
+    pub(super) fn dimension_menu_items(
+        &mut self,
+        ui: &mut egui::Ui,
+        views: &[super::drawing::ShownView],
+    ) -> bool {
+        use crate::drawing::DimKind;
+        use crate::drawing::annot::{self, ArrowSide};
+        let Some((id, dim)) = self.drw.sel_ann.and_then(|id| {
+            let a = self
+                .drawing()?
+                .sheet()?
+                .annotations
+                .iter()
+                .find(|a| a.id == id)?;
+            match &a.kind {
+                AnnotationKind::Dimension(d) => Some((id, d.clone())),
+                _ => None,
+            }
+        }) else {
+            return false;
+        };
+        if ui.button("Edit...").clicked() {
+            self.open_dim_edit(id);
+            ui.close();
+        }
+        let mut next = dim.clone();
+        let mut changed = false;
+        let kinds = super::drawing::dimension_kinds(dim.dim);
+        if kinds.len() > 1 {
+            ui.menu_button("Dimension Type", |ui| {
+                for (k, name) in kinds {
+                    if ui.radio(dim.dim == *k, *name).clicked() {
+                        next.dim = *k;
+                        changed = dim.dim != *k;
+                        ui.close();
+                    }
+                }
+            });
+        }
+        // Whether each end's arrowhead is inside now.
+        let map = super::drawing_annot::lookup(views);
+        let view = |vid: u32| map.get(&vid).copied();
+        let ds = &self.drw.look.dim;
+        let room = annot::linear_ends(&dim, &view).is_none_or(|(la, lb, _)| {
+            (lb[0] - la[0]).hypot(lb[1] - la[1]) >= 2.0 * ds.arrow_size + 1.0
+        });
+        let inside = |k: usize| match dim.arrows[k] {
+            ArrowSide::Auto => room,
+            ArrowSide::Inside => true,
+            ArrowSide::Outside => false,
+        };
+        let side = |on: bool| {
+            if on {
+                ArrowSide::Inside
+            } else {
+                ArrowSide::Outside
+            }
+        };
+        let round = matches!(dim.dim, DimKind::Diameter | DimKind::Radius);
+        let one_end = dim.dim == DimKind::LinearDiameter;
+        ui.menu_button("Options", |ui| {
+            let mut check = |ui: &mut egui::Ui, on: bool, label: &str| {
+                let mut v = on;
+                let hit = ui.checkbox(&mut v, label).changed();
+                if hit {
+                    changed = true;
+                    ui.close();
+                }
+                hit.then_some(v)
+            };
+            if round {
+                let r = dim.radial;
+                if let Some(v) = check(ui, r.inside, "Arrowheads Inside") {
+                    next.radial.inside = v;
+                }
+                if dim.dim == DimKind::Diameter
+                    && let Some(v) = check(ui, r.single, "Single Dimension Line")
+                {
+                    next.radial.single = v;
+                }
+                if let Some(v) = check(ui, r.from_center, "Leader from Center") {
+                    next.radial.from_center = v;
+                }
+                if dim.dim == DimKind::Radius {
+                    ui.add_enabled(false, egui::Checkbox::new(&mut false, "Jogged"))
+                        .on_disabled_hover_text("Planned: spec 4.14 §3.6");
+                }
+                return;
+            }
+            if !one_end {
+                if let Some(v) = check(ui, inside(0) && inside(1), "Arrowheads Inside") {
+                    next.arrows = [side(v), side(v)];
+                }
+                if let Some(v) = check(ui, inside(0), "1st Arrowhead Inside") {
+                    next.arrows[0] = side(v);
+                }
+            }
+            if let Some(v) = check(ui, inside(1), "2nd Arrowhead Inside") {
+                next.arrows[1] = side(v);
+            }
+            ui.separator();
+            if !one_end && let Some(v) = check(ui, dim.hide_ext[0], "Hide 1st Extension Line") {
+                next.hide_ext[0] = v;
+            }
+            if let Some(v) = check(ui, dim.hide_ext[1], "Hide 2nd Extension Line") {
+                next.hide_ext[1] = v;
+            }
+            let any = dim.hide_ext[0] || dim.hide_ext[1];
+            if ui
+                .add_enabled(any, egui::Button::new("Show All Extension Lines"))
+                .clicked()
+            {
+                next.hide_ext = [false; 2];
+                changed = true;
+                ui.close();
+            }
+        });
+        ui.separator();
+        if ui.button("Delete").clicked() {
+            self.delete_annotation(id);
+            ui.close();
+        }
+        if changed {
+            self.edit_drawing("Edit Dimension", move |d| {
+                if let Some(x) = d
+                    .sheet_mut()
+                    .and_then(|s| s.annotations.iter_mut().find(|a| a.id == id))
+                {
+                    x.kind = AnnotationKind::Dimension(next);
+                }
+            });
+        }
+        true
+    }
+
     pub(super) fn open_dim_edit(&mut self, id: u32) {
         let Some(fmt) = self.drawing().and_then(|d| {
             d.sheet()?
