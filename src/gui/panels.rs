@@ -27,6 +27,8 @@ enum BrowserCmd {
     Visible3d(usize, bool),
     Finish,
     Redefine(usize),
+    /// Sketch Doctor on sketch i (spec 1.9a).
+    Doctor(usize),
     LookAt(usize),
     SetVisible(usize, bool),
     Delete(usize),
@@ -504,6 +506,7 @@ impl CadCraftApp {
             BrowserCmd::Delete3d(k) => self.delete_sketch3d(k),
             BrowserCmd::Visible3d(k, on) => self.show_sketch3d(k, on),
             BrowserCmd::Finish => self.finish_sketch(),
+            BrowserCmd::Doctor(i) => self.sketch_doctor_on(i),
             BrowserCmd::Redefine(i) => {
                 self.finish_sketch();
                 self.selection = Selection::Sketch(i);
@@ -1405,6 +1408,7 @@ Adaptive: {ADAPTIVE_SKETCH_TIP}"
                     item("Unshare", BrowserCmd::Share(i, false));
                 }
                 item("Redefine", BrowserCmd::Redefine(i));
+                item("Sketch Doctor", BrowserCmd::Doctor(i));
                 if linked {
                     item("Break Link", BrowserCmd::BreakContext(i));
                 }
@@ -1540,6 +1544,10 @@ Adaptive: {ADAPTIVE_SKETCH_TIP}"
         }
         if self.editing.is_some() && self.dxf_draft.is_some() {
             self.insert_dxf_panel(ui);
+            return;
+        }
+        if self.editing.is_some() && self.doctor.is_some() {
+            self.sketch_doctor_panel(ui);
             return;
         }
         if self.editing.is_some() && self.tools.pattern_dialog.is_some() {
@@ -5281,6 +5289,22 @@ Adaptive: {ADAPTIVE_SKETCH_TIP}"
                                 self.sketch_color(),
                                 format!("{name}: {}", self.sketch_state_text()),
                             );
+                            if let Some(note) = self.no_profile_note() {
+                                ui.separator();
+                                if ui
+                                    .add(
+                                        egui::Label::new(
+                                            RichText::new(super::i18n::tr(&note))
+                                                .color(super::theme::tokens().warning),
+                                        )
+                                        .sense(egui::Sense::click()),
+                                    )
+                                    .on_hover_text("Click: Sketch Doctor finds what keeps the outline open (SD)")
+                                    .clicked()
+                                {
+                                    self.sketch_doctor_start();
+                                }
+                            }
                             ui.separator();
                             let mode = if self.tools.construction {
                                 " [construction]"
@@ -5450,6 +5474,23 @@ Adaptive: {ADAPTIVE_SKETCH_TIP}"
                     }
                     });
                     ui.separator();
+                    // A profile command's message about an open sketch: the way to repair it.
+                    let offer = self.doctor_offer.clone().filter(|(_, m)| {
+                        matches!(&self.file_status, Some(Ok(x)) | Some(Err(x)) if x == m)
+                    });
+                    if let Some((i, _)) = offer {
+                        if super::icons::menu_item(ui, Some(Icon::SketchDoctor), "Sketch Doctor", true)
+                            .on_hover_text("Open the sketch and diagnose it (SD)")
+                            .clicked()
+                        {
+                            self.cancel_extrude();
+                            self.file_status = None;
+                            self.doctor_offer = None;
+                            self.sketch_doctor_on(i);
+                        }
+                    } else if self.doctor_offer.is_some() {
+                        self.doctor_offer = None;
+                    }
                     match &self.file_status {
                         Some(Err(e)) => {
                             ui.colored_label(super::theme::tokens().error, e);
@@ -5777,6 +5818,8 @@ Adaptive: {ADAPTIVE_SKETCH_TIP}"
                     "Ctrl + right click: the constraints in a ring",
                 )
                 .on_hover_text("As in Inventor's marking menu; off: a column at the cursor");
+                ui.checkbox(&mut self.show_open_ends, "Mark open ends while sketching")
+                    .on_hover_text("A small square on every end of a curve that meets no other curve (construction and projected curves left out); Sketch Doctor repairs them");
                 ui.label(RichText::new("Constraint Settings — Inference").strong());
                 let k = &mut self.tools.inference;
                 ui.checkbox(&mut k.infer, "Infer constraints")

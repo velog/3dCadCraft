@@ -170,6 +170,8 @@ pub enum AppCmd {
     ExportFace,
     /// Sketch › Insert AutoCAD File: a DXF drawing into the open sketch.
     InsertDxf,
+    /// Sketch Doctor: diagnose and repair the open sketch (spec 1.9a).
+    SketchDoctor,
     /// Help (F1): the spec of what the user is doing.
     Help,
     /// Help → Save Diagnostics.
@@ -1281,6 +1283,13 @@ pub static COMMANDS: &[Command] = &[
         .env(SKETCH)
         .tip("A DXF drawing into the sketch: choose its layers and unit; ends that meet are joined into profiles")
         .spec("1.11a-insert-dxf.md"),
+    c("sketch.doctor", "Sketch Doctor", "Доктор на скицата", Icon::SketchDoctor)
+        .alias(&["SD"])
+        .run(Action::App(AppCmd::SketchDoctor))
+        .at(&[S_CONSTRAIN])
+        .env(SKETCH)
+        .tip("Diagnose the sketch: open ends, gaps, open loops, duplicate and overlapping curves, tiny curves, self-intersections, missing coincident and redundant constraints; repair them one by one or all safe ones at once")
+        .spec("1.9a-sketch-doctor.md"),
     t("sketch.select", Tool::Select, "Select", "Избор", Icon::Select)
         .key("Esc")
         .bound()

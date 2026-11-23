@@ -152,6 +152,7 @@ finds every command by its alias too):
 
 - 3D Model: CO Coil, RI Rib, CMB Combine, SPL Split, UCS UCS, BX Box, CY Cylinder, SPE Sphere, TOR Torus.
 - Sketch, Insert: IAF Insert AutoCAD File (a DXF drawing into the open sketch: layers, unit, joined ends).
+- Sketch, Constrain: SD Sketch Doctor (diagnose and repair the open sketch: gaps, open loops, dangling and duplicate curves, tiny curves, self-intersections, missing coincident and redundant constraints; Fix All Safe). Also in the sketch's browser menu and the view's right-click menu while sketching; open ends are marked with small squares (Application Options › Sketch) and the status bar says "No closed profile" (click: Sketch Doctor).
 - Sketch, Format: CPT Center Point converts the selected points (Shift + click, or a box takes points on no curve too).
 - Sketch: TC Tangent Circle, AC Center Point Arc, RC / RCT Two / Three Point Center Rectangle, SL / SLO / SLC
   Center to Center / Overall / Center Point Slot, SLA / SLR Three Point / Center Point Arc Slot, SPV Control

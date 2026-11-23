@@ -623,7 +623,7 @@ impl Sketch {
     }
 
     /// The normal curves split at every crossing / touching point.
-    fn profile_pieces(&self) -> Vec<(EntityId, ProfileCurve)> {
+    pub(super) fn profile_pieces(&self) -> Vec<(EntityId, ProfileCurve)> {
         let curves: Vec<(EntityId, &Entity)> = self
             .entities()
             // Centerlines are profile geometry too (Inventor): a half

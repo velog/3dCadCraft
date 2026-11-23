@@ -271,6 +271,8 @@ pub enum Icon {
     ExportIges,
     /// Insert AutoCAD File: a drawing sheet coming into the sketch.
     InsertDxf,
+    /// Sketch Doctor: an outline with a gap and a medical cross.
+    SketchDoctor,
     /// Export 3MF: a printed part on its build plate, out of the file.
     Export3mf,
     Drawing,
@@ -2548,6 +2550,15 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, k: &Palette) {
             p.line(&[(12.0, 6.0), (12.0, 11.5)], hot);
             p.head((12.0, 12.8), (0.0, 1.0), hot);
             p.line(&[(2.0, 14.5), (15.0, 14.5)], ink);
+        }
+        SketchDoctor => {
+            // A sketch outline left open at one corner, its open ends marked, and a cross.
+            p.line(&[(6.5, 14.5), (1.5, 14.5), (1.5, 5.0), (5.0, 5.0)], ink);
+            p.line(&[(9.0, 14.5), (11.0, 14.5), (11.0, 11.0)], ink);
+            p.circle(6.5, 14.5, 0.9, hot);
+            p.circle(9.0, 14.5, 0.9, hot);
+            p.line(&[(12.0, 1.5), (12.0, 8.5)], acc);
+            p.line(&[(8.5, 5.0), (15.5, 5.0)], acc);
         }
         Export3mf => {
             // A part standing on the build plate, layer lines on it, the arrow out.

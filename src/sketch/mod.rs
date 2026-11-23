@@ -36,6 +36,7 @@
 mod constraint;
 mod corner;
 mod dimparam;
+mod doctor;
 mod modify;
 mod pattern;
 mod profile;
@@ -54,6 +55,7 @@ pub fn wrap_angle_pub(a: Real) -> Real {
 }
 pub use corner::ChamferKind;
 pub use dimparam::{DimDisplay, DimParam, EvalSize, TolKind, Tolerance};
+pub use doctor::{DoctorOptions, Problem, ProblemKind, Treatment};
 pub use pattern::{InstanceOffset, PatternDirection, PatternInstance, PatternKind, SketchPattern};
 pub use profile::{ProfileCurve, ProfileEdge, ProfileLoop, Region, merge_regions};
 pub use shapes::Shape;

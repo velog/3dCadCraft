@@ -171,6 +171,8 @@ Compared with Inventor's help (Line, Circle, Arc, Rectangle, Slot, Polygon, Spli
 
 **Project Geometry, 2026-10-27:** vertices, faces (all loops), chains of edges that close, Shift construction for model edges, circles in tilted sketches as splines, Project Cut Edges, Project Flat Pattern (waiting for a visual check).
 
+**Sketch Doctor (1.9a), 2026-11-23:** diagnosis of open ends, gaps, ends short of a curve, open loops, dangling / overshooting / stray curves, duplicate and overlapping curves, tiny curves, self-intersections, missing coincident and redundant / conflicting constraints, with one-step treatments and Fix All Safe; open-end markers, the "No closed profile" note, Extrude / Revolve offer it (checked in the app on an imported DXF with gaps; overlaps, tiny curves, self-intersections and constraint rows by unit tests only).
+
 **To do in Level 1:** Project Geometry — true ellipses, References node in the browser; Ellipse, Text.
 
 ### Step 2.5 — Extrude (New Solid) ✅

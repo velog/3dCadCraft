@@ -133,7 +133,8 @@ impl CadCraftApp {
             && (self.tools.pattern_dialog.is_some()
                 || self.tools.has_dialog()
                 || self.tools.edit_pattern.is_some());
-        let open: [(bool, &'static str); 35] = [
+        let open: [(bool, &'static str); 36] = [
+            (self.doctor.is_some(), "Sketch Doctor"),
             (self.fa_tool_open(), "Frame Analysis"),
             (self.text_draft.is_some(), "Text"),
             (self.dxf_draft.is_some(), "Insert AutoCAD File"),

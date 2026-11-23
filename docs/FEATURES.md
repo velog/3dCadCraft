@@ -545,6 +545,8 @@ Triangulation with holes (`kernel::triangulate_with_holes`) connects every hole 
 
 **Inventor equivalent.** The Profile selection in Extrude/Revolve.
 
+**Sketch Doctor** ([spec/1.9a](spec/1.9a-sketch-doctor.md), `SD`) 🟡 2026-11-23: diagnoses the open sketch (open ends, gaps with their size, ends short of a curve, open loops, dangling and overshooting curves, duplicate and overlapping curves, tiny curves, self-intersecting loops and splines, missing coincident constraints, redundant and conflicting constraints) and repairs each problem in one Undo step (Close Gap, Close Loop with a Line, Put End on Curve, Extend, Trim, Delete, Delete and Join Ends, Delete Constraint), or every safe one at once (Fix All Safe); open-end markers and a "No closed profile" note while sketching; Extrude / Revolve on such a sketch say why and offer it.
+
 ## 1.10 3D sketch — 🟡 · L
 
 Lines, splines and helices directly in space, plus intersection of surfaces and projection onto faces. Used for paths (sweep, tubes, frames).
