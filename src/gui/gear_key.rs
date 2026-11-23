@@ -16,6 +16,7 @@ use crate::design::gear::{
 };
 use crate::design::gear_model as gear_parts;
 use crate::design::key::{self, Ends};
+use crate::design::record::{ResultRow, Status};
 use crate::design::{bearing, spring};
 use crate::document::{AssemblyDocument, DocumentData, DocumentId};
 use crate::kernel::{Point3, Transform3, Vector3};
@@ -48,78 +49,28 @@ pub(super) fn is_spring(d: &PartDialog) -> bool {
     )
 }
 
-/// Result rows `label: value`, each with its explanation on hover (formula,
-/// and `nums`' entry for it: the formula with the numbers).
-fn rows(ui: &mut egui::Ui, generator: &str, rows: &[(String, String)], nums: &[(&str, String)]) {
-    ui.vertical(|ui| {
-        for (a, b) in rows {
-            result_row(
-                ui,
-                generator,
-                a,
-                egui::RichText::new(format!("{a}: {b}")),
-                nums,
-            );
-        }
-    });
-}
-
-/// One result line `text` whose label is `label`, explained on hover.
+/// One result line `text` whose label is `label`, explained on hover (its
+/// formula, then `numbers`: the formula with the numbers).
 fn result_row(
     ui: &mut egui::Ui,
     generator: &str,
     label: &str,
     text: RichText,
-    nums: &[(&str, String)],
+    numbers: Option<&str>,
 ) {
     let key = result_key(generator, label);
-    let n = nums
-        .iter()
-        .find(|(k, _)| *k == key)
-        .map(|(_, v)| v.as_str());
-    record(text.text(), n);
     let r = ui.add(egui::Label::new(text).sense(egui::Sense::click()));
-    super::explain::result_hover(r, generator, key, n);
-}
-
-/// One result line of a report: its text and the formula with the numbers.
-type ReportLine = (String, Option<String>);
-
-thread_local! {
-    /// The result lines drawn while a Calculation Report records (text,
-    /// formula with the numbers).
-    static RECORD: std::cell::RefCell<Option<Vec<ReportLine>>> =
-        const { std::cell::RefCell::new(None) };
-    /// The open Calculation Report: its title and the generator's panel
-    /// filled from the component's stored input.
-    static REPORT: std::cell::RefCell<Option<(String, PartDialog)>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-fn record(text: &str, numbers: Option<&str>) {
-    RECORD.with(|r| {
-        if let Some(v) = r.borrow_mut().as_mut() {
-            v.push((text.to_owned(), numbers.map(str::to_owned)));
-        }
-    });
-}
-
-/// A warning line of the results (recorded for the report too).
-fn warning(ui: &mut egui::Ui, text: String) {
-    record(&text, None);
-    ui.colored_label(super::theme::tokens().warning, text);
-}
-
-fn html_escape(t: &str) -> String {
-    t.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
+    if crate::design::explain::result(generator, key).is_some() {
+        super::explain::result_hover(r, generator, key, numbers);
+    } else if let Some(n) = numbers {
+        r.on_hover_text(n);
+    }
 }
 
 /// A stored value as text.
-fn value_text(d: &PartDialog, v: &crate::design::ElementValue) -> String {
+pub(super) fn value_text(d: &PartDialog, v: &crate::design::ElementValue) -> String {
     match (v.num, v.index, v.check) {
-        (Some(n), ..) => format!("{n}"),
+        (Some(n), ..) => num(n),
         (_, Some(i), _) => d.choice_text(v.tab, &v.label, i),
         (.., Some(c)) => {
             if c {
@@ -130,55 +81,6 @@ fn value_text(d: &PartDialog, v: &crate::design::ElementValue) -> String {
         }
         _ => String::new(),
     }
-}
-
-/// The Calculation Report as an HTML page: the inputs with their symbols and
-/// units, the results with each formula and its numbers, the method, the
-/// formulas and their sources (`design::explain`).
-fn report_html(title: &str, d: &PartDialog, lines: &[(String, Option<String>)]) -> String {
-    use crate::design::explain;
-    let g = super::explain::generator_of(d).unwrap_or("");
-    let mut h = String::new();
-    h.push_str("<!doctype html><html><head><meta charset=\"utf-8\"><title>");
-    h.push_str(&html_escape(title));
-    h.push_str("</title><style>body{font-family:sans-serif;margin:2em;max-width:60em}td,th{padding:2px 8px;text-align:left;vertical-align:top}code{white-space:pre-wrap}</style></head><body>");
-    h.push_str(&format!(
-        "<h1>{}</h1><p>{}</p>",
-        html_escape(title),
-        html_escape(explain::method(g))
-    ));
-    h.push_str("<h2>Inputs</h2><table><tr><th>Value</th><th>Symbol</th><th></th></tr>");
-    for v in d.values() {
-        let e = explain::input(g, &v.label);
-        h.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td>{} {}</td></tr>",
-            html_escape(&v.label),
-            html_escape(e.map_or("", |e| e.symbol)),
-            html_escape(&value_text(d, &v)),
-            html_escape(e.map_or("", |e| e.unit)),
-        ));
-    }
-    h.push_str("</table><h2>Results</h2><table>");
-    for (t, n) in lines {
-        h.push_str(&format!(
-            "<tr><td>{}</td><td><code>{}</code></td></tr>",
-            html_escape(t),
-            html_escape(n.as_deref().unwrap_or(""))
-        ));
-    }
-    h.push_str("</table><h2>Formulas and sources</h2><ul>");
-    for f in explain::formulas(g) {
-        h.push_str(&format!(
-            "<li><b>{}</b>: <code>{}</code><br>{}<br><i>{}</i> {}</li>",
-            html_escape(f.id),
-            html_escape(f.formula),
-            html_escape(f.symbols),
-            html_escape(f.source),
-            html_escape(f.limits)
-        ));
-    }
-    h.push_str("</ul><p><small>Made by 3DCadCraft from the component's stored input; the results are computed again from it.</small></p></body></html>");
-    h
 }
 
 /// The explanation's key of a result label: as it is, else without its
@@ -202,19 +104,35 @@ pub(super) fn in_window(d: &PartDialog) -> bool {
 /// The generator window's Results pane: the results of the panel's values
 /// (recomputed live), their explanations on hover, then the Explanations.
 pub(super) fn results_pane(d: &mut PartDialog, ui: &mut egui::Ui) {
-    ui.label(RichText::new("Results").strong());
-    egui::Grid::new("design_generator_results_grid")
-        .num_columns(2)
+    ui.horizontal(|ui| {
+        super::calc_records::units_combo(ui);
+        if ui
+            .button("Save Calculation")
+            .on_hover_text(
+                "Keeps this calculation in the assembly's Calculations folder (OK saves one too)",
+            )
+            .clicked()
+        {
+            super::calc_records::request_save(ui.ctx());
+        }
+    });
+    egui::CollapsingHeader::new(RichText::new("Results").strong())
+        .id_salt("design_generator_results")
+        .default_open(true)
         .show(ui, |ui| {
-            if is_spur(d) {
-                gear_ui(d, ui);
-            } else if is_key(d) {
-                key_ui(d, ui);
-            } else if is_bearing(d) {
-                bearing_ui(d, ui);
-            } else if is_spring(d) {
-                spring_ui(d, ui);
-            }
+            egui::Grid::new("design_generator_results_grid")
+                .num_columns(2)
+                .show(ui, |ui| {
+                    if is_spur(d) {
+                        gear_ui(d, ui);
+                    } else if is_key(d) {
+                        key_ui(d, ui);
+                    } else if is_bearing(d) {
+                        bearing_ui(d, ui);
+                    } else if is_spring(d) {
+                        spring_ui(d, ui);
+                    }
+                });
         });
     if let Some(g) = super::explain::generator_of(d) {
         ui.separator();
@@ -269,11 +187,7 @@ pub(super) fn row_later(d: &PartDialog, label: &str) -> Option<&'static str> {
         Planned::Asm(AsmPlanned::Bearing) => {
             &["Method of Calculation", "Operating Temperature (°C)"]
         }
-        Planned::Asm(AsmPlanned::CompressionSpring) => &[
-            "Type of Strength Calculation",
-            "Minimum Load (N)",
-            "Installed Length (mm)",
-        ],
+        Planned::Asm(AsmPlanned::CompressionSpring) => &["Type of Strength Calculation"],
         _ => &[],
     };
     later
@@ -339,172 +253,236 @@ pub(super) fn pair_of(d: &PartDialog) -> GearPair {
     p
 }
 
-/// Spur Gears' Calculate row: geometry, loads, bending stress and life.
-pub(super) fn gear_ui(d: &mut PartDialog, ui: &mut egui::Ui) {
+/// A generator's results as lines (GUI-free values, drawn by [`draw_lines`]
+/// and saved by `calc_records` as a `design::record::Revision`).
+#[derive(Clone, Debug, Default)]
+pub(super) struct Lines {
+    /// The results, each with its formula and numbers and its check state.
+    pub rows: Vec<ResultRow>,
+    /// Warnings of the calculation.
+    pub warnings: Vec<String>,
+    /// The error that stopped it.
+    pub error: Option<String>,
+    /// The method in one line (under the results).
+    pub note: &'static str,
+}
+
+impl Lines {
+    fn row(&mut self, label: impl Into<String>, value: impl Into<String>) -> &mut ResultRow {
+        self.rows.push(ResultRow::new(label, value));
+        let k = self.rows.len() - 1;
+        &mut self.rows[k]
+    }
+}
+
+/// The lines of panel `d`'s generator (None: it does not calculate).
+pub(super) fn lines_of(d: &PartDialog) -> Option<Lines> {
+    if is_spur(d) {
+        Some(gear_lines(d))
+    } else if is_key(d) {
+        Some(key_lines(d))
+    } else if is_bearing(d) {
+        Some(bearing_lines(d))
+    } else if is_spring(d) {
+        Some(spring_lines(d))
+    } else {
+        None
+    }
+}
+
+/// Draws `l` as the Calculate row: `label: value` lines explained on hover,
+/// checks in their colours, the warnings, the error and the method's note.
+fn draw_lines(ui: &mut egui::Ui, generator: &str, l: &Lines) {
     plabel(ui, "Results");
-    let pair = pair_of(d);
-    let n = |l: &str, def: f64| d.num(1, l).unwrap_or(def);
     ui.vertical(|ui| {
         fit(ui);
         wrap(ui);
-        let g = match pair.geometry() {
-            Ok(g) => g,
-            Err(e) => {
-                ui.colored_label(super::theme::tokens().error, format!("Spur Gears: {e}"));
-                return;
-            }
-        };
-        let f2 = |a: [f64; 2]| format!("{:.3} / {:.3} mm", a[0], a[1]);
-        let mut nums: Vec<(&str, String)> = vec![(
-            "Pitch Diameter",
-            format!(
-                "d = m·z / cos β = {}·{} / cos {:.1}° = {:.3} mm",
-                pair.module,
-                pair.teeth[0],
-                pair.helix.to_degrees(),
-                g.pitch[0]
-            ),
-        )];
-        let mut r = vec![
-            (
-                "Module".to_owned(),
-                format!(
-                    "{:.4} mm, teeth {} / {}",
-                    pair.module, pair.teeth[0], pair.teeth[1]
-                ),
-            ),
-            (
-                "Center Distance".to_owned(),
-                format!("{:.3} mm", g.center_distance),
-            ),
-            ("Pitch Diameter".to_owned(), f2(g.pitch)),
-            ("Outside Diameter".to_owned(), f2(g.tip)),
-            ("Root Diameter".to_owned(), f2(g.root)),
-            ("Base Circle Diameter".to_owned(), f2(g.base)),
-            (
-                "Unit Corrections".to_owned(),
-                format!("{:.4} / {:.4}", pair.shift[0], pair.shift[1]),
-            ),
-            (
-                "Operating Pressure Angle".to_owned(),
-                format!("{:.3}°", g.working_pressure_angle.to_degrees()),
-            ),
-            (
-                "Contact Ratio".to_owned(),
-                format!("{:.3}", g.contact_ratio),
-            ),
-            (
-                "Overlap Ratio".to_owned(),
-                format!("{:.3}", g.overlap_ratio),
-            ),
-        ];
-        let power = n("Power (kW)", 10.0) * 1000.0;
-        let rpm = n("Speed (rpm)", 1500.0);
-        if power > 0.0 && rpm > 0.0 {
-            let t = gear::torque_from_power(power, rpm);
-            let (wt, wn) = gear::tooth_loads(&g, t);
-            r.push(("Torque (gear 1)".into(), format!("{:.2} N·m", t / 1000.0)));
-            r.push(("Tangential Force".into(), format!("{wt:.1} N")));
-            nums.push((
-                "Torque (gear 1)",
-                format!("T = 9549·P / n = 9549·{:.3} / {rpm:.0} = {:.2} N·m", power / 1000.0, t / 1000.0),
-            ));
-            nums.push((
-                "Tangential Force",
-                format!("Wt = 2·T / d1 = 2·{:.0} / {:.3} = {wt:.1} N", t, g.pitch[0]),
-            ));
-            // Kv from the pitch-line speed and the accuracy level (Fig. 25).
-            let level = n("Accuracy Level (AGMA)", 8.0).round().clamp(3.0, 11.0) as u32;
-            let v = gear::pitch_line_velocity(g.pitch[0], rpm);
-            let kv = gear::dynamic_factor(level, v);
-            r.push((
-                "Pitch-Line Velocity".into(),
-                format!("{v:.2} m/s, Kv {kv:.3} (level {level}, Fig. 25)"),
-            ));
-            let tip = d.check(1, "Load at the Tip");
-            let allowed = n("Allowable Bending Stress (MPa)", 250.0);
-            for k in 0..2 {
-                // J laid out from the tooth (spur), typed for helical gears.
-                let j = match gear::geometry_factor(&pair, &g, k, tip) {
-                    Ok(f) => f.j,
-                    Err(_) => n("Geometry Factor J (helical)", 0.35),
-                };
-                let f = BendingFactors {
-                    j,
-                    ka: n("Application Factor Ka", 1.0),
-                    km: n("Load Distribution Factor Km", 1.3),
-                    kv,
-                };
-                let sb = bending_stress(wt, pair.face[k], pair.module, &f);
-                if k == 0 {
-                    nums.push((
-                        "Bending Stress",
-                        format!(
-                            "σb = Wt·Ka·Ks·Km / (Kv·b·m·J) = {wt:.1}·{}·{:.3}·{} / ({kv:.3}·{}·{}·{j:.3}) = {sb:.1} MPa (gear 1)",
-                            f.ka,
-                            gear::size_factor(pair.module),
-                            f.km,
-                            pair.face[k],
-                            pair.module
-                        ),
-                    ));
-                }
-                let need = n("Minimal Safety Factor (bending)", 1.5);
-                let fs = allowed / sb;
-                r.push((
-                    format!("Gear {} Bending Stress (eq. 53)", k + 1),
-                    format!(
-                        "J {j:.3}, {sb:.1} MPa, safety {fs:.2} {} {need:.2}",
-                        if fs >= need { "≥" } else { "< (too weak)" }
-                    ),
-                ));
-            }
-            let helical = pair.helix.abs() > 1e-9 && g.overlap_ratio > 2.0;
-            let face = pair.face[0].min(pair.face[1]);
-            match tooth_life(&g, &pair, wn, face, helical) {
-                Ok(life) => {
-                    let factor = n("Life Factor (material)", 1.0);
-                    let rel = (n("Reliability (%)", 90.0) / 100.0).clamp(0.01, 0.99999);
-                    let t10 = life.t10 * factor;
-                    let g10 = gear::gear_life(t10, pair.teeth[0]);
-                    let hours = |cycles_m: f64| cycles_m * 1e6 / rpm / 60.0;
-                    r.push((
-                        "Tooth Life L10".into(),
-                        format!("{t10:.4e} million cycles, {:.0} h", hours(t10)),
-                    ));
-                    let life_h = hours(life_at(g10, rel, GEAR_WEIBULL));
-                    let need_h = n("Required Life (h)", 10000.0);
-                    r.push((
-                        "Gear 1 Life (eq. 67, 70)".into(),
-                        format!(
-                            "{life_h:.0} h at {:.2} % {} {need_h:.0} h required",
-                            rel * 100.0,
-                            if life_h >= need_h { "≥" } else { "< (too short)" }
-                        ),
-                    ));
-                }
-                Err(e) => r.push(("Surface Life".into(), e)),
-            }
+        let tok = super::theme::tokens();
+        let units = super::calc_records::units(ui.ctx());
+        for r in &l.rows {
+            let value = crate::design::record::convert_text(&r.value, units);
+            let text = RichText::new(format!("{}: {value}", r.label));
+            let text = match r.status {
+                Status::Ok => text.color(tok.ok),
+                Status::Fail => text.color(tok.error),
+                Status::Warning => text.color(tok.warning),
+                Status::Info => text,
+            };
+            let f = (!r.formula.is_empty()).then_some(r.formula.as_str());
+            result_row(ui, generator, &r.label, text, f);
         }
-        rows(ui, crate::design::explain::GEARS, &r, &nums);
-        for w in &g.warnings {
-            warning(ui, format!("Warning: {w}"));
+        for w in &l.warnings {
+            ui.colored_label(tok.warning, w);
         }
-        ui.label(
-            RichText::new(
-                "J from the tooth laid out by its rack (Lewis parabola, Dolan and Broghamer), \
-                 Kv of RP-1152 Fig. 25",
-            )
-            .weak(),
-        );
+        if let Some(e) = &l.error {
+            ui.colored_label(tok.error, e);
+        }
+        if !l.note.is_empty() {
+            ui.label(RichText::new(l.note).weak());
+        }
     });
     ui.end_row();
 }
 
+/// Spur Gears' Calculate row: geometry, loads, bending stress and life.
+pub(super) fn gear_ui(d: &mut PartDialog, ui: &mut egui::Ui) {
+    draw_lines(ui, crate::design::explain::GEARS, &gear_lines(d));
+}
+
+/// Spur Gears' results.
+fn gear_lines(d: &PartDialog) -> Lines {
+    let mut l = Lines {
+        note: "J from the tooth laid out by its rack (Lewis parabola, Dolan and Broghamer), \
+               Kv of RP-1152 Fig. 25",
+        ..Lines::default()
+    };
+    let pair = pair_of(d);
+    let n = |lb: &str, def: f64| d.num(1, lb).unwrap_or(def);
+    let g = match pair.geometry() {
+        Ok(g) => g,
+        Err(e) => {
+            l.error = Some(format!("Spur Gears: {e}"));
+            return l;
+        }
+    };
+    let f2 = |a: [f64; 2]| format!("{:.3} / {:.3} mm", a[0], a[1]);
+    l.row(
+        "Module",
+        format!(
+            "{:.4} mm, teeth {} / {}",
+            pair.module, pair.teeth[0], pair.teeth[1]
+        ),
+    );
+    l.row("Center Distance", format!("{:.3} mm", g.center_distance));
+    l.row("Pitch Diameter", f2(g.pitch)).formula = format!(
+        "d = m·z / cos β = {}·{} / cos {:.1}° = {:.3} mm",
+        num(pair.module),
+        pair.teeth[0],
+        pair.helix.to_degrees(),
+        g.pitch[0]
+    );
+    l.row("Outside Diameter", f2(g.tip));
+    l.row("Root Diameter", f2(g.root));
+    l.row("Base Circle Diameter", f2(g.base));
+    l.row(
+        "Unit Corrections",
+        format!("{:.4} / {:.4}", pair.shift[0], pair.shift[1]),
+    );
+    l.row(
+        "Operating Pressure Angle",
+        format!("{:.3}°", g.working_pressure_angle.to_degrees()),
+    );
+    l.row("Contact Ratio", format!("{:.3}", g.contact_ratio));
+    l.row("Overlap Ratio", format!("{:.3}", g.overlap_ratio));
+    let power = n("Power (kW)", 10.0) * 1000.0;
+    let rpm = n("Speed (rpm)", 1500.0);
+    if power > 0.0 && rpm > 0.0 {
+        let t = gear::torque_from_power(power, rpm);
+        let (wt, wn) = gear::tooth_loads(&g, t);
+        l.row("Torque (gear 1)", format!("{:.2} N·m", t / 1000.0))
+            .formula = format!(
+            "T = 9549·P / n = 9549·{:.3} / {rpm:.0} = {:.2} N·m",
+            power / 1000.0,
+            t / 1000.0
+        );
+        l.row("Tangential Force", format!("{wt:.1} N")).formula =
+            format!("Wt = 2·T / d1 = 2·{:.0} / {:.3} = {wt:.1} N", t, g.pitch[0]);
+        // Kv from the pitch-line speed and the accuracy level (Fig. 25).
+        let level = n("Accuracy Level (AGMA)", 8.0).round().clamp(3.0, 11.0) as u32;
+        let v = gear::pitch_line_velocity(g.pitch[0], rpm);
+        let kv = gear::dynamic_factor(level, v);
+        l.row(
+            "Pitch-Line Velocity",
+            format!("{v:.2} m/s, Kv {kv:.3} (level {level}, Fig. 25)"),
+        );
+        let tip = d.check(1, "Load at the Tip");
+        let allowed = n("Allowable Bending Stress (MPa)", 250.0);
+        for k in 0..2 {
+            // J laid out from the tooth (spur), typed for helical gears.
+            let j = match gear::geometry_factor(&pair, &g, k, tip) {
+                Ok(f) => f.j,
+                Err(_) => n("Geometry Factor J (helical)", 0.35),
+            };
+            let f = BendingFactors {
+                j,
+                ka: n("Application Factor Ka", 1.0),
+                km: n("Load Distribution Factor Km", 1.3),
+                kv,
+            };
+            let sb = bending_stress(wt, pair.face[k], pair.module, &f);
+            let need = n("Minimal Safety Factor (bending)", 1.5);
+            let fs = allowed / sb;
+            let r = l.row(
+                format!("Gear {} Bending Stress (eq. 53)", k + 1),
+                format!(
+                    "J {j:.3}, {sb:.1} MPa, safety {fs:.2} {} {need:.2}",
+                    if fs >= need { "≥" } else { "< (too weak)" }
+                ),
+            );
+            r.status = if fs >= need { Status::Ok } else { Status::Fail };
+            r.formula = format!(
+                "σb = Wt·Ka·Ks·Km / (Kv·b·m·J) = {wt:.1}·{}·{:.3}·{} / ({kv:.3}·{}·{}·{j:.3}) = {sb:.1} MPa",
+                f.ka,
+                gear::size_factor(pair.module),
+                f.km,
+                pair.face[k],
+                num(pair.module)
+            );
+        }
+        let helical = pair.helix.abs() > 1e-9 && g.overlap_ratio > 2.0;
+        let face = pair.face[0].min(pair.face[1]);
+        match tooth_life(&g, &pair, wn, face, helical) {
+            Ok(life) => {
+                let factor = n("Life Factor (material)", 1.0);
+                let rel = (n("Reliability (%)", 90.0) / 100.0).clamp(0.01, 0.99999);
+                let t10 = life.t10 * factor;
+                let g10 = gear::gear_life(t10, pair.teeth[0]);
+                let hours = |cycles_m: f64| cycles_m * 1e6 / rpm / 60.0;
+                l.row(
+                    "Tooth Life L10",
+                    format!("{t10:.4e} million cycles, {:.0} h", hours(t10)),
+                );
+                let life_h = hours(life_at(g10, rel, GEAR_WEIBULL));
+                let need_h = n("Required Life (h)", 10000.0);
+                l.row(
+                    "Gear 1 Life (eq. 67, 70)",
+                    format!(
+                        "{life_h:.0} h at {:.2} % {} {need_h:.0} h required",
+                        rel * 100.0,
+                        if life_h >= need_h {
+                            "≥"
+                        } else {
+                            "< (too short)"
+                        }
+                    ),
+                )
+                .status = if life_h >= need_h {
+                    Status::Ok
+                } else {
+                    Status::Fail
+                };
+            }
+            Err(e) => {
+                l.row("Surface Life", e);
+            }
+        }
+    }
+    l.warnings = g.warnings.iter().map(|w| format!("Warning: {w}")).collect();
+    l
+}
+
 /// Key's Calculate row: the DIN 6885 size and the check.
 pub(super) fn key_ui(d: &mut PartDialog, ui: &mut egui::Ui) {
-    plabel(ui, "Results");
-    let n = |l: &str, def: f64| d.num(1, l).unwrap_or(def);
+    draw_lines(ui, crate::design::explain::KEY, &key_lines(d));
+}
+
+/// Key's results.
+fn key_lines(d: &PartDialog) -> Lines {
+    let mut l = Lines {
+        note: "Kimball & Barr, Elements of Machine Design, §69",
+        ..Lines::default()
+    };
+    let n = |lb: &str, def: f64| d.num(1, lb).unwrap_or(def);
     let dia = n("Shaft Diameter", 40.0);
     let ends = if d.index(0, "Groove") == 1 {
         Ends::Square
@@ -512,287 +490,206 @@ pub(super) fn key_ui(d: &mut PartDialog, ui: &mut egui::Ui) {
         Ends::Rounded
     };
     let keys = d.num(0, "Number of Keys").unwrap_or(1.0).round().max(1.0) as u32;
-    ui.vertical(|ui| {
-        fit(ui);
-        wrap(ui);
-        let k = match key::size_for(dia) {
-            Ok(k) => k,
-            Err(e) => {
-                ui.colored_label(super::theme::tokens().error, format!("Key: {e}"));
-                return;
-            }
-        };
-        let t = n("Torque (N·m)", 100.0) * 1000.0;
-        let l = n("Key Length", 50.0);
-        let (ts, tp) = (
-            n("Allowed Shear (MPa)", 80.0),
-            n("Allowed Pressure (MPa)", 150.0),
-        );
-        let mut r = vec![(
-            "Key (DIN 6885 A)".to_owned(),
-            format!(
-                "{} × {}, shaft groove {} deep, hub groove {} deep",
-                k.b, k.h, k.t1, k.t2
-            ),
-        )];
-        match key::check(&k, dia, l, ends, keys, t, ts, tp) {
-            Ok(c) => {
-                let tok = super::theme::tokens();
-                r.push(("Force at the shaft".into(), format!("{:.0} N", c.force)));
-                r.push((
-                    "Bearing length".into(),
-                    format!("{:.1} mm", c.bearing_length),
-                ));
-                let g = crate::design::explain::KEY;
-                let lt = c.bearing_length;
-                let nums = [
-                    (
-                        "Force at the shaft",
-                        format!("F = 2·T / d = 2·{t:.0} / {dia} = {:.0} N", c.force),
-                    ),
-                    (
-                        "Shear",
-                        format!(
-                            "τ = F / (b·lt) = {:.0} / ({}·{lt:.1}) = {:.1} MPa (per key share)",
-                            c.force, k.b, c.shear
-                        ),
-                    ),
-                    (
-                        "Pressure",
-                        format!(
-                            "p = F / ((h − t1)·lt) = {:.0} / (({} − {})·{lt:.1}) = {:.1} MPa (per key share)",
-                            c.force, k.h, k.t1, c.pressure
-                        ),
-                    ),
-                ];
-                rows(ui, g, &r, &nums);
-                for (what, v, s) in [
-                    ("Shear (eq. 1)", c.shear, c.shear_safety),
-                    ("Pressure (eq. 3)", c.pressure, c.pressure_safety),
-                ] {
-                    let col = if s >= 1.0 { tok.ok } else { tok.error };
-                    let text = RichText::new(format!("{what}: {v:.1} MPa, safety {s:.2}")).color(col);
-                    result_row(ui, g, what, text, &nums);
-                }
-                if let Some(min) = key::shortest_length(&k, dia, ends, keys, t, tp) {
-                    result_row(
-                        ui,
-                        g,
-                        "Shortest standard length",
-                        RichText::new(format!("Shortest standard length for the pressure: {min} mm")),
-                        &nums,
-                    );
-                }
-            }
-            Err(e) => {
-                rows(ui, crate::design::explain::KEY, &r, &[]);
-                ui.colored_label(super::theme::tokens().error, format!("Key: {e}"));
+    let k = match key::size_for(dia) {
+        Ok(k) => k,
+        Err(e) => {
+            l.error = Some(format!("Key: {e}"));
+            return l;
+        }
+    };
+    let t = n("Torque (N·m)", 100.0) * 1000.0;
+    let len = n("Key Length", 50.0);
+    let (ts, tp) = (
+        n("Allowed Shear (MPa)", 80.0),
+        n("Allowed Pressure (MPa)", 150.0),
+    );
+    l.row(
+        "Key (DIN 6885 A)",
+        format!(
+            "{} × {}, shaft groove {} deep, hub groove {} deep",
+            k.b, k.h, k.t1, k.t2
+        ),
+    );
+    match key::check(&k, dia, len, ends, keys, t, ts, tp) {
+        Ok(c) => {
+            l.row("Force at the shaft", format!("{:.0} N", c.force))
+                .formula = format!("F = 2·T / d = 2·{t:.0} / {dia} = {:.0} N", c.force);
+            l.row("Bearing length", format!("{:.1} mm", c.bearing_length));
+            let lt = c.bearing_length;
+            let st = |s: f64| if s >= 1.0 { Status::Ok } else { Status::Fail };
+            let r = l.row(
+                "Shear (eq. 1)",
+                format!("{:.1} MPa, safety {:.2}", c.shear, c.shear_safety),
+            );
+            r.status = st(c.shear_safety);
+            r.formula = format!(
+                "τ = F / (b·lt) = {:.0} / ({}·{lt:.1}) = {:.1} MPa (per key share)",
+                c.force, k.b, c.shear
+            );
+            let r = l.row(
+                "Pressure (eq. 3)",
+                format!("{:.1} MPa, safety {:.2}", c.pressure, c.pressure_safety),
+            );
+            r.status = st(c.pressure_safety);
+            r.formula = format!(
+                "p = F / ((h − t1)·lt) = {:.0} / (({} − {})·{lt:.1}) = {:.1} MPa (per key share)",
+                c.force, k.h, k.t1, c.pressure
+            );
+            if let Some(min) = key::shortest_length(&k, dia, ends, keys, t, tp) {
+                l.row(
+                    "Shortest standard length",
+                    format!("{min} mm (for the pressure)"),
+                );
             }
         }
-        ui.label(RichText::new("Kimball & Barr, Elements of Machine Design, §69").weak());
-    });
-    ui.end_row();
+        Err(e) => l.error = Some(format!("Key: {e}")),
+    }
+    l
 }
 
 /// The Bearing panel's Calculate row: equivalent load, L10 and the adjusted life.
 pub(super) fn bearing_ui(d: &mut PartDialog, ui: &mut egui::Ui) {
-    plabel(ui, "Results");
-    let n = |l: &str, def: f64| d.num(1, l).unwrap_or(def);
+    draw_lines(ui, crate::design::explain::BEARING, &bearing_lines(d));
+}
+
+/// The Bearing's results.
+fn bearing_lines(d: &PartDialog) -> Lines {
+    let mut l = Lines {
+        note: "Hamrock and Anderson, Rolling-Element Bearings, NASA RP-1105, §12",
+        ..Lines::default()
+    };
+    let n = |lb: &str, def: f64| d.num(1, lb).unwrap_or(def);
     let kind = if d.index(1, "Bearing Type") == 1 {
         bearing::Kind::Roller
     } else {
         bearing::Kind::Ball
     };
-    ui.vertical(|ui| {
-        fit(ui);
-        wrap(ui);
-        let tok = super::theme::tokens();
-        let need = n("Required Life (h)", 10000.0);
-        let extra = n("Factor of Additional Forces", 1.0);
-        match bearing::check(
-            n("Radial Load (N)", 2000.0) * extra,
-            n("Axial Load (N)", 0.0) * extra,
-            n("Radial Factor X", 1.0),
-            n("Axial Factor Y", 0.0),
-            n("Basic Dynamic Load Rating C (N)", 14000.0),
-            n("Speed (rpm)", 1500.0),
-            kind,
-            n("Life Adjustment Factors (D·E·F·G·H)", 1.0),
-            n("Required Reliability (%)", 90.0) / 100.0,
-            need,
-        ) {
-            Ok(b) => {
-                let m = kind.exponent();
-                let nums = [
-                    (
-                        "Equivalent Load Fe",
-                        format!(
-                            "Fe = X·Fr + Y·Fa = {}·{} + {}·{} = {:.1} N (loads × {extra})",
-                            n("Radial Factor X", 1.0),
-                            n("Radial Load (N)", 2000.0) * extra,
-                            n("Axial Factor Y", 0.0),
-                            n("Axial Load (N)", 0.0) * extra,
-                            b.fe
-                        ),
-                    ),
-                    (
-                        "Basic Life L10",
-                        format!(
-                            "L10 = (C / Fe)^m = ({} / {:.1})^{m:.3} = {:.2} million revolutions",
-                            n("Basic Dynamic Load Rating C (N)", 14000.0),
-                            b.fe,
-                            b.l10
-                        ),
-                    ),
-                ];
-                rows(
-                    ui,
-                    crate::design::explain::BEARING,
-                    &[
-                        ("Equivalent Load Fe".into(), format!("{:.1} N", b.fe)),
-                        (
-                            "Basic Life L10".into(),
-                            format!("{:.2} million revolutions, {:.0} h", b.l10, b.l10_hours),
-                        ),
-                        ("Required C".into(), format!("{:.0} N", b.required_c)),
-                    ],
-                    &nums,
-                );
-                let col = if b.adjusted_hours >= need {
-                    tok.ok
-                } else {
-                    tok.error
-                };
-                result_row(
-                    ui,
-                    crate::design::explain::BEARING,
-                    "Adjusted life",
-                    RichText::new(format!(
-                        "Adjusted life at the reliability: {:.0} h (required {need:.0} h)",
-                        b.adjusted_hours
-                    ))
-                    .color(col),
-                    &nums,
-                );
-            }
-            Err(e) => {
-                ui.colored_label(tok.error, format!("Bearing: {e}"));
-            }
+    let need = n("Required Life (h)", 10000.0);
+    let extra = n("Factor of Additional Forces", 1.0);
+    match bearing::check(
+        n("Radial Load (N)", 2000.0) * extra,
+        n("Axial Load (N)", 0.0) * extra,
+        n("Radial Factor X", 1.0),
+        n("Axial Factor Y", 0.0),
+        n("Basic Dynamic Load Rating C (N)", 14000.0),
+        n("Speed (rpm)", 1500.0),
+        kind,
+        n("Life Adjustment Factors (D·E·F·G·H)", 1.0),
+        n("Required Reliability (%)", 90.0) / 100.0,
+        need,
+    ) {
+        Ok(b) => {
+            let m = kind.exponent();
+            l.row("Equivalent Load Fe", format!("{:.1} N", b.fe))
+                .formula = format!(
+                "Fe = X·Fr + Y·Fa = {}·{} + {}·{} = {:.1} N (loads × {extra})",
+                n("Radial Factor X", 1.0),
+                n("Radial Load (N)", 2000.0) * extra,
+                n("Axial Factor Y", 0.0),
+                n("Axial Load (N)", 0.0) * extra,
+                b.fe
+            );
+            l.row(
+                "Basic Life L10",
+                format!("{:.2} million revolutions, {:.0} h", b.l10, b.l10_hours),
+            )
+            .formula = format!(
+                "L10 = (C / Fe)^m = ({} / {:.1})^{m:.3} = {:.2} million revolutions",
+                n("Basic Dynamic Load Rating C (N)", 14000.0),
+                b.fe,
+                b.l10
+            );
+            l.row("Required C", format!("{:.0} N", b.required_c));
+            l.row(
+                "Adjusted life",
+                format!(
+                    "{:.0} h at the reliability (required {need:.0} h)",
+                    b.adjusted_hours
+                ),
+            )
+            .status = if b.adjusted_hours >= need {
+                Status::Ok
+            } else {
+                Status::Fail
+            };
         }
-        ui.label(
-            RichText::new("Hamrock and Anderson, Rolling-Element Bearings, NASA RP-1105, §12")
-                .weak(),
-        );
-    });
-    ui.end_row();
+        Err(e) => l.error = Some(format!("Bearing: {e}")),
+    }
+    l
 }
 
 /// A spring panel's Calculate row: rate, deflection, stress and lengths.
 pub(super) fn spring_ui(d: &mut PartDialog, ui: &mut egui::Ui) {
-    plabel(ui, "Results");
-    let compression = d.kind == Planned::Asm(AsmPlanned::CompressionSpring);
-    let n1 = |l: &str, def: f64| d.num(1, l).unwrap_or(def);
+    draw_lines(ui, crate::design::explain::SPRING, &spring_lines(d));
+}
+
+/// The spring's results.
+fn spring_lines(d: &PartDialog) -> Lines {
+    let mut l = Lines {
+        note: "Kimball and Barr, Elements of Machine Design, §43 (torsion of the wire, no \
+               curvature correction); allowed stress by eq. 12 unless typed",
+        ..Lines::default()
+    };
+    if d.kind != Planned::Asm(AsmPlanned::CompressionSpring) {
+        l.note = "The calculation covers compression springs yet";
+        return l;
+    }
+    let n1 = |lb: &str, def: f64| d.num(1, lb).unwrap_or(def);
     let s = spring_of(d);
     let model = model_of(d);
+    if let Err(e) = model.validate() {
+        l.error = Some(format!("Compression Spring: {e}"));
+        return l;
+    }
     let wire = s.wire;
-    ui.vertical(|ui| {
-        fit(ui);
-        wrap(ui);
-        let tok = super::theme::tokens();
-        if !compression {
-            ui.label(RichText::new("The calculation covers compression springs yet").weak());
-            return;
-        }
-        if let Err(e) = model.validate() {
-            ui.colored_label(tok.error, format!("Compression Spring: {e}"));
-            return;
-        }
-        let pitch = model.pitch().unwrap_or(0.0);
-        let solid = model.solid_length();
-        let travel = model.free_length - solid;
-        let p = n1("Working Load (N)", 100.0);
-        let typed = n1("Allowed Stress (MPa)", 0.0);
-        let allowed = if typed > 0.0 {
-            typed
-        } else {
-            spring::safe_stress(wire)
-        };
-        let defl = s.deflection(p);
-        let stress = s.stress(p);
-        let (dd, dm) = (s.wire, s.mean_diameter);
-        let nums = [
-            (
-                "Rate",
-                format!(
-                    "k = d⁴·G / (8·D³·n) = {dd}⁴·{} / (8·{dm}³·{}) = {:.3} N/mm",
-                    s.g,
-                    s.active,
-                    s.rate()
-                ),
-            ),
-            (
-                "Deflection",
-                format!("δ = P / k = {p} / {:.3} = {defl:.3} mm", s.rate()),
-            ),
-            (
-                "Stress",
-                format!("p = 8·P·D / (π·d³) = 8·{p}·{dm} / (π·{dd}³) = {stress:.1} MPa"),
-            ),
-            (
-                "Solid Length",
-                format!(
-                    "Ls = d·(nt + 1 − ground ends / 2) = {dd}·({} + 1 − {}) = {solid:.3} mm",
-                    model.total_coils(),
-                    model.ends.iter().filter(|e| e.kind.ground()).count() as f64 / 2.0,
-                ),
-            ),
-            (
-                "Pitch",
-                format!(
-                    "L0 = z0 + Σ closed·d + Σ transition·(d + t)/2 + n·t + z1 → t = {pitch:.3} mm"
-                ),
-            ),
-        ];
-        rows(
-            ui,
-            crate::design::explain::SPRING,
-            &[
-                ("Rate".into(), format!("{:.3} N/mm", s.rate())),
-                ("Deflection (eq. 2)".into(), format!("{defl:.3} mm")),
-                (
-                    "Working Length".into(),
-                    format!("{:.3} mm", s.free_length - defl),
-                ),
-                ("Solid Length".into(), format!("{solid:.3} mm")),
-                (
-                    "Pitch".into(),
-                    format!("{pitch:.3} mm, {} coils in all", model.total_coils()),
-                ),
-                ("Stress (eq. 4)".into(), format!("{stress:.1} MPa")),
-                (
-                    "Deflection at the Allowed Stress (eq. 7)".into(),
-                    format!("{:.3} mm", s.deflection_at_stress(allowed)),
-                ),
-            ],
-            &nums,
-        );
-        let ok = stress <= allowed && defl <= travel;
-        let col = if ok { tok.ok } else { tok.error };
-        let why = if defl > travel {
-            "the spring goes solid before the load".to_owned()
-        } else {
-            format!("stress {stress:.0} of {allowed:.0} MPa allowed")
-        };
-        ui.colored_label(col, why);
-        ui.label(
-            RichText::new(
-                "Kimball and Barr, Elements of Machine Design, §43 (torsion of the wire, no \
-                 curvature correction); allowed stress by eq. 12 unless typed",
-            )
-            .weak(),
-        );
-    });
-    ui.end_row();
+    let pitch = model.pitch().unwrap_or(0.0);
+    let solid = model.solid_length();
+    let travel = model.free_length - solid;
+    let p = n1("Working Load (N)", 100.0);
+    let typed = n1("Allowed Stress (MPa)", 0.0);
+    let allowed = if typed > 0.0 {
+        typed
+    } else {
+        spring::safe_stress(wire)
+    };
+    let defl = s.deflection(p);
+    let stress = s.stress(p);
+    let (dd, dm) = (s.wire, s.mean_diameter);
+    l.row("Rate", format!("{:.3} N/mm", s.rate())).formula = format!(
+        "k = d⁴·G / (8·D³·n) = {dd}⁴·{} / (8·{dm}³·{}) = {:.3} N/mm",
+        s.g,
+        s.active,
+        s.rate()
+    );
+    l.row("Deflection (eq. 2)", format!("{defl:.3} mm")).formula =
+        format!("δ = P / k = {p} / {:.3} = {defl:.3} mm", s.rate());
+    l.row("Working Length", format!("{:.3} mm", s.free_length - defl));
+    l.row("Solid Length", format!("{solid:.3} mm")).formula = format!(
+        "Ls = d·(nt + 1 − ground ends / 2) = {dd}·({} + 1 − {}) = {solid:.3} mm",
+        model.total_coils(),
+        model.ends.iter().filter(|e| e.kind.ground()).count() as f64 / 2.0,
+    );
+    l.row(
+        "Pitch",
+        format!("{pitch:.3} mm, {} coils in all", model.total_coils()),
+    )
+    .formula =
+        format!("L0 = z0 + Σ closed·d + Σ transition·(d + t)/2 + n·t + z1 → t = {pitch:.3} mm");
+    l.row("Stress (eq. 4)", format!("{stress:.1} MPa")).formula =
+        format!("p = 8·P·D / (π·d³) = 8·{p}·{dm} / (π·{dd}³) = {stress:.1} MPa");
+    l.row(
+        "Deflection at the Allowed Stress (eq. 7)",
+        format!("{:.3} mm", s.deflection_at_stress(allowed)),
+    );
+    spring_extra(d, &s, &model, &mut l);
+    let ok = stress <= allowed && defl <= travel;
+    let why = if defl > travel {
+        "the spring goes solid before the load".to_owned()
+    } else {
+        format!("stress {stress:.0} of {allowed:.0} MPa allowed")
+    };
+    l.row("Check", why).status = if ok { Status::Ok } else { Status::Fail };
+    l
 }
 
 /// Keeps a cell inside the Properties panel.
@@ -1740,88 +1637,70 @@ fn num(v: f64) -> String {
     s.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
-impl super::CadCraftApp {
-    /// Calculation Report... of a generated element (component menu): the
-    /// generator's results computed again from the input the part keeps,
-    /// read-only, with Export HTML.
-    pub(super) fn element_report(&mut self, occ: u32) {
-        let Some((_, e)) = self.element_of(occ) else {
-            return;
-        };
-        let kind = match e.command.as_str() {
-            GEAR_ID => AsmPlanned::SpurGear,
-            KEY_ID => AsmPlanned::Key,
-            BEARING_ID => AsmPlanned::Bearing,
-            SPRING_ID => AsmPlanned::CompressionSpring,
-            _ => return,
-        };
-        let name = self
-            .assembly()
-            .and_then(|a| a.find(occ))
-            .map_or_else(String::new, |o| o.name.clone());
-        let d = PartDialog::from_values(kind, &e.values);
-        let title = format!("Calculation Report: {name} ({})", d.kind.title());
-        REPORT.with(|r| *r.borrow_mut() = Some((title, d)));
+/// The spring's assembly lengths (spec 6.2 §3.5a, Inventor's Installed Length
+/// and Minimum Load): an installed length gives the load it is preloaded
+/// with, a minimum load the length it is installed at, both by the rate of
+/// Kimball and Barr §43 eq. (2) (δ = P / k); the stroke between it and the
+/// working load.
+fn spring_extra(
+    d: &PartDialog,
+    s: &spring::Spring,
+    model: &crate::design::spring_model::SpringModel,
+    l: &mut Lines,
+) {
+    let k = s.rate();
+    if k <= 0.0 {
+        return;
     }
-
-    /// The Calculation Report window.
-    pub(super) fn calc_report_window(&mut self, ctx: &egui::Context) {
-        let Some((title, mut d)) = REPORT.with(|r| r.borrow().clone()) else {
-            return;
-        };
-        let mut open = true;
-        let mut export = false;
-        let w = egui::Window::new(title.as_str())
-            .id(egui::Id::new("calc_report_window"))
-            .open(&mut open)
-            .resizable(true)
-            .collapsible(false)
-            .default_size([620.0, 560.0]);
-        RECORD.with(|r| *r.borrow_mut() = Some(Vec::new()));
-        self.layout
-            .place("calc_report", ctx.content_rect(), true, w)
-            .show(ctx, |ui| {
-                egui::Panel::bottom("calc_report_buttons").show(ui, |ui| {
-                    export = ui
-                        .button("Export HTML...")
-                        .on_hover_text("Writes the report next to the assembly's file")
-                        .clicked();
-                });
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    ui.label(RichText::new("Inputs").strong());
-                    egui::Grid::new("calc_report_inputs")
-                        .num_columns(2)
-                        .show(ui, |ui| {
-                            for v in d.values() {
-                                ui.label(&v.label);
-                                ui.label(value_text(&d, &v));
-                                ui.end_row();
-                            }
-                        });
-                    ui.separator();
-                    results_pane(&mut d, ui);
-                });
-            });
-        let lines = RECORD.with(|r| r.borrow_mut().take()).unwrap_or_default();
-        if export {
-            let html = report_html(&title, &d, &lines);
-            let dir = std::path::Path::new(self.file_path.trim())
-                .parent()
-                .filter(|p| !p.as_os_str().is_empty())
-                .map_or_else(std::env::temp_dir, std::path::Path::to_path_buf);
-            let stem: String = title
-                .trim_start_matches("Calculation Report: ")
-                .chars()
-                .map(|c| if c.is_alphanumeric() { c } else { '_' })
-                .collect();
-            let path = dir.join(format!("{stem}-calculation.html"));
-            self.file_status = Some(match std::fs::write(&path, html) {
-                Ok(()) => Ok(format!("Calculation Report: written to {}", path.display())),
-                Err(e) => Err(format!("Calculation Report: {e}")),
-            });
+    let l0 = s.free_length;
+    let solid = model.solid_length();
+    let p = d.num(1, "Working Load (N)").unwrap_or(100.0);
+    let installed = d.num(1, "Installed Length (mm)").unwrap_or(0.0);
+    let fmin = d.num(1, "Minimum Load (N)").unwrap_or(0.0);
+    let (l1, f1) = if installed > 0.0 {
+        let f1 = k * (l0 - installed);
+        let r = l.row("Minimum Load F1", format!("{f1:.1} N"));
+        r.formula = format!(
+            "F1 = k·(L0 − L1) = {k:.3}·({} − {}) = {f1:.1} N",
+            num(l0),
+            num(installed)
+        );
+        if installed >= l0 {
+            r.status = Status::Warning;
+            l.warnings
+                .push("Warning: the installed length is not shorter than the free length".into());
         }
-        if !open {
-            REPORT.with(|r| *r.borrow_mut() = None);
+        if fmin > 0.0 {
+            l.warnings.push(format!(
+                "The Minimum Load follows from the Installed Length (the typed {} N is not used)",
+                num(fmin)
+            ));
         }
+        (installed, f1)
+    } else if fmin > 0.0 {
+        let l1 = l0 - fmin / k;
+        l.row("Installed Length L1", format!("{l1:.3} mm")).formula = format!(
+            "L1 = L0 − F1 / k = {} − {} / {k:.3} = {l1:.3} mm",
+            num(l0),
+            num(fmin)
+        );
+        (l1, fmin)
+    } else {
+        return;
+    };
+    let l8 = l0 - p / k;
+    let r = l.row("Working Stroke", format!("{:.3} mm", l1 - l8));
+    r.formula = format!(
+        "h = L1 − L8 = (L0 − F1 / k) − (L0 − F8 / k) = {l1:.3} − {l8:.3} = {:.3} mm",
+        l1 - l8
+    );
+    if l1 <= solid {
+        r.status = Status::Fail;
+        l.warnings
+            .push("The installed length is at or below the solid length".into());
+    } else if f1 > p {
+        r.status = Status::Warning;
+        l.warnings
+            .push("Warning: the minimum load is larger than the working load".into());
     }
 }

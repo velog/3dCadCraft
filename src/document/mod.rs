@@ -551,6 +551,13 @@ pub struct Document {
     /// Properties (`iprops`): title, part number, custom ones…
     #[serde(default, skip_serializing_if = "iprops::IProperties::is_empty")]
     pub properties: iprops::IProperties,
+    /// Saved calculations of the generators that worked in it (spec
+    /// 6.2-design-calculators §4c; `design::record`).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::design::record::Calculations::is_empty"
+    )]
+    pub calculations: crate::design::record::Calculations,
 }
 
 /// A link to another `.3dcadcraft` project used as a library.
@@ -630,6 +637,7 @@ impl Project {
             name: name.into(),
             data,
             properties: Default::default(),
+            calculations: Default::default(),
         });
         id
     }

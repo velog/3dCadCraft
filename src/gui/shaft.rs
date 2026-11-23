@@ -825,8 +825,32 @@ fn toolbar(p: &mut ShaftPanel, ui: &mut egui::Ui) {
                 toggle_bore(&mut p.design, end);
             }
         }
-        ui.add_enabled(false, egui::Button::new("Split").small())
-            .on_disabled_hover_text("Spec 6.2-design-calculators §3.1: comes later");
+        if ui
+            .button("Split")
+            .on_hover_text("Split Selected Section: two halves of the selected section")
+            .clicked()
+        {
+            let k = p.selected;
+            match p.design.split(k) {
+                Ok(()) => {
+                    p.selected = k;
+                    ui.ctx().data_mut(|d| {
+                        d.remove_temp::<String>(egui::Id::new("shaft_split_error"));
+                    });
+                }
+                Err(e) => {
+                    let id = egui::Id::new("shaft_split_error");
+                    ui.ctx()
+                        .data_mut(|d| d.insert_temp(id, format!("Shaft: {e}")));
+                }
+            }
+        }
+        if let Some(e) = ui
+            .ctx()
+            .data(|d| d.get_temp::<String>(egui::Id::new("shaft_split_error")))
+        {
+            ui.colored_label(super::theme::tokens().error, e);
+        }
     });
 }
 
@@ -2025,7 +2049,19 @@ fn free_place(supports: &[Support], len: f64) -> f64 {
 }
 
 fn calc_results(p: &mut ShaftPanel, ui: &mut egui::Ui) {
-    ui.label(RichText::new("Results").strong());
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Results").strong());
+        if ui
+            .button("Save Calculation")
+            .on_hover_text(
+                "Keeps this calculation in the assembly's Calculations folder (OK saves one too)",
+            )
+            .clicked()
+        {
+            super::calc_records::request_save(ui.ctx());
+        }
+        super::calc_records::units_combo(ui);
+    });
     let Some((loads, design, r)) = &p.results else {
         return;
     };
@@ -2056,7 +2092,8 @@ fn calc_results(p: &mut ShaftPanel, ui: &mut egui::Ui) {
                 };
                 let r = ui.add(egui::Label::new(a).sense(egui::Sense::click()));
                 super::explain::result_hover(r, SHAFT, key, None);
-                ui.label(b);
+                let u = super::calc_records::units(ui.ctx());
+                ui.label(crate::design::record::convert_text(&b, u));
                 ui.end_row();
             };
             row("Length", format!("{} mm", num(design.length())));
@@ -2281,7 +2318,7 @@ impl CadCraftApp {
         }
         if std::mem::take(&mut d.shaft.ok) {
             let d = d.clone();
-            if self.shaft_ok(&d) {
+            if self.design_ok(&d) {
                 self.part_planned = None;
             }
         }

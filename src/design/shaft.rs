@@ -206,6 +206,75 @@ pub struct ShaftDesign {
 }
 
 impl ShaftDesign {
+    /// Split Selected Section (Inventor's Shaft Generator): section `k`
+    /// becomes two of half its length, the first keeping its start's edge
+    /// feature, the second its end's; a cone's middle diameter is the mean of
+    /// its ends; ring grooves go to the half they lie in, a keyway stays on
+    /// the first half when it fits there. Refuses (nothing changes) a groove
+    /// across the middle or a keyway longer than half the section.
+    pub fn split(&mut self, k: usize) -> Result<(), String> {
+        let s = self
+            .sections
+            .get(k)
+            .ok_or_else(|| format!("no section {}", k + 1))?
+            .clone();
+        let half = s.length / 2.0;
+        if half <= 0.0 {
+            return Err(format!("section {}: it has no length", k + 1));
+        }
+        if s.grooves
+            .iter()
+            .any(|g| g.at < half - 1e-9 && g.at + g.width > half + 1e-9)
+        {
+            return Err(format!("section {}: a groove crosses its middle", k + 1));
+        }
+        if s.keyway.is_some_and(|l| l > half + 1e-9) {
+            return Err(format!(
+                "section {}: the keyway is longer than half the section",
+                k + 1
+            ));
+        }
+        let (sa, sb) = match s.shape {
+            SectionShape::Cone { d1, d2 } => {
+                let m = (d1 + d2) / 2.0;
+                (
+                    SectionShape::Cone { d1, d2: m },
+                    SectionShape::Cone { d1: m, d2 },
+                )
+            }
+            other => (other, other),
+        };
+        let a = Section {
+            shape: sa,
+            length: half,
+            start: s.start,
+            end: EdgeFeature::None,
+            grooves: s.grooves.iter().filter(|g| g.at < half).copied().collect(),
+            keyway: s.keyway,
+            thread: s.thread,
+        };
+        let b = Section {
+            shape: sb,
+            length: half,
+            start: EdgeFeature::None,
+            end: s.end,
+            grooves: s
+                .grooves
+                .iter()
+                .filter(|g| g.at >= half)
+                .map(|g| RingGroove {
+                    at: g.at - half,
+                    ..*g
+                })
+                .collect(),
+            keyway: None,
+            thread: s.thread,
+        };
+        self.sections[k] = a;
+        self.sections.insert(k + 1, b);
+        Ok(())
+    }
+
     /// Inventor's starting shaft: four cylinders with chamfers at both ends.
     pub fn starter() -> ShaftDesign {
         let mut s = vec![
@@ -967,6 +1036,52 @@ pub fn keyway_volume(d: f64, b: f64, t1: f64, l: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn split_selected_section() {
+        let mut d = ShaftDesign::starter();
+        let n = d.sections.len();
+        let len = d.length();
+        d.sections[1].grooves.push(RingGroove {
+            at: 40.0,
+            width: 2.0,
+            depth: 1.0,
+            relief: false,
+        });
+        d.split(1).unwrap();
+        assert_eq!(d.sections.len(), n + 1);
+        assert!((d.length() - len).abs() < 1e-9);
+        assert_eq!(d.sections[1].grooves.len(), 0);
+        assert_eq!(d.sections[2].grooves[0].at, 10.0);
+        // A cone halves at its mean diameter.
+        let mut c = ShaftDesign {
+            sections: vec![Section {
+                shape: SectionShape::Cone { d1: 20.0, d2: 40.0 },
+                ..Section::cylinder(20.0, 50.0)
+            }],
+            ..ShaftDesign::default()
+        };
+        c.split(0).unwrap();
+        assert_eq!(
+            c.sections[0].shape,
+            SectionShape::Cone { d1: 20.0, d2: 30.0 }
+        );
+        assert_eq!(
+            c.sections[1].shape,
+            SectionShape::Cone { d1: 30.0, d2: 40.0 }
+        );
+        // A groove across the middle refuses and changes nothing.
+        let mut g = ShaftDesign::starter();
+        g.sections[1].grooves.push(RingGroove {
+            at: 29.0,
+            width: 2.0,
+            depth: 1.0,
+            relief: false,
+        });
+        let before = g.clone();
+        assert!(g.split(1).is_err());
+        assert_eq!(g, before);
+    }
+
     use super::*;
 
     fn built(d: &ShaftDesign) -> PartDocument {

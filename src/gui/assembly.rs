@@ -3463,7 +3463,7 @@ impl CadCraftApp {
             ui.close();
         }
         if ids.len() == 1
-            && self.element_of(ids[0]).is_some()
+            && self.has_calc_report(ids[0])
             && ui.button("Calculation Report...").clicked()
         {
             self.element_report(ids[0]);

@@ -1,0 +1,45 @@
+{
+  "calculator": "design.key",
+  "cases": [
+    { "id": "din6885-d20", "source": "DIN 6885-1 form A size table, shaft over 17 to 22 mm", "calc": "size", "inputs": { "d": 20.0 },
+      "expected": [
+        { "output": "b", "value": 6.0, "unit": "mm", "tolerance": 0.0, "why": "standard size" },
+        { "output": "h", "value": 6.0, "unit": "mm", "tolerance": 0.0, "why": "standard size" },
+        { "output": "t1", "value": 3.5, "unit": "mm", "tolerance": 0.0, "why": "standard size" },
+        { "output": "t2", "value": 2.8, "unit": "mm", "tolerance": 0.0, "why": "standard size" } ] },
+    { "id": "din6885-d40", "source": "DIN 6885-1 form A size table, shaft over 38 to 44 mm", "calc": "size", "inputs": { "d": 40.0 },
+      "expected": [
+        { "output": "b", "value": 12.0, "unit": "mm", "tolerance": 0.0, "why": "standard size" },
+        { "output": "h", "value": 8.0, "unit": "mm", "tolerance": 0.0, "why": "standard size" },
+        { "output": "t1", "value": 5.0, "unit": "mm", "tolerance": 0.0, "why": "standard size" },
+        { "output": "t2", "value": 3.3, "unit": "mm", "tolerance": 0.0, "why": "standard size" } ] },
+    { "id": "din6885-d55", "source": "DIN 6885-1 form A size table, shaft over 50 to 58 mm", "calc": "size", "inputs": { "d": 55.0 },
+      "expected": [
+        { "output": "b", "value": 16.0, "unit": "mm", "tolerance": 0.0, "why": "standard size" },
+        { "output": "h", "value": 10.0, "unit": "mm", "tolerance": 0.0, "why": "standard size" },
+        { "output": "t1", "value": 6.0, "unit": "mm", "tolerance": 0.0, "why": "standard size" },
+        { "output": "t2", "value": 4.3, "unit": "mm", "tolerance": 0.0, "why": "standard size" } ] },
+    { "id": "din6885-d70", "source": "DIN 6885-1 form A size table, shaft over 65 to 75 mm", "calc": "size", "inputs": { "d": 70.0 },
+      "expected": [
+        { "output": "b", "value": 20.0, "unit": "mm", "tolerance": 0.0, "why": "standard size" },
+        { "output": "h", "value": 12.0, "unit": "mm", "tolerance": 0.0, "why": "standard size" },
+        { "output": "t1", "value": 7.5, "unit": "mm", "tolerance": 0.0, "why": "standard size" },
+        { "output": "t2", "value": 4.9, "unit": "mm", "tolerance": 0.0, "why": "standard size" } ] },
+    { "id": "kb69-d40-400Nm", "source": "Kimball and Barr, Elements of Machine Design (1909), §69 eq. (1) and (3) worked by hand: 400 N·m on Ø40, 12 × 8 key 50 long, rounded ends",
+      "calc": "check", "inputs": { "d": 40.0, "length": 50.0, "torque": 400000.0 },
+      "expected": [
+        { "output": "force", "value": 20000.0, "unit": "N", "tolerance": 1e-9, "why": "P = 2 T / d exactly" },
+        { "output": "bearing_length", "value": 38.0, "unit": "mm", "tolerance": 1e-9, "why": "l − b for rounded ends" },
+        { "output": "shear", "value": 43.8596, "unit": "MPa", "tolerance": 1e-4, "why": "τ = P / (b l) to six digits" },
+        { "output": "pressure", "value": 175.4386, "unit": "MPa", "tolerance": 1e-4, "why": "p = P / ((h − t1) l) to seven digits" } ] },
+    { "id": "kb69-d25-square-two", "source": "Kimball and Barr §69 eq. (1) and (3) worked by hand: 150 N·m on Ø25, two 8 × 7 keys 40 long, square ends (two keys carry 0.75 of twice one)",
+      "calc": "check", "inputs": { "d": 25.0, "length": 40.0, "torque": 150000.0, "square": 1, "keys": 2 },
+      "expected": [
+        { "output": "force", "value": 12000.0, "unit": "N", "tolerance": 1e-9, "why": "P = 2 T / d exactly" },
+        { "output": "bearing_length", "value": 40.0, "unit": "mm", "tolerance": 1e-9, "why": "the whole length for square ends" },
+        { "output": "shear", "value": 25.0, "unit": "MPa", "tolerance": 1e-6, "why": "12 000 / (1.5 · 8 · 40)" },
+        { "output": "pressure", "value": 66.6667, "unit": "MPa", "tolerance": 1e-5, "why": "12 000 / (1.5 · 3 · 40)" } ] },
+    { "id": "inventor-key-1", "source": "Inventor's results for the same inputs, case K1 (list kept with the owner)", "calc": "check", "pending": true },
+    { "id": "inventor-key-2", "source": "Inventor's results for the same inputs, case K2", "calc": "check", "pending": true }
+  ]
+}

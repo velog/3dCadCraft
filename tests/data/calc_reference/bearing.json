@@ -1,0 +1,32 @@
+{
+  "calculator": "design.bearing",
+  "cases": [
+    { "id": "rp1105-weibull-ball-95", "source": "NASA RP-1105 (Hamrock, Anderson 1983) eq. 76 with the ball bearing slope 10/9 of NASA RP-1152 §5.3: life at 95 % of L10 = 1",
+      "calc": "life", "inputs": { "c": 1.0, "fr": 1.0, "reliability": 0.95 },
+      "expected": [ { "output": "life_at", "value": 0.5232, "unit": "× L10", "tolerance": 0.001, "why": "(ln(1/0.95) / ln(1/0.9))^(9/10) to four digits" } ] },
+    { "id": "rp1105-weibull-roller-95", "source": "NASA RP-1105 eq. 76 with the roller bearing slope 3/2 of NASA RP-1152 §5.3: life at 95 %",
+      "calc": "life", "inputs": { "c": 1.0, "fr": 1.0, "roller": 1, "reliability": 0.95 },
+      "expected": [ { "output": "life_at", "value": 0.6188, "unit": "× L10", "tolerance": 0.001, "why": "(ln(1/0.95) / ln(1/0.9))^(2/3) to four digits" } ] },
+    { "id": "rp1152-5.3-bearings-only", "source": "NASA RP-1152, §5.3 example: the four bearings of the example alone at 95 %",
+      "calc": "system_life", "inputs": { "life1": 1200, "slope1": 1.1111111, "life2": 1500, "slope2": 1.1111111, "life3": 1300, "slope3": 1.5, "life4": 1700, "slope4": 1.5, "reliability": 0.95 },
+      "expected": [ { "output": "life", "value": 265.36, "unit": "h", "tolerance": 0.001, "why": "eq. 75 worked by hand for the bearings alone (the example gives 249 h with the gears)" } ] },
+    { "id": "skf-6204-2kN", "source": "SKF rolling bearings catalogue, 6204 (C = 13.5 kN): basic rating life L10 = (C/P)^3 at P = 2 kN, 1500 rpm",
+      "calc": "life", "inputs": { "c": 13500.0, "fr": 2000.0, "rpm": 1500.0 },
+      "expected": [
+        { "output": "l10", "value": 307.547, "unit": "million revolutions", "tolerance": 0.001, "why": "the catalogue's basic rating life of its C, to six digits" },
+        { "output": "l10_hours", "value": 3417.19, "unit": "h", "tolerance": 0.001, "why": "L10 · 10^6 / (60 n)" } ] },
+    { "id": "skf-6205-combined", "source": "SKF rolling bearings catalogue, 6205 (C = 14.8 kN): Fr 1.5 kN, Fa 0.8 kN with X 0.56, Y 1.6 (the catalogue's factors for its e)",
+      "calc": "life", "inputs": { "c": 14800.0, "fr": 1500.0, "fa": 800.0, "x": 0.56, "y": 1.6 },
+      "expected": [
+        { "output": "fe", "value": 2120.0, "unit": "N", "tolerance": 1e-6, "why": "X Fr + Y Fa exactly" },
+        { "output": "l10", "value": 340.234, "unit": "million revolutions", "tolerance": 0.001, "why": "(C/P)^3 to five digits" } ] },
+    { "id": "skf-6305-5kN", "source": "SKF rolling bearings catalogue, 6305 (C = 23.4 kN): P = 5 kN",
+      "calc": "life", "inputs": { "c": 23400.0, "fr": 5000.0 },
+      "expected": [ { "output": "l10", "value": 102.503, "unit": "million revolutions", "tolerance": 0.001, "why": "(C/P)^3 to six digits" } ] },
+    { "id": "skf-nu205-roller", "source": "SKF rolling bearings catalogue, NU 205 ECP (C = 28.6 kN): roller bearing, P = 6 kN",
+      "calc": "life", "inputs": { "c": 28600.0, "fr": 6000.0, "roller": 1 },
+      "expected": [ { "output": "l10", "value": 182.270, "unit": "million revolutions", "tolerance": 0.002, "why": "(C/P)^(10/3) to five digits" } ] },
+    { "id": "inventor-bearing-1", "source": "Inventor's results for the same inputs, case B1 (list kept with the owner)", "calc": "life", "pending": true },
+    { "id": "inventor-bearing-2", "source": "Inventor's results for the same inputs, case B2", "calc": "life", "pending": true }
+  ]
+}

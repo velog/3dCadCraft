@@ -1,0 +1,25 @@
+{
+  "calculator": "design.compression_spring",
+  "cases": [
+    { "id": "kb43-r1.5", "source": "Kimball and Barr, Elements of Machine Design (1909), §43 example: 1600 lb, 4 in deflection, G 11 000 000 psi, wire 5/8 in, r = 1.5 in (inch units)",
+      "calc": "check", "inputs": { "wire": 0.625, "mean_radius": 1.5, "g": 11000000.0, "load": 1600.0, "deflection": 4.0 },
+      "expected": [
+        { "output": "active", "value": 19.4, "unit": "coils", "tolerance": 0.003, "why": "the book gives three digits" },
+        { "output": "deflection", "value": 4.0, "unit": "in", "tolerance": 1e-9, "why": "the coils were taken for it" },
+        { "output": "stress", "value": 50000.0, "unit": "psi", "tolerance": 0.002, "why": "the book says about 50 000 psi (exact 50 066)" } ] },
+    { "id": "kb43-arbor-3in", "source": "Kimball and Barr §43 example: the same spring wound on a 3 in arbor (r = 1.81 in)",
+      "calc": "check", "inputs": { "wire": 0.625, "mean_radius": 1.81, "g": 11000000.0, "load": 1600.0, "deflection": 4.0 },
+      "expected": [
+        { "output": "active", "value": 11.1, "unit": "coils", "tolerance": 0.005, "why": "the book gives three digits" },
+        { "output": "stress", "value": 60500.0, "unit": "psi", "tolerance": 0.003, "why": "the book gives three digits" } ] },
+    { "id": "kb43-design-60000", "source": "Kimball and Barr §43 example: the radius for an assumed 60 000 psi, eq. (4)",
+      "calc": "design", "inputs": { "wire": 0.625, "g": 11000000.0, "load": 1600.0, "deflection": 4.0, "stress": 60000.0 },
+      "expected": [ { "output": "mean_radius", "value": 1.80, "unit": "in", "tolerance": 0.003, "why": "the book gives three digits" } ] },
+    { "id": "kb43-eq12-quarter", "source": "Kimball and Barr §43 eq. (12): safe stress 40 000 + 15 000 / d psi for 1/4 in wire = 100 000 psi",
+      "calc": "safe_stress", "inputs": { "wire": 6.35 },
+      "expected": [ { "output": "stress", "value": 689.4757, "unit": "MPa", "tolerance": 1e-6, "why": "100 000 psi in MPa" } ] },
+    { "id": "inventor-spring-1", "source": "Inventor's results for the same inputs, case C1 (list kept with the owner)", "calc": "check", "pending": true },
+    { "id": "inventor-spring-2", "source": "Inventor's results for the same inputs, case C2", "calc": "check", "pending": true },
+    { "id": "stock-spring-1", "source": "A spring maker's stock compression spring (designation to be read from a free catalogue): wire, outer diameter, coils, free length → rate, maximum load", "calc": "check", "pending": true }
+  ]
+}

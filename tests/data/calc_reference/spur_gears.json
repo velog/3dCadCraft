@@ -1,0 +1,95 @@
+{
+  "calculator": "design.spur_gear",
+  "cases": [
+    {
+      "id": "rp1152-5.1-geometry",
+      "source": "NASA RP-1152 (Coy, Townsend, Zaretsky 1985), §5.1 example: 28 / 28 teeth, 8 teeth per inch, 20°, 149 kW at 10 000 rpm",
+      "calc": "geometry",
+      "inputs": { "diametral_pitch": 8.0, "z1": 28, "z2": 28, "face1": 9.52, "power_w": 149000.0, "rpm": 10000.0 },
+      "expected": [
+        { "output": "pitch_radius", "value": 44.5, "unit": "mm", "tolerance": 0.002, "why": "the book rounds to 0.1 mm" },
+        { "output": "base_radius", "value": 41.8, "unit": "mm", "tolerance": 0.002, "why": "the book rounds to 0.1 mm" },
+        { "output": "tip_radius", "value": 47.6, "unit": "mm", "tolerance": 0.002, "why": "the book rounds to 0.1 mm" },
+        { "output": "base_pitch", "value": 9.38, "unit": "mm", "tolerance": 0.002, "why": "the book rounds to 0.01 mm" },
+        { "output": "contact_length", "value": 15.10, "unit": "mm", "tolerance": 0.02, "why": "a small difference of large numbers: the book works from radii rounded to 0.1 mm (exact radii give 15.35)" },
+        { "output": "contact_ratio", "value": 1.61, "unit": "", "tolerance": 0.02, "why": "from the rounded path of contact (exact: 1.64)" },
+        { "output": "torque", "value": 142300.0, "unit": "N·mm", "tolerance": 0.002, "why": "the book gives four digits" },
+        { "output": "normal_load", "value": 3400.0, "unit": "N", "tolerance": 0.003, "why": "the book gives two digits plus zeros" }
+      ]
+    },
+    {
+      "id": "rp1152-5.1-life-book",
+      "source": "NASA RP-1152, §5.1 example: surface life eq. 65-69 with the book's rounded geometry",
+      "calc": "life",
+      "inputs": { "diametral_pitch": 8.0, "z1": 28, "z2": 28, "face1": 9.52, "wn": 3400.0, "pitch_d": 89.0, "base_d": 83.6, "tip_d": 95.2, "contact_length_book": 15.10, "center_distance_book": 89.0, "base_pitch_book": 9.38 },
+      "expected": [
+        { "output": "eps_c", "value": 0.1835, "unit": "rad", "tolerance": 0.005, "why": "the book gives four digits" },
+        { "output": "eps_l", "value": 0.1368, "unit": "rad", "tolerance": 0.005, "why": "the book gives four digits" },
+        { "output": "eps_h", "value": 0.0876, "unit": "rad", "tolerance": 0.01, "why": "a difference of rounded angles" },
+        { "output": "loaded_length", "value": 1.333, "unit": "mm", "tolerance": 0.005, "why": "the book gives four digits" },
+        { "output": "curvature_sum", "value": 0.1314, "unit": "1/mm", "tolerance": 0.003, "why": "the book gives four digits" },
+        { "output": "t10", "value": 627.0, "unit": "million cycles", "tolerance": 0.01, "why": "life goes with the load to a high power: input rounding shows several-fold" }
+      ]
+    },
+    {
+      "id": "rp1152-5.1-life-exact",
+      "source": "NASA RP-1152, §5.1 example: the same life from our exact geometry (documented deviation: the book rounds the radii)",
+      "calc": "life",
+      "inputs": { "diametral_pitch": 8.0, "z1": 28, "z2": 28, "face1": 9.52, "wn": 3400.0 },
+      "expected": [
+        { "output": "t10", "value": 627.0, "unit": "million cycles", "tolerance": 0.05, "why": "documented deviation (ours +2.5 %): the exact path of contact is 15.35 mm against the book's 15.10, which moves the load zones; life is very sensitive to them" }
+      ]
+    },
+    {
+      "id": "rp1152-5.4-helical-life",
+      "source": "NASA RP-1152, §5.4 example: the §5.1 pair as a 45° helical gear, face 25.4 mm (transverse plane of §5.1)",
+      "calc": "life",
+      "inputs": { "diametral_pitch": 8.0, "z1": 28, "z2": 28, "face1": 25.4, "helix": 45.0, "helical": 1, "transverse_of_spur": 1, "wn": 3400.0, "life_face": 25.4, "pitch_d": 89.0, "base_d": 83.6, "tip_d": 95.2, "contact_length_book": 15.10, "center_distance_book": 89.0, "base_pitch_book": 9.38 },
+      "expected": [
+        { "output": "curvature_sum", "value": 0.0929, "unit": "1/mm", "tolerance": 0.003, "why": "the book gives three digits" },
+        { "output": "t10", "value": 885000.0, "unit": "million cycles", "tolerance": 0.02, "why": "the book gives three digits (8.85 × 10^11 cycles)" }
+      ]
+    },
+    {
+      "id": "rp1152-5.3-system-life",
+      "source": "NASA RP-1152, §5.3 example: four bearings and two gears, system life at 95 %",
+      "calc": "system_life",
+      "inputs": { "life1": 1200, "slope1": 1.1111111, "life2": 1500, "slope2": 1.1111111, "life3": 1300, "slope3": 1.5, "life4": 1700, "slope4": 1.5, "life5": 1000, "slope5": 2.5, "life6": 1900, "slope6": 2.5, "reliability": 0.95 },
+      "expected": [ { "output": "life", "value": 249.0, "unit": "h", "tolerance": 0.01, "why": "the book gives three digits" } ]
+    },
+    { "id": "rp1152-fig27-20-1000", "source": "NASA RP-1152, Fig. 27 (J of 20° full-depth teeth), 20 teeth against 1000, highest point of single-tooth contact", "calc": "j",
+      "inputs": { "module": 1.0, "z1": 20, "z2": 1000, "clearance": 0.4, "tip_radius_coefficient": 0.35 },
+      "expected": [ { "output": "j", "value": 0.347, "unit": "", "tolerance": 0.05, "why": "read off the figure's curves by eye; our J is laid out from the generated tooth" } ] },
+    { "id": "rp1152-fig27-20-17", "source": "NASA RP-1152, Fig. 27, 20 teeth against 17", "calc": "j",
+      "inputs": { "module": 1.0, "z1": 20, "z2": 17, "clearance": 0.4, "tip_radius_coefficient": 0.35 },
+      "expected": [ { "output": "j", "value": 0.313, "unit": "", "tolerance": 0.05, "why": "read off the figure by eye" } ] },
+    { "id": "rp1152-fig27-40-1000", "source": "NASA RP-1152, Fig. 27, 40 teeth against 1000", "calc": "j",
+      "inputs": { "module": 1.0, "z1": 40, "z2": 1000, "clearance": 0.4, "tip_radius_coefficient": 0.35 },
+      "expected": [ { "output": "j", "value": 0.445, "unit": "", "tolerance": 0.05, "why": "read off the figure by eye" } ] },
+    { "id": "rp1152-fig27-40-17", "source": "NASA RP-1152, Fig. 27, 40 teeth against 17", "calc": "j",
+      "inputs": { "module": 1.0, "z1": 40, "z2": 17, "clearance": 0.4, "tip_radius_coefficient": 0.35 },
+      "expected": [ { "output": "j", "value": 0.379, "unit": "", "tolerance": 0.05, "why": "read off the figure by eye" } ] },
+    { "id": "rp1152-fig27-tip-20", "source": "NASA RP-1152, Fig. 27, load at the tip, 20 teeth", "calc": "j",
+      "inputs": { "module": 1.0, "z1": 20, "z2": 20, "tip": 1, "clearance": 0.4, "tip_radius_coefficient": 0.35 },
+      "expected": [ { "output": "j", "value": 0.238, "unit": "", "tolerance": 0.05, "why": "read off the figure by eye" } ] },
+    { "id": "rp1152-fig27-tip-24", "source": "NASA RP-1152, Fig. 27, load at the tip, 24 teeth", "calc": "j",
+      "inputs": { "module": 1.0, "z1": 24, "z2": 24, "tip": 1, "clearance": 0.4, "tip_radius_coefficient": 0.35 },
+      "expected": [ { "output": "j", "value": 0.249, "unit": "", "tolerance": 0.05, "why": "read off the figure by eye" } ] },
+    { "id": "rp1152-fig27-tip-40", "source": "NASA RP-1152, Fig. 27, load at the tip, 40 teeth", "calc": "j",
+      "inputs": { "module": 1.0, "z1": 40, "z2": 40, "tip": 1, "clearance": 0.4, "tip_radius_coefficient": 0.35 },
+      "expected": [ { "output": "j", "value": 0.272, "unit": "", "tolerance": 0.05, "why": "read off the figure by eye" } ] },
+    { "id": "rp1152-fig27-tip-275", "source": "NASA RP-1152, Fig. 27, load at the tip, 275 teeth", "calc": "j",
+      "inputs": { "module": 1.0, "z1": 275, "z2": 275, "tip": 1, "clearance": 0.4, "tip_radius_coefficient": 0.35 },
+      "expected": [ { "output": "j", "value": 0.308, "unit": "", "tolerance": 0.05, "why": "read off the figure by eye" } ] },
+    { "id": "rp1152-fig25-11-10", "source": "NASA RP-1152, Fig. 25 (dynamic factor), accuracy level 11 at 10 m/s", "calc": "kv",
+      "inputs": { "level": 11, "v": 10.0 }, "expected": [ { "output": "kv", "value": 0.896, "unit": "", "tolerance": 0.025, "why": "read off the figure by eye (±0.02)" } ] },
+    { "id": "rp1152-fig25-8-10", "source": "NASA RP-1152, Fig. 25, level 8 at 10 m/s", "calc": "kv",
+      "inputs": { "level": 8, "v": 10.0 }, "expected": [ { "output": "kv", "value": 0.719, "unit": "", "tolerance": 0.03, "why": "read off the figure by eye (±0.02)" } ] },
+    { "id": "rp1152-fig25-7-20", "source": "NASA RP-1152, Fig. 25, level 7 at 20 m/s", "calc": "kv",
+      "inputs": { "level": 7, "v": 20.0 }, "expected": [ { "output": "kv", "value": 0.597, "unit": "", "tolerance": 0.035, "why": "read off the figure by eye (±0.02)" } ] },
+    { "id": "rp1152-fig25-5-5", "source": "NASA RP-1152, Fig. 25, level 5 and below at 5 m/s", "calc": "kv",
+      "inputs": { "level": 5, "v": 5.0 }, "expected": [ { "output": "kv", "value": 0.611, "unit": "", "tolerance": 0.035, "why": "read off the figure by eye (±0.02)" } ] },
+    { "id": "inventor-gears-1", "source": "Inventor's results for the same inputs, case G1 (list kept with the owner)", "calc": "geometry", "pending": true },
+    { "id": "inventor-gears-2", "source": "Inventor's results for the same inputs, case G2", "calc": "geometry", "pending": true }
+  ]
+}
