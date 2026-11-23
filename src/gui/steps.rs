@@ -657,6 +657,7 @@ mod tests {
         "Rename",
         "Edit Form",
         "Frame Joint",
+        "Sketch Doctor",
         // A window of choices before a file is read: no picks.
         "Import Options",
         "Insert AutoCAD File",
