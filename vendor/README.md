@@ -88,6 +88,10 @@ upstream (2026-11-23, every fix flag on but the held-back one): good at `2dc5ecd
 the support's extension, and the definition path (G^n certificate enclosures) does not finish on the bottle's
 lofted wall. `tests/surface_goals.rs` `the_owners_surface_part_builds_exact` and the two trims of that part fail
 on main as well ("Fillet2: the fillet body is not built"; the test is in the heavy tier and had not run on main).
+Bisected the same way: good at `2dbf779`, fails from `9e91f89` "a chain round whose rail lies wholly on the tangent
+face beyond rolls fully onto it" (#16149). Fillet2 is a loop of 12 edges round the stitched surface part, four of them
+on Fillet1's rounds; with the chain rollover a corner fails ("Fillet Corner Error: Corner Edge Computation
+Failure", `calculate_corner_edges`). Not fixed yet.
 
 solidcore's lib tests on the branch (release, Windows): 5463 pass, 2 fail, both failing on plain upstream
 `4edd24b` too: `blend::fillet_section::section::tests::equal_area_thumbweights_are_the_fork_s` (16 ULP off
