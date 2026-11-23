@@ -1642,14 +1642,79 @@ mod imp {
     /// A loft through `sections` (each a closed loop of pieces, all re-split to the same count
     /// and lined up), `first` the index of the section given first (its cap is the start cap).
     pub(crate) fn loft(sections: &[(Plane, Vec<Piece>)], first: usize) -> Result<Body> {
-        let curves: Vec<Vec<Curve>> = sections.iter().map(|(pl, ps)| curves(pl, ps)).collect::<Result<_>>()?;
+        let mut curves: Vec<Vec<Curve>> = sections.iter().map(|(pl, ps)| curves(pl, ps)).collect::<Result<_>>()?;
         // Ruled between two sections, else smooth through them (cubic from four).
         let degree = match sections.len() {
             0..=2 => 1,
             3 => 2,
             _ => 3,
         };
+        if degree > 1 {
+            same_weights_across(&mut curves);
+        }
         loft_through(sections, first, &curves, degree)
+    }
+
+    /// The widest arc (radians) [`same_weights_across`] writes as one rational quadratic span.
+    const ONE_SPAN_ARC: f64 = 2.0 * std::f64::consts::FRAC_PI_3 + 1e-9;
+
+    /// Where one column of a smooth loft pairs lines with arcs (a square through a circle), every
+    /// curve of the column as one rational quadratic span whose middle weight is the same, or
+    /// nearly, in every section: each arc exactly (middle weight cos(sweep / 2)), each line the
+    /// same segment with its middle point at its middle and the arcs' mean weight. The skin
+    /// interpolates the sections' homogeneous control points across them, so a column whose
+    /// weights alternate (1 on a square's line, 0.71 on a circle's quarter) came out with a
+    /// middle weight near zero between them and its control net thrown far off (SMLib's check
+    /// refused it: "Control Net doubles back on itself"). Columns of one kind, of other curves,
+    /// or with an arc wider than [`ONE_SPAN_ARC`] stay as they are.
+    fn same_weights_across(curves: &mut [Vec<Curve>]) {
+        let Some(n) = curves.first().map(Vec::len) else { return };
+        if curves.iter().any(|s| s.len() != n) {
+            return;
+        }
+        let middle_weight = |c: &Curve| match c {
+            Curve::Arc { start, end, .. } if end - start <= ONE_SPAN_ARC => Some(((end - start) / 2.0).cos()),
+            _ => None,
+        };
+        for i in 0..n {
+            let column: Vec<&Curve> = curves.iter().filter_map(|s| s.get(i)).collect();
+            let lines = column.iter().filter(|c| matches!(c, Curve::Line { .. })).count();
+            let weights: Vec<f64> = column.iter().filter_map(|c| middle_weight(c)).collect();
+            if lines == 0 || weights.is_empty() || lines + weights.len() != column.len() {
+                continue;
+            }
+            let mean = weights.iter().sum::<f64>() / weights.len() as f64;
+            for s in curves.iter_mut() {
+                let Some(c) = s.get_mut(i) else { continue };
+                if let Some(q) = rational_span(c, mean) {
+                    *c = q;
+                }
+            }
+        }
+    }
+
+    /// `c` (a line, or an arc of at most [`ONE_SPAN_ARC`]) as one rational quadratic Bézier span:
+    /// an arc exactly, a line with middle weight `line_weight` (the same segment).
+    fn rational_span(c: &Curve, line_weight: f64) -> Option<Curve> {
+        let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        let points = match *c {
+            Curve::Line { start, end } => {
+                let mid = [0, 1, 2].map(|k| 0.5 * (start[k] + end[k]));
+                vec![[start[0], start[1], start[2], 1.0], [mid[0], mid[1], mid[2], line_weight], [end[0], end[1], end[2], 1.0]]
+            }
+            Curve::Arc { center, axis, reference, radius, start, end } if end - start <= ONE_SPAN_ARC => {
+                let c = Vec3::new(center[0], center[1], center[2]);
+                let a = Vec3::new(axis[0], axis[1], axis[2]);
+                let x = Vec3::new(reference[0], reference[1], reference[2]);
+                let y = a.cross(x);
+                let at = |t: f64, r: f64| c + (x * t.cos() + y * t.sin()) * r;
+                let half = (end - start) / 2.0;
+                let (p0, p1, p2) = (at(start, radius), at(start + half, radius / half.cos()), at(end, radius));
+                vec![[p0.x, p0.y, p0.z, 1.0], [p1.x, p1.y, p1.z, half.cos()], [p2.x, p2.y, p2.z, 1.0]]
+            }
+            _ => return None,
+        };
+        Some(Curve::Nurbs { degree: 2, points, knots })
     }
 
     /// The loft skinned through `curves` (the sections', or with stations between them), `degree`
