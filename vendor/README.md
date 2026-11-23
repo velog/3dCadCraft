@@ -82,8 +82,11 @@ not in the repository (our commits do not touch `p2.rs`).
 
 Known on main and still at `45b62d3`: `part::loft::tests::guided::rails_loft_then_fillet_and_pattern` hangs
 (> 6 h) in the fillet of the bottle's bottom rim (one edge, r 1). It passes at `513e6fc` (52 s) and hangs from
-the move to `3e338c2` on (checked at both commits of our repository); ignored with that reason until solidcore
-is bisected. `tests/surface_goals.rs` `the_owners_surface_part_builds_exact` and the two trims of that part fail
+the move to `3e338c2` on (checked at both commits of our repository); ignored with that reason. Bisected on plain
+upstream (2026-11-23, every fix flag on but the held-back one): good at `2dc5ecd` (16-73 s), hangs (> 300 s) from
+`90f7f96` "a twisted side round is its walls' round between sections" (#13984): a round by its definition rolls on
+the support's extension, and the definition path (G^n certificate enclosures) does not finish on the bottle's
+lofted wall. `tests/surface_goals.rs` `the_owners_surface_part_builds_exact` and the two trims of that part fail
 on main as well ("Fillet2: the fillet body is not built"; the test is in the heavy tier and had not run on main).
 
 solidcore's lib tests on the branch (release, Windows): 5463 pass, 2 fail, both failing on plain upstream
@@ -91,6 +94,19 @@ solidcore's lib tests on the branch (release, Windows): 5463 pass, 2 fail, both 
 in a closed-form weight, as before) and `boolean::topology_intersector::curved_strip::tests::the_strip_drop_keeps_the_curve_when_a_check_refuses`
 (the union of its fixture fails in `make_faceuse`, status 1001, on Windows). At `3e338c2`: 4835 pass, 2 fail
 (the weight, and a source path with `/` that upstream has since fixed).
+
+Pending (local `G:/bs/score`, branch `solidcore-update3`, commit `985a4a3` on `8d3797f`, not pushed to the fork yet,
+so `Cargo.toml` still pins `8d3797f`): `offset_geometry_creation.rs` `keeps_old_edge` skips the proof on both
+extended surfaces when the old edge is the candidate's own circle (`same_circle`). Why: Face Draft of a cylinder wall
+(matrix "draft 5° of a cylinder wall r15", budget 300 ms) took 115 ms at `c178a38b` (fork `5cc433f` on `513e6fc`)
+and 1.62 s on main / kernel-update3. Bisected: 90 ms at upstream `8ee5955`, 1.3 s from the certified local-operation
+reach (#3005, `82e6545`), 0.55 s after "local reach bounds each edge once" (`8e5608a`), 1.6 s again from
+`keeps_old_edge` (#16443, `6c636a1`: `curve_on_surfaces` over the extended surfaces' B-spline nets, 8128 segments,
+0.3 s per rim use). With the commit 1.98 s → 0.96 s side by side on a loaded machine; solidcore's `offset::`,
+`local_operation` and `blend::fillet_executive` lib tests (488) pass, the feature matrix keeps every volume. The rest
+is the reach's interval maxima tightening each rim's bound to 1e-5 through all 16384 pieces: a tightening budget of
+1024 made it 20x faster but `reach::tests` hold the reach to the tolerance, so it is not in. One rim use (a B-spline
+copy of the circle) still takes the proof (0.35 s).
 
 Not rebuilt yet: `thicken_with_tolerance` ignores the tolerance, `chamfer_loops` is plain `chamfer`.
 `docs/ROADMAP.md`, "solidcore probe", lists the open failures.
