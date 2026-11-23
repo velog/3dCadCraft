@@ -116,7 +116,7 @@ By default they are **as in Inventor**. Your own keys: **Tools → Customize →
 | right-click a ribbon tab | **Show Tabs** (turn tabs on / off, Show All), **Minimize Ribbon** | 🟡 |
 | letters with *Show command alias input dialog* on (default) | the list opens next to the cursor with every match, other environments' commands greyed with the reason. One command left: it starts at once (E, RCT). Two letters or more that are a whole alias (RC beside RCT): it starts after 0.6 s unless you are choosing. A single letter with longer ones (R, S, C): it waits. Arrows or Tab choose, Space or Enter or a click starts, Esc closes |
 | **S** (outside a sketch) | new 2D sketch (Start 2D Sketch); in an assembly a sketch of the assembly (Assemble › Sketch) | ✅ |
-| **S3** | Start 3D Sketch: the **3D Sketch tab** (Draw: Line L, Spline SPL, Three Point Arc A, Helical Curve HC, Bend B, Point PT, Equation Curve EC, Auto-Bend AB (toggle); Constrain: Dimension D, Angle AN, Coincident CO, Parallel PA, Perpendicular PE, Parallel to Axis PX, Equal EQ, Fix FX; Modify: 3D Move M (the triad also shows on any selection: arrows, plane squares, rotation rings), Mirror MI; Insert: Include Geometry IG, Project to Surface PS, Intersection Curve IC, Silhouette Curve SC; Exit: Finish 3D Sketch FS); the panel holds the tool's options (Precise Input, radius, pitch…), the selection and the constraints list; Esc closes the triad / box, stops the tool, then finishes; Del deletes the selected constraint glyph; while Line / Point / Arc / Spline / Helical Curve run, a click in empty space lands on the drawing plane through the last point, **Shift+Space** cycles it XY → XZ → YZ (Align to Plane in the panel takes a face or work plane), **Ctrl+R** Ortho; resting ~0.7 s over several things the tool takes opens Select Other (←/→, Shift+wheel, click) | 🟡 |
+| **S3** | Start 3D Sketch: the **3D Sketch tab** (Draw: Line L, Spline SPL, Three Point Arc A, Helical Curve HC, Bend B, Point PT, Equation Curve EC, Auto-Bend AB (toggle); Constrain: Dimension D, Angle AN, Coincident CO, Parallel PA, Perpendicular PE, Parallel to Axis PX, Equal EQ, Fix FX; Modify: 3D Move M (the triad also shows on any selection: arrows, plane squares, rotation rings), Mirror MI; Insert: Include Geometry IG, Project to Surface PS, Intersection Curve IC, Silhouette Curve SC; Exit: Finish 3D Sketch FS); the panel holds the tool's options (Precise Input, radius, pitch…), the selection and the constraints list; Esc closes the triad / box, stops the tool, then finishes; Del deletes the selected constraint glyph; while Line / Point / Arc / Spline / Helical Curve run, a click in empty space lands on the drawing plane through the last point, **Shift+Space** cycles it XY → XZ → YZ (Align to Plane in the panel takes a face or work plane), **Ctrl+R** Ortho; resting ~1 s over several things the tool takes opens Select Other (←/→, Shift+wheel, click) | 🟡 |
 | **]** **/** **.** **UCS** (in an assembly) | Plane / Axis / Point / UCS of the assembly (Assemble › Work Features): the part's work feature commands in the assembly's tools part, components' faces as inputs | 🟡 2026-11-07 |
 | **E** (everywhere; in a sketch it first leaves the sketch) | Extrude | ✅ |
 | **R** | outside a sketch: Revolve; in a sketch: Two Point Rectangle | ✅ |
@@ -138,7 +138,7 @@ By default they are **as in Inventor**. Your own keys: **Tools → Customize →
 | (no key) | Coil / Rib (3D Model → Create): Coil — Profiles → Axis (automatic with a single centerline; a list for origin and work axes); Rib — Profile (the sketch curves) → Boss Centers; a click on a row in the panel makes it active, `x` clears it; Esc cancels | 🟡 waiting for a visual check |
 | (no key) | Sweep / Loft (3D Model → Create): the selectors in the panel are activated by a click; Optimize for Single Selection moves on to the next one by itself; Esc cancels | 🟡 waiting for a visual check |
 | Enter / Ctrl+Enter / right button | Loft: tabs Curves / Conditions / Transition; selectors Sections → Rails or Center Line → Map Point; Enter = Continue while a required input is missing, then OK; Ctrl+Enter = OK; in the menu Continue / Back / OK and Rails / Center Line / Area Loft | 🟡 waiting for a visual check |
-| **P / C** | Place / Constrain (in an assembly) | ⬜ |
+| **P / C** | Place / Constrain (in an assembly; C starts Constrain at once: no longer alias of the assembly starts with C (2026-11-23 they moved: Change Size SZ, Create NC, Copy DPC, Create Derived Substitutes DSU, Assembly Family AFC, Contact Solver SOC, Contact Sets STC, Clevis Pin PCV, Cylindrical Cam YCM, Compression Spring SPC, Cable & Harness HRN, Customize TCS, Center of Gravity GRV); the sketch keeps C = Circle) | 🟡 waiting for the owner's check |
 | **Ctrl+Z / Ctrl+Y** (and Ctrl+Shift+Z) | Undo / Redo | ✅ |
 | **Ctrl+S / Ctrl+Shift+S** | Save / Save As | ✅ |
 | **Ctrl+O / Ctrl+N** | Open / New (empty part; both ask about unsaved changes) | ✅ |
@@ -216,7 +216,7 @@ Works for Line, Center Point Circle, Two Point / Two Point Center Rectangle, Poi
 | Fillet/Chamfer: **Select** Edge / Loop / Feature / Solid | Loop and Feature: click on a face; Solid: All Edges / All Fillets / All Rounds |
 | Fillet: Type Constant / Variable / Chord / Full Round; **Add set** | edge sets with different radii; Full Round: click on the middle face |
 | Line: cursor on a circle/arc near the tangent point | tangent snap ("tangent" glyph): end on the curve + Tangent |
-| resting ~0.7 s over several objects | **Select Other**: `<` `>`, ←/↑ / →/↓ or Shift+wheel cycle, a click on the name selects, Esc closes |
+| resting ~1 s over several objects, or **→ / ↓** at once | **Select Other** (parts, and Constrain in an assembly: the faces behind the nearest one along the ray, then the edges near the cursor): `<` `>`, ←/↑ / →/↓ or Shift+wheel cycle, a click on the name or in the view takes the current one, Esc closes. It does not come up again under the cursor that just picked, nor over an open menu |
 | Enter or Space (no active command) | repeats the last command (in Face Draft / Shell, Enter is Continue / OK) |
 | БГ (bottom right) | prompts in Bulgarian |
 
@@ -261,18 +261,18 @@ axes, centre point), its part's work features and its constraints; with Constrai
 row is a selection (it lights up in the view under the cursor). **Use the current distance** (Constrain
 panel, remembered): on, the offset is the distance the components have now; off, they snap together at 0.
 **The whole assembly command set** ([spec/3.0](spec/3.0-assembly-commands.md), interface only — OK disabled): tabs
-Assemble (Component: Place from Library **PFL**, Change Size **CSZ**, Place Imported CAD Files **PIF**, Create **CRC**, Replace
+Assemble (Component: Place from Library **PFL**, Change Size **SZ**, Place Imported CAD Files **PIF**, Create **NC**, Replace
 **RC** / **RA**; Relationships: Assemble **ASM** (pick on the component to move, then where it goes), Show **SHR** (glyphs: click selects, double click edits, right click for its commands), Show Sick **SSR**, Hide All **HAR**, Show Constraints **SHC** and Show Joints **SHJ** (on / off, also View › Visibility: every constraint's / joint's glyph and a `Fr` glyph per frame member; a selected glyph's value is typed next to it, a joint's glyph is dragged along its motion; right click: Edit, Lock, Limits, Drive, Flip, Suppress, Delete); Pattern **PCO**,
-Mirror **MIC**, Copy **CPC**; Productivity: Make Layout **MKL**, Create Derived Substitutes **CDS**; Simplify
-**SIM**), **Design** (Bolted Connection **BC**, Clevis / Secure / Radial Pin **CVP SCP RDP**, Insert Frame **IFR**,
+Mirror **MIC**, Copy **DPC**; Productivity: Make Layout **MKL**, Create Derived Substitutes **DSU**; Simplify
+**SIM**), **Design** (Bolted Connection **BC**, Clevis / Secure / Radial Pin **PCV SCP RDP**, Insert Frame **IFR**,
 Insert End Cap **FEC**, Change **FCH**, Frame Member Info **FMN**, Miter **FMI**, Notch **FNO**, Corner Joint **FCJ**,
 Trim/Extend **FTE**, Lengthen/Shorten **FLS**, Reuse / Change Reuse **FRU FCR**, Remove End Treatments **FRE**, Refresh
 **FRF**, Edit Frame **FED** (Insert Frame's picked lines are a list: hover lights a line, a click chooses its row for an own placement, the pencil picks it again, x removes it; Remove Overlapping Members; a member's right-click *Position ›* Anchor / Rotate 90° / Mirror / Flip / Reset; a component's *Variants* folder in the browser: double-click a variant to place it), Beam and Column Calculator **BCC**,
 Shaft **SHF**, Spur / Worm / Bevel Gear **SPG WGR BVG**, Bearing **BRG**, Key **KEY**, V-Belts **VBT**, Synchronous
-Belts **SBT**, Roller Chains **RCH**, Disc / Linear / Cylindrical Cam **DCM LCM CCM**, Involute / Parallel Splines
-**ISP PSP**, O-Ring **ORG**, Compression / Extension / Torsion / Belleville Spring **CSP ESP TSP BSP**; every calculating generator shows a **?** beside its fields — hover for the explanation, click to put it in the **Explanations** pane — and a hover on a result gives its formula with the numbers; a generated gear, key or spring has *Edit Spur Gears... / Edit Key... / Edit Compression Spring...* in its component menu), Inspect ›
-Analyze Interference **INT**, Manage › Create Assembly Family **CAF**, View › Degrees of Freedom **DOF**, Environments
-(Tube & Pipe **TAP**, Cable & Harness **CAH**, Dynamic Simulation **DSI**, Frame Analysis **FAN**, Stress Analysis **STA**, Studio **STU**,
+Belts **SBT**, Roller Chains **RCH**, Disc / Linear / Cylindrical Cam **DCM LCM YCM**, Involute / Parallel Splines
+**ISP PSP**, O-Ring **ORG**, Compression / Extension / Torsion / Belleville Spring **SPC ESP TSP BSP**; every calculating generator shows a **?** beside its fields — hover for the explanation, click to put it in the **Explanations** pane — and a hover on a result gives its formula with the numbers; a generated gear, key or spring has *Edit Spur Gears... / Edit Key... / Edit Compression Spring...* in its component menu), Inspect ›
+Analyze Interference **INT**, Manage › Create Assembly Family **AFC**, View › Degrees of Freedom **DOF**, Environments
+(Tube & Pipe **TAP**, Cable & Harness **HRN**, Dynamic Simulation **DSI**, Frame Analysis **FAN**, Stress Analysis **STA**, Studio **STU**,
 Presentation **PRS**), Frame Analysis tab (Create Simulation **FCS**, Simulate **FSI**, Beam Properties **FBP**, Beam Materials **FBM**, Custom Node **FCN**, Frame Analysis Settings **FST**, Diagram **FDG**, Color Bar **FCB**, Report **FRT**, Fixed / Pinned / Floating Pinned / Custom **FFX FPN FFL FCC**, Force **FFO**, Continuous Load **FCL**, Moment / Axial / Bending **FMO FAM FBE**, Gravity **FGR**, Release **FRL**, Rigid Link **FRK**, Beam Detail **FBD**, Animate **FAT**, Finish **FFN**). Each opens its panel in Properties: selectors take a component (click it) or a face / edge of
 one; the selected components fill the first selector; Enter / right-click Continue / Esc as in the other
 commands. A component's right-click menu offers Replace, Pattern, Mirror, Copy and Analyze Interference with it.
@@ -379,9 +379,9 @@ Sketch Driven Pattern **SDP**, Stitch **STI**, Sculpt **SCU**, Patch **PAT**, Tr
 Surface **RUS**, Replace Face **RF**, Repair Bodies **RB**, Fit Mesh Face **FMF**, Grill **GRL**, Boss **BOS**, Rest
 **RST**, Snap Fit **SNF**, Rule Fillet **RUF**, Lip **LIP**, Freeform Box / Plane / Cylinder / Sphere / Torus /
 Quadball / Face / Convert **FFB FFP FFY FFS FFT FFQ FFF FFC**, Zebra **ZEB**, Draft Analysis **DFA**, Curvature
-**CUR**, Surface Analysis **SAN**, Section Analysis **SEA**, Extract Feature Template **XFT**, Create Part Family **CPF**, Connection **CNN**, Insert Feature Template **IFT**, Insert Object **INO**, Make Part **MKP**, Make Components **MKC**, Assembly Features **AF**, Author Frame Profile **AFP**, Customize **CUS**, Studio
+**CUR**, Surface Analysis **SAN**, Section Analysis **SEA**, Extract Feature Template **XFT**, Create Part Family **CPF**, Connection **CNN**, Insert Feature Template **IFT**, Insert Object **INO**, Make Part **MKP**, Make Components **MKC**, Assembly Features **AF**, Author Frame Profile **AFP**, Customize **TCS**, Studio
 **STU**, Stress Analysis **STA**, Shape Generator **SHG**, 3D Print **3DP**, BIM Content **BIM**, Center of Gravity
-**COG**, Analysis Visibility **ANV**, Shadows **SHD**, Reflections **RFL**, Ground Plane **GRP**, Ray Tracing **RTR**.
+**GRV**, Analysis Visibility **ANV**, Shadows **SHD**, Reflections **RFL**, Ground Plane **GRP**, Ray Tracing **RTR**.
 Emboss, Extend and Extract Feature Template do not start with E (E must start Extrude at once).
 🟡 waiting for the owner's check.
 
@@ -524,5 +524,5 @@ Part › Manage › Variants: VAR New Variant, VTB Variants Table.
 
 Assembly › Representations: DVR New View Representation, PRP New Positional Representation, VAR New Variant, VTB Variants Table, VPR Verify Positions.
 
-Assembly › Motion: CSO Contact Solver, CST Contact Sets, MLK Motion, MST Motion Study, EXV Exploded View. Tab Demote, Shift+Tab Promote, Ctrl+B
+Assembly › Motion: SOC Contact Solver, STC Contact Sets, MLK Motion, MST Motion Study, EXV Exploded View. Tab Demote, Shift+Tab Promote, Ctrl+B
 Find in Browser, Ctrl+F browser search, Ctrl+= / `RU` Return (one level up) and Ctrl+- / `RTT` Return to Top while editing in place (also the Return panel at the end of every ribbon tab, the bar above the browser with the path `Top › Sub › Part` whose levels are links, and the view's right-click menu; Esc returns one level when no command, sketch or selection is left to end). Browser drag and drop: a component onto another row goes before it, onto a folder into it, onto the assembly's row to the end; a part inside a subassembly onto the assembly's row is promoted.

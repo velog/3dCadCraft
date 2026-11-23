@@ -1370,9 +1370,13 @@ screenshot and measure first (crop + `-scale 300%` to locate small dots).
   with its XY plane on the pick (`create::frame_on`) and Flush to it; until Edit in place (T2) the new part opens in its own
   tab. Edit in place (T2) makes the part the active document and draws the rest of the assembly around it from
   `AsmUi::in_place` (`in_place_scene`, valid only while `came_from` is that assembly). A subassembly node lists its components read-only (`asm_browser::nested_rows`, `AsmSub::Part` selection).
-- **Edge picking in an assembly** (`constrain.rs::geom_under`): the occlusion test takes the edge's point nearest
-  the eye ray and a depth margin of 2 % of the distance — with the screen parameter and a 0.1 mm margin no plate
-  edge could be picked (the face it bounds, hit a pixel away, was always "in front").
+- **Edge picking in an assembly** (`constrain.rs::geom_under`, `command::depth`): the occlusion test takes the edge's
+  point nearest the eye ray; the face it bounds never hides it (hit a pixel away, it is "in front" at a grazing view —
+  with a 0.1 mm margin no plate edge could be picked), any other face does past two pixels of depth. A margin of 2 % of
+  the distance, used until 2026-11-23, let the edges and vertices of the plate *behind* win over the face in front. What
+  lies behind is reached through Select Other (rest ~1 s, or → / ↓ at once; `cons_select_other`), and Constrain's
+  faces are lit in the scene's overlay (`add_cons_faces`, depth-tested), never painted flat over the view. Select Other
+  never opens over a popup nor again under the cursor that just picked (`depth::may_open`).
 - **BOM** (`assembly::bom`, `gui/bom.rs`): computed every frame from the occurrences and each component's
   Properties (`bom_info` through `with_part` / `part_file`); only `IProperties::bom_structure` and
   `Occurrence::bom` are stored.

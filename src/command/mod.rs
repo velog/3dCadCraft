@@ -13,6 +13,7 @@
 //! executed through one entry point, shared by GUI, scripts and the MCP API,
 //! with this history storing commands/deltas instead of full copies.
 
+pub mod depth;
 pub mod flow;
 pub mod matcher;
 pub mod selection;

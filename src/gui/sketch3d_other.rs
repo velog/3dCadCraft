@@ -242,7 +242,7 @@ impl CadCraftApp {
             && let Some((_, since)) = self.sketch3d.as_ref().and_then(|e| e.rest)
             && since.is_finite()
         {
-            let wait = (since + 0.75 - now).max(0.0);
+            let wait = (since + crate::command::depth::REST_SECONDS + 0.05 - now).max(0.0);
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs_f64(wait));
         }
@@ -252,7 +252,11 @@ impl CadCraftApp {
                 (pointer, self.sketch3d.as_ref().and_then(|e| e.rest))
             && rect.contains(p)
             && p.distance(at) <= 3.0
-            && now - since > 0.7
+            && crate::command::depth::may_open(
+                now - since,
+                false,
+                egui::Popup::is_any_open(ui.ctx()),
+            )
         {
             let items = self.sk3_candidates(p, rect, want);
             if let Some(e) = self.sketch3d.as_mut() {
