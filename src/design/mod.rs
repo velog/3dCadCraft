@@ -13,6 +13,8 @@ pub mod explain;
 pub mod gear;
 pub mod gear_model;
 pub mod key;
+pub mod record;
+pub mod reference;
 pub mod shaft;
 pub mod shaft_calc;
 pub mod spring;

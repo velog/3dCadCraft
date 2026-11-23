@@ -1707,6 +1707,36 @@ pub const RESULTS: &[Entry] = &[
         "—",
         "—"
     ),
+    e!(
+        SPRING,
+        "Minimum Load F1",
+        "F1",
+        "N",
+        "The load the spring already carries at its installed length (its preload), from the rate.",
+        "Usually 20–50 % of the working load: enough to hold the parts, little enough to leave a stroke.",
+        "No preload: the parts are loose until the stroke starts.",
+        "Close to the working load: the stroke is short and the spring works near its limit all the time."
+    ),
+    e!(
+        SPRING,
+        "Installed Length L1",
+        "L1",
+        "mm",
+        "The length at which the spring carries the minimum load, from the rate.",
+        "Between the solid length and the free length.",
+        "At or below the solid length: the spring cannot be fitted.",
+        "At the free length: no preload."
+    ),
+    e!(
+        SPRING,
+        "Working Stroke",
+        "h",
+        "mm",
+        "How far the spring travels between the installed position (minimum load) and the working load.",
+        "What the mechanism needs; keep the working length above the solid length by about 10 % of the deflection.",
+        "—",
+        "—"
+    ),
 ];
 
 /// Every formula.
@@ -1966,6 +1996,30 @@ pub const FORMULAS: &[Formula] = &[
         "z1 closed, z2 transition coils, n active, t pitch",
         KB,
         "The pitch changes linearly over a transition; closed coils rise one wire a turn."
+    ),
+    f!(
+        SPRING,
+        "Minimum Load F1",
+        "F1 = k·(L0 − L1)",
+        "k rate, L0 free length, L1 installed length",
+        "D. S. Kimball, J. H. Barr, Elements of Machine Design (1909), §43 eq. (2): δ = P / k",
+        "Linear spring: the rate holds from the free length to the solid length."
+    ),
+    f!(
+        SPRING,
+        "Installed Length L1",
+        "L1 = L0 − F1 / k",
+        "k rate, L0 free length, F1 minimum load",
+        "D. S. Kimball, J. H. Barr, Elements of Machine Design (1909), §43 eq. (2): δ = P / k",
+        "Linear spring."
+    ),
+    f!(
+        SPRING,
+        "Working Stroke",
+        "h = L1 − L8 = (F8 − F1) / k",
+        "L8 working length under the working load F8",
+        "D. S. Kimball, J. H. Barr, Elements of Machine Design (1909), §43 eq. (2)",
+        "Linear spring."
     ),
 ];
 

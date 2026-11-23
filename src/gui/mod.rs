@@ -44,6 +44,7 @@ mod bom;
 mod bom_thumbs;
 mod breadcrumb;
 mod browser_edit;
+mod calc_records;
 mod camera;
 mod cmd_search;
 mod coil_rib;
@@ -1332,6 +1333,8 @@ struct CadCraftApp {
     /// The open panel of a part command whose logic comes later
     /// (`gui/part_planned.rs`, spec 2.0).
     part_planned: Option<part_planned::PartDialog>,
+    /// The saved calculations' windows (`gui/calc_records.rs`).
+    calc: calc_records::CalcUi,
     /// The open Combine command.
     combine_draft: Option<combine_split::CombineDraft>,
     /// The open Split command.
@@ -1631,6 +1634,7 @@ impl CadCraftApp {
             rib_draft: None,
             draft_draft: None,
             part_planned: None,
+            calc: Default::default(),
             thicken_draft: None,
             delete_draft: None,
             move_draft: None,
@@ -9338,7 +9342,7 @@ impl eframe::App for CadCraftApp {
         self.alias_window(&ctx);
         self.place_window(&ctx);
         self.library_window(&ctx);
-        self.calc_report_window(&ctx);
+        self.calc_windows(&ctx);
         self.smart_drop_window(&ctx);
         self.change_size_window(&ctx);
         self.connections_window(&ctx);

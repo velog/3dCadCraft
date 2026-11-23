@@ -1,0 +1,103 @@
+{
+  "calculator": "design.shaft",
+  "cases": [
+    {
+      "id": "rp1123-app-eq28",
+      "source": "NASA RP-1123 (Loewenthal 1984), Application Example: eq. 28 at the first guess d = 55 mm, SAE 1045",
+      "calc": "eq28",
+      "inputs": { "sf0": 323.0, "tm": 3000000.0, "mm": 0.0, "d": 55.0, "sy": 634.0, "su": 724.0 },
+      "expected": [
+        { "output": "limit", "value": 313.0, "unit": "MPa", "tolerance": 0.002, "why": "the report gives three digits" }
+      ]
+    },
+    {
+      "id": "rp1123-app-slope",
+      "source": "NASA RP-1123, Application Example: S-N slope b = log(1227 / 125) / 6",
+      "calc": "sn_slope",
+      "inputs": { "coefficient": 1227.0, "sf": 125.0, "nf": 1000000.0 },
+      "expected": [
+        { "output": "b", "value": 0.165, "unit": "", "tolerance": 0.003, "why": "the report gives three digits" },
+        { "output": "inverse_b", "value": 6.05, "unit": "", "tolerance": 0.003, "why": "the report gives three digits" }
+      ]
+    },
+    {
+      "id": "rp1123-app-eq31",
+      "source": "NASA RP-1123, Application Example: eq. 31, blocks of 2000 / 1500 / 1000 N·m at 15 / 35 / 50 %, FS 2",
+      "calc": "eq31",
+      "inputs": { "fs": 2.0, "sf": 125.0, "b": 0.165, "share1": 0.015, "moment1": 2000000.0, "share2": 0.035, "moment2": 1500000.0, "share3": 0.05, "moment3": 1000000.0 },
+      "expected": [
+        { "output": "d3", "value": 171000.0, "unit": "mm³", "tolerance": 0.015, "why": "the report raises to 6.05 and back to 0.165 (not exactly inverse) in N·m and Pa: one b gives 1.4 % more" },
+        { "output": "d", "value": 56.0, "unit": "mm", "tolerance": 0.01, "why": "the report rounds to 1 mm" }
+      ]
+    },
+    {
+      "id": "rp1123-app-eq31-one-block",
+      "source": "NASA RP-1123, Application Example: eq. 31 with the 2000 N·m block only",
+      "calc": "eq31",
+      "inputs": { "fs": 2.0, "sf": 125.2, "b": 0.16533, "share1": 0.015, "moment1": 2000000.0 },
+      "expected": [
+        { "output": "d", "value": 54.0, "unit": "mm", "tolerance": 0.015, "why": "the report rounds to 1 mm" }
+      ]
+    },
+    {
+      "id": "rp1123-table3-90",
+      "source": "NASA RP-1123, Table III (reliability factor kc, 8 % deviation), 90 %",
+      "calc": "kc",
+      "inputs": { "index": 1 },
+      "expected": [ { "output": "kc", "value": 0.897, "unit": "", "tolerance": 0.002, "why": "table value to three digits" } ]
+    },
+    {
+      "id": "rp1123-table3-99",
+      "source": "NASA RP-1123, Table III, 99 %",
+      "calc": "kc",
+      "inputs": { "index": 2 },
+      "expected": [ { "output": "kc", "value": 0.868, "unit": "", "tolerance": 0.002, "why": "table value to three digits" } ]
+    },
+    {
+      "id": "rp1123-table3-99.99",
+      "source": "NASA RP-1123, Table III, 99.99 %",
+      "calc": "kc",
+      "inputs": { "index": 4 },
+      "expected": [ { "output": "kc", "value": 0.753, "unit": "", "tolerance": 0.002, "why": "table value to three digits" } ]
+    },
+    {
+      "id": "rp1123-eq21-specimen",
+      "source": "NASA RP-1123, eq. 21: the 7.62 mm specimen has kb = 1",
+      "calc": "kb",
+      "inputs": { "d": 7.62 },
+      "expected": [ { "output": "kb", "value": 1.0, "unit": "", "tolerance": 1e-9, "why": "exact by definition" } ]
+    },
+    {
+      "id": "rp1123-fig8-notch",
+      "source": "NASA RP-1123, eq. 25 with the notch of Fig. 8 (Kt 1.76, q 0.79)",
+      "calc": "ke",
+      "inputs": { "kt": 1.76, "q": 0.79 },
+      "expected": [ { "output": "ke", "value": 0.625, "unit": "", "tolerance": 0.005, "why": "Kt and q read off the report's figures" } ]
+    },
+    {
+      "id": "beam-central-force",
+      "source": "Closed-form beam on two supports, central force (R = F/2, M = F L / 4, y = F L³ / (48 E I)); the beam model RP-1123 sizes with",
+      "calc": "beam",
+      "inputs": { "d": 40.0, "length": 1000.0, "at": 500.0, "force": 1000.0, "e": 206000.0 },
+      "expected": [
+        { "output": "reaction1", "value": 500.0, "unit": "N", "tolerance": 0.001, "why": "400 divisions of the integration" },
+        { "output": "moment", "value": 250000.0, "unit": "N·mm", "tolerance": 0.003, "why": "the peak falls on a division point within 1/400 of the length" },
+        { "output": "deflection", "value": 0.80479, "unit": "mm", "tolerance": 0.005, "why": "numerical integration of M / (E I) over 400 divisions" }
+      ]
+    },
+    {
+      "id": "beam-off-centre",
+      "source": "Closed-form beam on two supports, force at a = 300 of L = 1000 (R1 = F b / L, M = F a b / L)",
+      "calc": "beam",
+      "inputs": { "d": 50.0, "length": 1000.0, "at": 300.0, "force": 2000.0, "e": 206000.0 },
+      "expected": [
+        { "output": "reaction1", "value": 1400.0, "unit": "N", "tolerance": 0.001, "why": "400 divisions of the integration" },
+        { "output": "reaction2", "value": 600.0, "unit": "N", "tolerance": 0.002, "why": "400 divisions of the integration" },
+        { "output": "moment", "value": 420000.0, "unit": "N·mm", "tolerance": 0.003, "why": "the peak falls on a division point" },
+        { "output": "bending_stress", "value": 34.224, "unit": "MPa", "tolerance": 0.003, "why": "σ = 32 M / (π d³) at the peak" }
+      ]
+    },
+    { "id": "inventor-shaft-1", "source": "Inventor's results for the same inputs, case S1 (list kept with the owner)", "calc": "beam", "pending": true },
+    { "id": "inventor-shaft-2", "source": "Inventor's results for the same inputs, case S2", "calc": "beam", "pending": true }
+  ]
+}

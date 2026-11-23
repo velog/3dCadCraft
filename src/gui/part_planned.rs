@@ -3732,27 +3732,27 @@ impl CadCraftApp {
                 }
             }
             Planned::Asm(super::asm_planned::AsmPlanned::Shaft) => {
-                if self.shaft_ok(&d) {
+                if self.design_ok(&d) {
                     self.part_planned = None;
                 }
             }
             Planned::Asm(super::asm_planned::AsmPlanned::SpurGear) => {
-                if self.gear_ok(&d) {
+                if self.design_ok(&d) {
                     self.part_planned = None;
                 }
             }
             Planned::Asm(super::asm_planned::AsmPlanned::Key) => {
-                if self.key_ok(&d) {
+                if self.design_ok(&d) {
                     self.part_planned = None;
                 }
             }
             Planned::Asm(super::asm_planned::AsmPlanned::Bearing) => {
-                if self.bearing_ok(&d) {
+                if self.design_ok(&d) {
                     self.part_planned = None;
                 }
             }
             Planned::Asm(super::asm_planned::AsmPlanned::CompressionSpring) => {
-                if self.spring_ok(&d) {
+                if self.design_ok(&d) {
                     self.part_planned = None;
                 }
             }
