@@ -159,6 +159,7 @@ mod sketch3d_insert;
 mod sketch3d_other;
 mod sketch3d_plane;
 mod sketch3d_view;
+mod sketch_doctor;
 mod sketch_marking;
 mod sketch_text;
 mod sketch_tools;
@@ -993,6 +994,8 @@ struct CadCraftApp {
     /// Regions of the edited sketch, keyed by the sketch's serialised form
     /// (recomputed only when the sketch changes).
     regions_cache: std::cell::RefCell<Option<(String, Vec<crate::sketch::Region>)>>,
+    /// The open sketch's open ends and no-profile flag (`sketch_doctor::open_info`).
+    open_info_cache: std::cell::RefCell<Option<(String, sketch_doctor::OpenInfo)>>,
     dragging: Option<PointId>,
     /// The 3D view's rectangle at the last frame (to put in-place editors
     /// over dimension texts).
@@ -1156,6 +1159,10 @@ struct CadCraftApp {
     text_draft: Option<sketch_text::TextDraft>,
     /// Insert AutoCAD File's panel (spec 1.11a).
     dxf_draft: Option<insert_dxf::DxfDraft>,
+    /// The open Sketch Doctor panel (spec 1.9a).
+    doctor: Option<sketch_doctor::DoctorUi>,
+    /// A profile command's error offers Sketch Doctor on this sketch (while that message shows).
+    doctor_offer: Option<(usize, String)>,
     /// The last text's options (the next one starts with them).
     last_text: Option<crate::sketch::text::TextSpec>,
     /// Line tool: dragging from a curve end (point, start position in
@@ -1249,6 +1256,8 @@ struct CadCraftApp {
     ctrl_rmb: bool,
     /// Application Options: those constraints in a ring, not a column.
     constraint_ring: bool,
+    /// Application Options › Sketch: open ends marked while sketching (spec 1.9a §3.18).
+    show_open_ends: bool,
     /// The ring, open at this point.
     constraint_menu: Option<egui::Pos2>,
     /// It opened this frame (the press that opened it must not close it).
@@ -1474,6 +1483,7 @@ impl CadCraftApp {
             scene_dirty: true,
             overlay_dirty: true,
             regions_cache: Default::default(),
+            open_info_cache: Default::default(),
             dragging: None,
             extrude: None,
             suspended_draft: None,
@@ -1554,6 +1564,8 @@ impl CadCraftApp {
             tools: SketchTools::default(),
             text_draft: None,
             dxf_draft: None,
+            doctor: None,
+            doctor_offer: None,
             last_text: None,
             arc_drag: None,
             dragging_entity: None,
@@ -1588,6 +1600,7 @@ impl CadCraftApp {
             shift_rmb: false,
             ctrl_rmb: false,
             constraint_ring: false,
+            show_open_ends: true,
             constraint_menu: None,
             constraint_menu_fresh: false,
             menu_at: None,
@@ -1896,6 +1909,7 @@ impl CadCraftApp {
         self.project_geometry = false;
         self.relink = None;
         self.slice = false;
+        self.doctor = None;
         // The features using the sketch follow it now (Inventor updates the
         // model on Finish Sketch). Without this the body stayed as it was
         // until Rebuild All, and the session journal recorded that stale
@@ -2191,11 +2205,27 @@ impl CadCraftApp {
                 .filter(|&i| i < n && usable(self, i))
                 .or_else(|| (0..n).rev().find(|&i| usable(self, i)))
         }) else {
-            self.file_status = Some(Err(format!(
-                "{cmd}: no free or visible sketch has a closed profile"
-            )));
+            // Say why, and offer Sketch Doctor on the sketch meant (spec 1.9a §3.20).
+            let meant = preferred
+                .filter(|&i| i < n)
+                .or_else(|| (0..n).rev().find(|&i| self.why_no_profile(i).is_some()));
+            let why = meant.and_then(|i| self.why_no_profile(i));
+            let msg = match (&why, meant) {
+                (Some(w), Some(_)) => format!("{cmd}: {w} - Sketch Doctor can repair it"),
+                _ => format!("{cmd}: no free or visible sketch has a closed profile"),
+            };
+            self.doctor_offer = meant.filter(|_| why.is_some()).map(|i| (i, msg.clone()));
+            self.file_status = Some(Err(msg));
             return;
         };
+        if open_only == Some(sketch)
+            && let Some(w) = self.why_no_profile(sketch)
+        {
+            // An open outline gives a surface (Inventor); say so, Sketch Doctor can close it.
+            let msg = format!("{cmd}: {w} - a surface is made; Sketch Doctor can close it");
+            self.doctor_offer = Some((sketch, msg.clone()));
+            self.file_status = Some(Ok(msg));
+        }
         let regions = self.sketch_regions(&self.part().sketches[sketch].sketch);
         let profiles =
             crate::part::extrude::default_profiles(&self.part().sketches[sketch], &regions);
@@ -5081,6 +5111,7 @@ impl CadCraftApp {
             AppCmd::Export(f) => self.open_dialog(files::DialogPurpose::Export(f)),
             AppCmd::ExportFace => self.export_face_start(),
             AppCmd::InsertDxf => self.insert_dxf_start(),
+            AppCmd::SketchDoctor => self.sketch_doctor_start(),
             AppCmd::Help => self.open_help(),
             AppCmd::SaveDiagnostics => self.open_dialog(files::DialogPurpose::Diagnostics),
             AppCmd::OpenLogsFolder => self.open_logs_folder(),
@@ -7311,6 +7342,12 @@ impl CadCraftApp {
                             ui.close();
                         }
                     }
+                    if icons::menu_item(ui, Some(icons::Icon::SketchDoctor), "Sketch Doctor", true)
+                        .clicked()
+                    {
+                        self.sketch_doctor_start();
+                        ui.close();
+                    }
                     if icons::menu_item(ui, Some(icons::Icon::Finish), "Finish 2D Sketch", true)
                         .clicked()
                     {
@@ -8480,6 +8517,7 @@ impl CadCraftApp {
         self.text_take_click();
         self.text_preview(&painter, rect);
         self.insert_dxf_preview(&painter, rect);
+        self.sketch_doctor_overlay(&painter, rect);
         // A double click on a text edits it (spec 1.11).
         if self.tools.tool == Tool::Select
             && self.text_draft.is_none()

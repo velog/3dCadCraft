@@ -64,6 +64,64 @@ pub fn tr(s: &str) -> Cow<'_, str> {
 
 /// English → Bulgarian. Command names (before the colon) stay English.
 const TABLE: &[(&str, &str)] = &[
+    ("No problems found", "Няма намерени проблеми"),
+    ("No closed profile", "Няма затворен профил"),
+    (
+        "Two ends almost meet, so the outline is not closed and gives no profile. Close Gap ties them with a Coincident constraint.",
+        "Два края почти се допират: контурът не е затворен и не дава профил. Close Gap ги свързва с ограничение Coincident.",
+    ),
+    (
+        "An end stops just short of another curve (or a hair past it). Put End on Curve ties it to that curve; Extend runs the curve on to it.",
+        "Край спира малко преди друга крива (или малко след нея). Put End on Curve го поставя върху тази крива; Extend удължава кривата до нея.",
+    ),
+    (
+        "A chain of curves whose two ends are open bounds no area. Close Loop with a Line joins its ends, or draw the missing curves.",
+        "Верига от криви с два отворени края: не огражда площ. Close Loop with a Line свързва краищата ѝ, или начертайте липсващите криви.",
+    ),
+    (
+        "A curve sticks out of a closed region into an open end. It does not stop the profile but is left over: Trim removes it.",
+        "Крива стърчи от затворена област с отворен край. Не пречи на профила, но е излишна: Trim я премахва.",
+    ),
+    (
+        "A curve runs past the corner it should end in. Trim cuts off the part beyond the crossing.",
+        "Крива продължава след ъгъла, в който трябва да свършва. Trim отрязва частта след пресечната точка.",
+    ),
+    (
+        "A curve connected to nothing, outside every closed loop. Delete it, or connect it with sketch commands.",
+        "Крива, несвързана с нищо, извън всеки затворен контур. Изтрийте я или я свържете с командите на скицата.",
+    ),
+    (
+        "The same curve is drawn twice. Two edges between the same points can hide gaps and confuse profiles: the copy with fewer constraints is deleted.",
+        "Една и съща крива е начертана два пъти. Два ръба между едни и същи точки могат да скрият пролуки и да объркат профилите: изтрива се копието с по-малко ограничения.",
+    ),
+    (
+        "Two curves lie partly on each other. Delete the shorter one, or trim them so they only meet at their ends.",
+        "Две криви частично лежат една върху друга. Изтрийте по-късата или ги отрежете така, че да се срещат само в краищата си.",
+    ),
+    (
+        "A curve shorter than the limit (often an import artefact). It is deleted and its ends are joined.",
+        "Крива, по-къса от границата (често остатък от импорт). Изтрива се и краищата ѝ се свързват.",
+    ),
+    (
+        "A closed loop crosses itself (or a spline crosses itself). Features cannot use such a loop as one profile: repair it with the sketch commands (Trim, move the points).",
+        "Затворен контур пресича сам себе си (или сплайн се самопресича). Операциите не могат да го ползват като един профил: поправете го с командите на скицата (Trim, преместване на точките).",
+    ),
+    (
+        "Two points lie on one another but are not tied, so moving one would open the sketch. Close Gap adds the Coincident constraint.",
+        "Две точки лежат една върху друга, но не са свързани: преместването на едната би отворило скицата. Close Gap добавя ограничение Coincident.",
+    ),
+    (
+        "Some constraints repeat what others already say. Delete one of the listed constraints (each is highlighted).",
+        "Някои ограничения повтарят вече зададеното от други. Изтрийте едно от изброените ограничения (всяко е осветено).",
+    ),
+    (
+        "The constraints cannot all hold, so the sketch does not solve. Delete one of the listed constraints.",
+        "Ограниченията не могат да бъдат изпълнени заедно, затова скицата не се решава. Изтрийте едно от изброените ограничения.",
+    ),
+    (
+        "Edit Sketch: repair it with the sketch commands",
+        "Edit Sketch: поправете го с командите на скицата",
+    ),
     ("The shaft's overall length.", "Общата дължина на вала."),
     (
         "The shaft's mass from its sections and the density.",

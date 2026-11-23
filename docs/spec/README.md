@@ -94,6 +94,7 @@ One file per feature or mechanism. Each file describes **exactly what** the feat
 | [1.7-patterns.md](1.7-patterns.md) | Rectangular, Circular, Mirror |
 | [1.8-project-geometry.md](1.8-project-geometry.md) | Project Geometry |
 | [1.9-profiles.md](1.9-profiles.md) | Profiles and regions |
+| [1.9a-sketch-doctor.md](1.9a-sketch-doctor.md) | Sketch Doctor: diagnose and repair a sketch (open loops, gaps, duplicates, tiny curves, self-intersections, constraints) |
 | [2.0-part-commands.md](2.0-part-commands.md) | The whole Inventor part command set (3D Model, Inspect, Tools, Manage, View, Environments) with every dialog, interface first; right-click menus by object kind (rule 17) |
 | [5.4-surfaces.md](5.4-surfaces.md) | Stitch, Boundary Patch, Trim, Extend, Ruled Surface, Replace Face, Sculpt as `BodyOp` variants (format revision 37) |
 | [5.5-freeform.md](5.5-freeform.md) | Freeform: control-cage B-spline surfaces (Freeform Plane), Edit Form (pick and drag cage points, falloff), the steps to Cylinder / Torus and n-sided cages |

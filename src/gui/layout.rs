@@ -272,6 +272,8 @@ pub struct AppOptions {
     pub cursor_value: bool,
     /// Ctrl + right click in a sketch: the constraints in a ring (off: a column).
     pub constraint_ring: bool,
+    /// Sketch › Mark open ends while sketching (spec 1.9a §3.18).
+    pub show_open_ends: bool,
     /// The view's projection when the program starts.
     pub default_projection: super::camera::Projection,
     /// The visual style when the program starts.
@@ -393,6 +395,7 @@ impl Default for AppOptions {
             dim_display: Default::default(),
             cursor_value: true,
             constraint_ring: false,
+            show_open_ends: true,
             default_projection: Default::default(),
             default_visual_style: Default::default(),
             internal_names: false,
@@ -1050,6 +1053,7 @@ impl CadCraftApp {
             highlight_hidden: self.colors.hidden_faces,
             cursor_value: self.cursor_value_enabled,
             constraint_ring: self.constraint_ring,
+            show_open_ends: self.show_open_ends,
             default_projection: self.default_projection,
             default_visual_style: self.default_visual_style,
             internal_names: self.internal_names,
@@ -1088,6 +1092,7 @@ impl CadCraftApp {
         self.show_labels = o.show_labels;
         self.cursor_value_enabled = o.cursor_value;
         self.constraint_ring = o.constraint_ring;
+        self.show_open_ends = o.show_open_ends;
         if self.default_projection != o.default_projection || !self.view_defaults_taken {
             self.camera.projection = o.default_projection;
         }

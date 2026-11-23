@@ -1099,6 +1099,7 @@ fn tab_panels(tab: Tab, st: &State) -> Vec<PanelDef> {
             constrain.push(c("sketch.constraint_settings").mini());
             constrain.push(sk("sketch.relax").mini());
             constrain.push(sk("sketch.dof").mini());
+            constrain.push(sk("sketch.doctor").mini());
             constrain.push(c(constraints).mini());
             constrain.push(sk("sketch.coordinate_system").mini());
             let mut panels = vec![

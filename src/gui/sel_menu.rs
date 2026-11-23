@@ -64,6 +64,8 @@ pub(super) enum Entry {
     Extrude,
     Revolve,
     EditSketch,
+    /// Sketch Doctor on the sketch (spec 1.9a).
+    SketchDoctor,
     EditFeature,
     LookAt,
     /// Export Face As: the selected planar faces as DXF / SVG.
@@ -100,6 +102,7 @@ impl Entry {
             Entry::Extrude => "Extrude",
             Entry::Revolve => "Revolve",
             Entry::EditSketch => "Edit Sketch",
+            Entry::SketchDoctor => "Sketch Doctor",
             Entry::EditFeature => "Edit Feature",
             Entry::LookAt => "Look At",
             Entry::ExportFace => "Export Face As...",
@@ -203,6 +206,7 @@ pub(super) fn entries(kind: SelKind, one: bool) -> Vec<Entry> {
         ],
         SelKind::Sketch => vec![
             E::EditSketch,
+            E::SketchDoctor,
             E::Separator,
             E::Extrude,
             E::Revolve,
@@ -620,6 +624,13 @@ impl CadCraftApp {
                 if let Some(i) = i {
                     self.sel.clear();
                     self.edit_sketch(i);
+                }
+            }
+            E::SketchDoctor => {
+                if let Some(SelItem::Sketch(i)) = &first {
+                    let i = *i;
+                    self.sel.clear();
+                    self.sketch_doctor_on(i);
                 }
             }
             E::EditFeature => {

@@ -115,6 +115,7 @@ impl CadCraftApp {
         self.joint_cancel();
         self.text_draft = None;
         self.dxf_draft = None;
+        self.doctor = None;
         self.finish_sketch();
         self.cancel_hole();
         self.cancel_extrude();
