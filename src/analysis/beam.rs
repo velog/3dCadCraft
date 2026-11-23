@@ -1093,7 +1093,9 @@ impl Model {
             .map(|k| {
                 let hz = ((lambda[k] - sigma).max(0.0)).sqrt() / (2.0 * std::f64::consts::PI);
                 let v = vectors.column(k);
-                let raw: Vec<[Real; 6]> = (0..self.nodes.len())
+                // Scaled by the largest displacement anywhere along the
+                // beams (a mode may move a beam's middle most).
+                let raw: Vec<[Real; 6]> = (0..mesh.nodes.len())
                     .map(|i| {
                         std::array::from_fn(|d| {
                             num.map[i][d].iter().map(|(u, c)| c * v[order[*u]]).sum()
@@ -1105,18 +1107,12 @@ impl Model {
                     .map(|u| (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]).sqrt())
                     .fold(0.0, Real::max)
                     .max(1e-300);
-                // The shape along each beam through its elements' cubics.
-                let all: Vec<[Real; 6]> = (0..mesh.nodes.len())
-                    .map(|i| {
-                        std::array::from_fn(|d| {
-                            num.map[i][d]
-                                .iter()
-                                .map(|(u, c)| c * v[order[*u]])
-                                .sum::<Real>()
-                                / big
-                        })
-                    })
+                let all: Vec<[Real; 6]> = raw
+                    .iter()
+                    .map(|u| std::array::from_fn(|d| u[d] / big))
                     .collect();
+                let raw = &raw[..self.nodes.len()];
+                // The shape along each beam through its elements' cubics.
                 let along = mesh
                     .per_beam
                     .iter()

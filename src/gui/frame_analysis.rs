@@ -618,6 +618,24 @@ fn stale_mark(ui: &mut egui::Ui, stale: bool) {
     }
 }
 
+/// The lightning mark in the margin left of a folder's header.
+fn header_mark(ui: &egui::Ui, header: &egui::Response, stale: bool) {
+    if !stale {
+        return;
+    }
+    let r = header.rect;
+    let at = Rect::from_center_size(
+        Pos2::new(r.left() - 9.0, r.center().y),
+        egui::vec2(13.0, 13.0),
+    );
+    super::icons::paint(
+        ui.painter(),
+        at,
+        Icon::FaStale,
+        &super::icons::Palette::enabled(),
+    );
+}
+
 /// A free name like `Simulation:3`.
 fn free_name(names: &[String]) -> String {
     (1..)
@@ -804,7 +822,8 @@ impl CadCraftApp {
             .and_then(|s| s.overrides.iter().find(|o| o.member == a.member).cloned());
         if let Some(l) = &line {
             let c = l.section;
-            t.numbers = [c.area, c.iu, c.iv, c.j];
+            // Shown to 0.1 (a customized value is the user's anyway).
+            t.numbers = [c.area, c.iu, c.iv, c.j].map(|v| (v * 10.0).round() / 10.0);
             t.material = l.material_name.clone().unwrap_or_default();
         }
         match t.kind {
@@ -1097,8 +1116,9 @@ impl CadCraftApp {
                 if let Some(t) = self.fa.tool.as_mut()
                     && let Some(at) = t.at.as_mut()
                 {
-                    at.s = s;
-                    t.rel = s / len.max(1e-9);
+                    // Whole millimetres, as the grip moves.
+                    at.s = s.round().min(len);
+                    t.rel = at.s / len.max(1e-9);
                 }
             }
             if !response.dragged() {
@@ -1479,6 +1499,7 @@ impl CadCraftApp {
                     .iter()
                     .max_by(|a, b| a.2.abs().total_cmp(&b.2.abs()))
                     .copied()
+                    && v.abs() >= 0.01 * big
                     && let Some(q) = self.fa_project(&t, rect)
                 {
                     painter.text(
@@ -1547,7 +1568,8 @@ impl CadCraftApp {
         } else {
             rect.left() + 18.0
         };
-        let top = rect.top() + 40.0;
+        // On the right it stands below the View Cube.
+        let top = rect.top() + if self.fa.bar.right { 190.0 } else { 40.0 };
         let h = 200.0;
         let n = 40;
         for i in 0..n {
@@ -1613,9 +1635,14 @@ impl CadCraftApp {
             ui.separator();
             ui.label(format!("Results of {}", local_time(r.ran_at)));
             if !self.fa.stale.is_current() {
-                ui.colored_label(
-                    super::theme::tokens().warning,
-                    "Out of date: the assembly or the simulation changed. Simulate again.",
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(
+                            "Out of date: the assembly or the simulation changed. Simulate again.",
+                        )
+                        .color(super::theme::tokens().warning),
+                    )
+                    .wrap(),
                 );
             }
             ui.horizontal(|ui| {
@@ -1731,7 +1758,7 @@ impl CadCraftApp {
                         a.s = a.s.clamp(0.0, len);
                         t.rel = a.s / len.max(1e-9);
                     }
-                    super::panels::plabel(ui, "Relative offset");
+                    super::panels::plabel(ui, "Relative");
                     ui.checkbox(&mut t.relative, "").on_hover_text(
                         "The offset is a fraction of the beam's length (0 start, 1 end) and follows the beam when it changes",
                     );
@@ -1877,6 +1904,7 @@ impl CadCraftApp {
                         } else {
                             line.as_ref().map(|l| l.material.e)
                         };
+                        // g/cm³, as the material library keeps it.
                         let rho = if t.customize {
                             pick.map(|m| m.density)
                         } else {
@@ -1891,7 +1919,11 @@ impl CadCraftApp {
                             v.map_or("-".into(), |v| format!("{v:.0} {unit}"))
                         };
                         shown(ui, "Young's modulus", f(e, "MPa"));
-                        shown(ui, "Density", f(rho, "kg/m³"));
+                        shown(
+                            ui,
+                            "Density",
+                            rho.map_or("-".into(), |v| format!("{v:.2} g/cm³")),
+                        );
                         shown(ui, "Yield strength", f(y, "MPa"));
                     }
                     _ => {}
@@ -2206,9 +2238,8 @@ impl CadCraftApp {
                     ui.add(egui::Label::new(RichText::new(w).color(warn)).wrap());
                 }
             });
-        ui.horizontal(|ui| {
-            stale_mark(ui, marks && !stale.beams.is_empty());
-            egui::CollapsingHeader::new("Beams")
+        {
+            let h = egui::CollapsingHeader::new("Beams")
                 .id_salt("fa_beams")
                 .default_open(false)
                 .show(ui, |ui| {
@@ -2247,11 +2278,11 @@ impl CadCraftApp {
                         });
                     }
                 });
-        });
+            header_mark(ui, &h.header_response, marks && !stale.beams.is_empty());
+        }
         let nodes = self.fa.model.as_ref().map_or(0, |m| m.model.nodes.len());
-        ui.horizontal(|ui| {
-            stale_mark(ui, marks && !stale.nodes.is_empty());
-            egui::CollapsingHeader::new(format!("Nodes ({nodes})"))
+        {
+            let h = egui::CollapsingHeader::new(format!("Nodes ({nodes})"))
                 .id_salt("fa_nodes")
                 .default_open(false)
                 .show(ui, |ui| {
@@ -2271,7 +2302,8 @@ impl CadCraftApp {
                             });
                     }
                 });
-        });
+            header_mark(ui, &h.header_response, marks && !stale.nodes.is_empty());
+        }
         let materials: Vec<&BeamOverride> =
             sim.overrides.iter().filter(|o| o.has_material()).collect();
         if !materials.is_empty() {
@@ -2436,8 +2468,7 @@ impl CadCraftApp {
         };
         let modal = !freq.is_empty();
         let current = self.fa.sim;
-        ui.horizontal(|ui| {
-            stale_mark(ui, stale);
+        {
             let h = egui::CollapsingHeader::new("Results")
                 .id_salt("fa_results")
                 .default_open(true)
@@ -2495,7 +2526,8 @@ impl CadCraftApp {
                     ui.close();
                 }
             });
-        });
+            header_mark(ui, &h.header_response, stale);
+        }
         if modal {
             return;
         }
@@ -2745,7 +2777,7 @@ impl CadCraftApp {
                         ui.label("Create Rigid Links");
                         ui.checkbox(&mut d.links, "");
                         ui.end_row();
-                        ui.label("Tolerance");
+                        ui.label("Tolerance (%)");
                         ui.add_enabled(
                             d.links,
                             ExprValue::new(&mut d.tolerance)
@@ -2855,7 +2887,7 @@ impl CadCraftApp {
                                 "Beams near each other are joined by rigid links at conversion",
                             );
                         ui.horizontal(|ui| {
-                            ui.label("Tolerance");
+                            ui.label("Tolerance (%)");
                             ui.add_enabled(
                                 d.s.auto_links,
                                 ExprValue::new(&mut d.tolerance)
