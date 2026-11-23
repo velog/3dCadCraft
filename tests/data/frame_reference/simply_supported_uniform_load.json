@@ -1,0 +1,140 @@
+{
+ "id": "simply_supported_uniform_load",
+ "source": "closed form: middle deflection 5qL^4/384EI, middle moment qL^2/8. Euler-Bernoulli beam theory: EI w'''' = q solved with the case's end conditions (also tabulated in Wikipedia, 'Deflection (engineering)')",
+ "nodes": [
+  [
+   0,
+   0,
+   0
+  ],
+  [
+   1500.0,
+   0,
+   0
+  ],
+  [
+   3000.0,
+   0,
+   0
+  ]
+ ],
+ "beams": [
+  {
+   "start": 0,
+   "end": 1,
+   "u": [
+    0,
+    1,
+    0
+   ],
+   "section": "s",
+   "material": "steel"
+  },
+  {
+   "start": 1,
+   "end": 2,
+   "u": [
+    0,
+    1,
+    0
+   ],
+   "section": "s",
+   "material": "steel"
+  }
+ ],
+ "sections": {
+  "s": {
+   "area": 1000.0,
+   "iu": 2000000.0,
+   "iv": 500000.0,
+   "j": 1000000.0,
+   "wu": 40000.0,
+   "wv": 20000.0,
+   "wt": 30000.0,
+   "au": 500.0,
+   "av": 500.0
+  }
+ },
+ "materials": {
+  "steel": {
+   "e": 210000.0,
+   "g": 80769.23076923077,
+   "rho": 7.85e-09
+  }
+ },
+ "supports": [
+  {
+   "node": 0,
+   "hold": [
+    true,
+    true,
+    true,
+    true,
+    false,
+    false
+   ]
+  },
+  {
+   "node": 2,
+   "hold": [
+    false,
+    true,
+    true,
+    false,
+    false,
+    false
+   ]
+  }
+ ],
+ "loads": [
+  {
+   "beam": 0,
+   "from": 0,
+   "to": 1500.0,
+   "q": [
+    0,
+    0,
+    -3.0
+   ]
+  },
+  {
+   "beam": 1,
+   "from": 0,
+   "to": 1500.0,
+   "q": [
+    0,
+    0,
+    -3.0
+   ]
+  }
+ ],
+ "expected": [
+  {
+   "output": "displacement",
+   "value": -7.533482142857143,
+   "unit": "mm",
+   "tolerance": 1e-06,
+   "why": "the formula is exact for an Euler-Bernoulli beam; only rounding differs",
+   "node": 1,
+   "dof": 2
+  },
+  {
+   "output": "reaction",
+   "value": 4500.0,
+   "unit": "N",
+   "tolerance": 1e-09,
+   "why": "statics",
+   "support": 0,
+   "dof": 2
+  },
+  {
+   "output": "max_abs",
+   "value": 3375000.0,
+   "unit": "N mm",
+   "tolerance": 1e-09,
+   "why": "statics",
+   "beam": 0,
+   "quantity": "mu"
+  }
+ ]
+}

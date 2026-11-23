@@ -1,0 +1,101 @@
+{
+ "id": "simply_supported_natural_frequencies",
+ "source": "closed form (as above): f_n = n^2 pi / (2 L^2) sqrt(EI / rho A); the weak axis's n = 1, the strong axis's n = 1 (twice that), the weak axis's n = 2 (four times)",
+ "nodes": [
+  [
+   0,
+   0,
+   0
+  ],
+  [
+   2000.0,
+   0,
+   0
+  ]
+ ],
+ "beams": [
+  {
+   "start": 0,
+   "end": 1,
+   "u": [
+    0,
+    1,
+    0
+   ],
+   "section": "s",
+   "material": "steel"
+  }
+ ],
+ "sections": {
+  "s": {
+   "area": 1000.0,
+   "iu": 2000000.0,
+   "iv": 500000.0,
+   "j": 1000000.0,
+   "wu": 40000.0,
+   "wv": 20000.0,
+   "wt": 30000.0,
+   "au": 500.0,
+   "av": 500.0
+  }
+ },
+ "materials": {
+  "steel": {
+   "e": 210000.0,
+   "g": 80769.23076923077,
+   "rho": 7.85e-09
+  }
+ },
+ "supports": [
+  {
+   "node": 0,
+   "hold": [
+    true,
+    true,
+    true,
+    true,
+    false,
+    false
+   ]
+  },
+  {
+   "node": 1,
+   "hold": [
+    false,
+    true,
+    true,
+    false,
+    false,
+    false
+   ]
+  }
+ ],
+ "loads": [],
+ "expected": [
+  {
+   "output": "frequency",
+   "value": 45.41713209755242,
+   "unit": "Hz",
+   "tolerance": 0.001,
+   "why": "16 elements with consistent masses: the discretisation is far below this",
+   "mode": 0
+  },
+  {
+   "output": "frequency",
+   "value": 90.83426419510484,
+   "unit": "Hz",
+   "tolerance": 0.001,
+   "why": "16 elements with consistent masses: the discretisation is far below this",
+   "mode": 1
+  },
+  {
+   "output": "frequency",
+   "value": 181.66852839020967,
+   "unit": "Hz",
+   "tolerance": 0.001,
+   "why": "16 elements with consistent masses: the discretisation is far below this",
+   "mode": 2
+  }
+ ],
+ "modes": 3
+}

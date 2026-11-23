@@ -12,6 +12,7 @@
 //! finely a beam is divided (static analysis).
 
 use nalgebra::{DMatrix, DVector, Matrix3, SMatrix, Vector3};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 /// Numbers.
@@ -20,7 +21,7 @@ pub type Real = f64;
 pub type V3 = Vector3<Real>;
 
 /// One beam's section numbers.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BeamSection {
     /// Area, mm².
     pub area: Real,
@@ -43,7 +44,7 @@ pub struct BeamSection {
 }
 
 /// One beam's material.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BeamMaterial {
     /// Young's modulus, MPa.
     pub e: Real,
@@ -140,6 +141,9 @@ pub struct Model {
     pub links: Vec<RigidLink>,
     /// Loads.
     pub loads: Vec<Load>,
+    /// Displacements held along a direction that is no model axis (node,
+    /// unit direction): a roller on a slanted beam.
+    pub skew: Vec<(usize, V3)>,
 }
 
 /// One element of the mesh: a piece of a beam with one uniform load.
@@ -163,7 +167,7 @@ type V12 = SMatrix<Real, 12, 1>;
 
 /// The section forces at one station of a beam (internal forces on the
 /// face looking towards the beam's end, in the beam's axes `u v x`).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Station {
     /// Distance from the beam's start, mm.
     pub s: Real,
@@ -227,16 +231,22 @@ pub struct Solution {
     pub beams: Vec<Vec<Station>>,
     /// Reaction per node of [`Model::held`], same order (force, moment).
     pub reactions: Vec<[Real; 6]>,
+    /// Reaction force along each direction of [`Model::skew`], same order, N.
+    pub skew_reactions: Vec<Real>,
 }
 
 /// One natural mode.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Mode {
     /// Frequency, Hz.
     pub hz: Real,
     /// Shape per model node (displacements, rotations; scaled to a largest
     /// displacement of 1).
     pub shape: Vec<[Real; 6]>,
+    /// The shape along each beam, same scale: (distance from its start,
+    /// displacement), from the element's own cubic between mesh nodes, so a
+    /// bending mode is drawn curved.
+    pub along: Vec<Vec<(Real, [Real; 3])>>,
 }
 
 /// How unknowns relate to the global matrix: which equation (`usize::MAX` =
@@ -661,11 +671,62 @@ impl Model {
                 held[r][k] |= d[k];
             }
         }
+        // Slanted holds: the root's translations in a basis whose first
+        // vectors span what is held.
+        let mut slanted: Vec<Vec<V3>> = vec![Vec::new(); n];
+        for (node, d) in &self.skew {
+            if *node >= n {
+                return Err("a constraint has no valid node".into());
+            }
+            let d = d
+                .try_normalize(1e-12)
+                .ok_or("a constraint has no direction")?;
+            slanted[root(*node)?].push(d);
+        }
         let mut number = vec![[usize::MAX; 6]; n];
+        // Per root: its free translation directions with their unknowns.
+        let mut free: Vec<Vec<(V3, usize)>> = vec![Vec::new(); n];
         let mut unknowns = 0;
         for i in 0..n {
             if parent[i].is_none() {
-                for k in 0..6 {
+                if slanted[i].is_empty() {
+                    for k in 0..3 {
+                        if !held[i][k] {
+                            number[i][k] = unknowns;
+                            unknowns += 1;
+                        }
+                    }
+                } else {
+                    let axes = [V3::x(), V3::y(), V3::z()];
+                    let mut basis: Vec<V3> = Vec::new();
+                    let add = |v: V3, basis: &mut Vec<V3>| -> bool {
+                        let mut w = v;
+                        for b in basis.iter() {
+                            w -= b * b.dot(&w);
+                        }
+                        let ok = w.norm() > 1e-6;
+                        if ok {
+                            basis.push(w.normalize());
+                        }
+                        ok
+                    };
+                    for k in 0..3 {
+                        if held[i][k] {
+                            add(axes[k], &mut basis);
+                        }
+                    }
+                    for d in &slanted[i] {
+                        add(*d, &mut basis);
+                    }
+                    for a in axes {
+                        if add(a, &mut basis) {
+                            let Some(v) = basis.last() else { continue };
+                            free[i].push((*v, unknowns));
+                            unknowns += 1;
+                        }
+                    }
+                }
+                for k in 3..6 {
                     if !held[i][k] {
                         number[i][k] = unknowns;
                         unknowns += 1;
@@ -683,7 +744,15 @@ impl Model {
                 }
             };
             for k in 0..3 {
-                term(k, 1.0, &mut m[k]);
+                if free[r].is_empty() {
+                    term(k, 1.0, &mut m[k]);
+                } else {
+                    for (v, u) in &free[r] {
+                        if v[k] != 0.0 {
+                            m[k].push((*u, v[k]));
+                        }
+                    }
+                }
                 term(k + 3, 1.0, &mut m[k + 3]);
             }
             if r != i {
@@ -799,10 +868,19 @@ impl Model {
             .iter()
             .map(|(n, d)| std::array::from_fn(|k| if d[k] { rest[*n][k] } else { 0.0 }))
             .collect();
+        let skew_reactions = self
+            .skew
+            .iter()
+            .map(|(n, d)| {
+                let d = d.try_normalize(1e-12).unwrap_or_else(V3::zeros);
+                d.x * rest[*n][0] + d.y * rest[*n][1] + d.z * rest[*n][2]
+            })
+            .collect();
         Ok(Solution {
             nodes: node_u[..self.nodes.len()].to_vec(),
             beams,
             reactions,
+            skew_reactions,
         })
     }
 
@@ -823,6 +901,44 @@ impl Model {
         recover_released(&k, &f, &e.released, &mut local)?;
         let end = k * local - f;
         Ok((local, end))
+    }
+
+    /// The displacement along element `e` from the node values `u` (no
+    /// span load): `samples` + 1 points from its start to its end, the
+    /// released unknowns recovered as a free end would take them.
+    fn element_curve(
+        &self,
+        e: &Element,
+        u: &[[Real; 6]],
+        samples: usize,
+    ) -> Vec<(Real, [Real; 3])> {
+        let b = &self.beams[e.beam];
+        let l = e.s[1] - e.s[0];
+        let t = rotation(&e.r);
+        let mut g = V12::zeros();
+        for d in 0..6 {
+            g[d] = u[e.n[0]][d];
+            g[d + 6] = u[e.n[1]][d];
+        }
+        let mut local = t * g;
+        let k = stiffness(l, &b.section, &b.material);
+        // A released end that cannot be recovered keeps the node's value.
+        let _ = recover_released(&k, &V12::zeros(), &e.released, &mut local);
+        (0..=samples.max(1))
+            .map(|i| {
+                let xi = i as Real / samples.max(1) as Real;
+                let x = xi * l;
+                let n1 = 1.0 - 3.0 * xi * xi + 2.0 * xi.powi(3);
+                let n2 = x * (1.0 - xi).powi(2);
+                let n3 = 3.0 * xi * xi - 2.0 * xi.powi(3);
+                let n4 = x * xi * (xi - 1.0);
+                let ux = local[0] * (1.0 - xi) + local[6] * xi;
+                let w_u = n1 * local[1] + n2 * local[5] + n3 * local[7] + n4 * local[11];
+                let w_v = n1 * local[2] - n2 * local[4] + n3 * local[8] - n4 * local[10];
+                let d = e.r.transpose() * V3::new(ux, w_u, w_v);
+                (e.s[0] + x, [d.x, d.y, d.z])
+            })
+            .collect()
     }
 
     /// Displacement and section forces at `s` on element `e`.
@@ -989,18 +1105,51 @@ impl Model {
                     .map(|u| (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]).sqrt())
                     .fold(0.0, Real::max)
                     .max(1e-300);
+                // The shape along each beam through its elements' cubics.
+                let all: Vec<[Real; 6]> = (0..mesh.nodes.len())
+                    .map(|i| {
+                        std::array::from_fn(|d| {
+                            num.map[i][d]
+                                .iter()
+                                .map(|(u, c)| c * v[order[*u]])
+                                .sum::<Real>()
+                                / big
+                        })
+                    })
+                    .collect();
+                let along = mesh
+                    .per_beam
+                    .iter()
+                    .map(|own| {
+                        let mut pts: Vec<(Real, [Real; 3])> = Vec::new();
+                        for &i in own {
+                            let e = &mesh.elements[i];
+                            let first = pts.is_empty();
+                            pts.extend(
+                                self.element_curve(e, &all, CURVE_SAMPLES)
+                                    .into_iter()
+                                    .skip(usize::from(!first)),
+                            );
+                        }
+                        pts
+                    })
+                    .collect();
                 Mode {
                     hz,
                     shape: raw
                         .iter()
                         .map(|u| std::array::from_fn(|d| u[d] / big))
                         .collect(),
+                    along,
                 }
             })
             .collect();
         Ok(modes)
     }
 }
+
+/// Points per element of a mode's curve along a beam.
+const CURVE_SAMPLES: usize = 4;
 
 /// Removes the released unknowns from an element's matrix and load.
 fn condense(k: &M12, f: &V12, released: &[usize]) -> Result<(M12, V12), String> {
@@ -1462,6 +1611,7 @@ mod tests {
                 force: V3::new(0.0, 0.0, -100.0),
                 moment: NO_LOAD,
             }],
+            ..Default::default()
         };
         let s = m.solve_static(2).unwrap();
         // The first beam has a tip shear P and a tip moment P·(L + 100).
@@ -1506,6 +1656,84 @@ mod tests {
         close(modes[0].hz, f1, 2e-3, "first mode");
         // About u (4× the inertia): twice that frequency; n = 2 about v: 4×.
         close(modes[1].hz, 2.0 * f1, 2e-3, "second");
+    }
+
+    /// A slanted beam on a pin and a roller square to it: the roller takes
+    /// half the load's part across the beam, the middle sags (P cos a)L³/48EI
+    /// across it.
+    #[test]
+    fn a_slanted_roller_holds_across_the_beam() {
+        let (l, a, p) = (1500.0, 30.0_f64.to_radians(), 2000.0);
+        let along = V3::new(a.cos(), 0.0, a.sin());
+        let across = V3::new(-a.sin(), 0.0, a.cos());
+        let m = Model {
+            nodes: vec![V3::zeros(), along * l],
+            beams: vec![beam(0, 1, V3::y())],
+            held: vec![
+                (0, [true, true, true, true, false, true]),
+                (1, [false, true, false, false, false, false]),
+            ],
+            skew: vec![(1, across)],
+            loads: vec![Load::Point {
+                beam: 0,
+                at: l / 2.0,
+                force: V3::new(0.0, 0.0, -p),
+                moment: NO_LOAD,
+            }],
+            ..Default::default()
+        };
+        let s = m.solve_static(3).unwrap();
+        close(
+            s.skew_reactions[0],
+            p * a.cos() / 2.0,
+            1e-9,
+            "roller reaction",
+        );
+        let mid = s.beams[0][1];
+        let d = V3::new(
+            mid.displacement[0],
+            mid.displacement[1],
+            mid.displacement[2],
+        );
+        close(
+            d.dot(&across),
+            -p * a.cos() * l.powi(3) / (48.0 * E * 2.0e6),
+            1e-9,
+            "sag across the beam",
+        );
+        // The end moves freely along the beam.
+        assert!(s.nodes[1][0].abs() + s.nodes[1][2].abs() > 0.0);
+        let end = V3::new(s.nodes[1][0], s.nodes[1][1], s.nodes[1][2]);
+        assert!(end.dot(&across).abs() < 1e-12, "{}", end.dot(&across));
+    }
+
+    /// A cantilever's first mode drawn along the beam follows the Euler-
+    /// Bernoulli shape cosh βx − cos βx − σ(sinh βx − sin βx), βL = 1.8751:
+    /// the middle moves 0.339 of the tip, not half (a straight line).
+    #[test]
+    fn a_mode_is_curved_along_the_beam() {
+        let l = 1000.0;
+        let mut m = along_x(l);
+        m.held.push((0, FIX));
+        let modes = m.solve_modes(1, 16).unwrap();
+        let bl: Real = 1.875_104_068_7;
+        let sigma = (bl.cosh() + bl.cos()) / (bl.sinh() + bl.sin());
+        let phi = |x: Real| {
+            let b = bl * x / l;
+            b.cosh() - b.cos() - sigma * (b.sinh() - b.sin())
+        };
+        let pts = &modes[0].along[0];
+        let size = |d: &[Real; 3]| (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        let tip = size(&pts[pts.len() - 1].1);
+        for &(s, d) in pts.iter() {
+            close(
+                size(&d) / tip,
+                phi(s) / phi(l),
+                2e-3,
+                &format!("shape at {s}"),
+            );
+        }
+        assert!(pts.len() > 16, "{} points", pts.len());
     }
 
     /// A free model starts with six rigid modes.

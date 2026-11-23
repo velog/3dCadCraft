@@ -2,21 +2,27 @@
 //! its ribbon commands, browser, panels, picks on the beams and the results
 //! in the view. The model and the runs are `assembly::frame_analysis`; here
 //! is only what the user sees. A simulation lives in the frame's assembly
-//! document; its model is converted again whenever it changes.
+//! document with its last results; its model is converted again whenever its
+//! inputs change, and saved results are shown (marked out of date when they
+//! no longer match) without solving again.
 
 use super::CadCraftApp;
 use super::icons::Icon;
 use super::valuefield::ExprValue;
 use crate::analysis::beam::{BeamSection, Station};
 use crate::assembly::frame_analysis::{
-    At, BeamOverride, Converted, FaConstraint, FaLink, FaLoad, FaLoadKind, FaRelease, Hold,
-    ModalResult, SimKind, Simulation, StaticResult, convert, largest, modes_of, static_of,
+    At, BeamLine, BeamOverride, Converted, FaConstraint, FaLink, FaLoad, FaLoadKind, FaRelease,
+    FaSettings, Hold, Outcome, Quantity, SimKind, SimResults, Simulation, Stale, StaticResult,
+    UserDiagram, convert, diagram_line, largest, modes_of, now_seconds, static_of,
 };
 use crate::command::flow::{Flow, PickKind, colors};
 use crate::document::DocumentData;
 use crate::kernel::{Point3, Real, Vector3};
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Stroke};
 use std::sync::mpsc;
+
+/// What the view colours (the core's quantities).
+type Show = Quantity;
 
 /// A command of the environment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,10 +31,14 @@ pub enum FaCmd {
     Begin,
     /// Create Simulation.
     Create,
+    /// Frame Analysis Settings.
+    Settings,
     /// Simulate.
     Simulate,
-    /// Beam Properties and Materials.
+    /// Beam Properties.
     Beam,
+    /// Beam Materials.
+    Material,
     /// A constraint.
     Fixed,
     /// A pin.
@@ -57,8 +67,12 @@ pub enum FaCmd {
     Link,
     /// Beam Detail.
     Detail,
+    /// A user diagram.
+    Diagram,
     /// Animate.
     Animate,
+    /// Color Bar.
+    ColorBar,
     /// Finish Frame Analysis.
     Finish,
 }
@@ -76,7 +90,8 @@ enum Kind {
     Node,
     Release,
     Link,
-    Beam,
+    Section,
+    Material,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,6 +107,8 @@ enum HoldKind {
 struct Tool {
     kind: Kind,
     at: Option<At>,
+    /// The item it edits (index in the simulation's list of its kind).
+    edit: Option<usize>,
     /// Magnitude or value.
     value: Real,
     /// Angle of plane, degrees (or the bending plane).
@@ -100,6 +117,8 @@ struct Tool {
     in_plane: Real,
     /// By components.
     components: bool,
+    /// In the beam's axes (Force components, Floating Pinned).
+    beam_axes: bool,
     /// X, Y, Z.
     v: [Real; 3],
     /// Continuous load: only a stretch.
@@ -118,8 +137,18 @@ struct Tool {
     b: [bool; 6],
     /// Rigid link's children.
     children: Vec<At>,
-    /// Beam numbers (E, G, ρ, A, Ix, Iy, J; 0 = as the frame).
-    numbers: [Real; 7],
+    /// Section numbers (A, Ix, Iy, J).
+    numbers: [Real; 4],
+    /// Beam Properties / Materials: Customize.
+    customize: bool,
+    /// Beam Materials: the library material.
+    material: String,
+    /// The offset is a fraction of the beam.
+    relative: bool,
+    /// That fraction.
+    rel: Real,
+    /// More Options is open.
+    more: bool,
     /// Rigid Link: Back to the parent, the next click replaces it.
     repick: bool,
 }
@@ -129,10 +158,12 @@ impl Tool {
         Self {
             kind,
             at: None,
+            edit: None,
             value: 1000.0,
             plane: 0.0,
             in_plane: 180.0,
             components: false,
+            beam_axes: false,
             v: [0.0; 3],
             custom_size: false,
             from: 0.0,
@@ -142,9 +173,127 @@ impl Tool {
             a: [false; 6],
             b: [false; 6],
             children: Vec::new(),
-            numbers: [0.0; 7],
+            numbers: [0.0; 4],
+            customize: false,
+            material: String::new(),
+            relative: false,
+            rel: 0.5,
+            more: false,
             repick: false,
         }
+    }
+
+    /// The panel of constraint `i`, to edit it.
+    fn of_constraint(i: usize, c: &FaConstraint) -> Self {
+        let mut t = match c.hold {
+            Hold::Fixed => Tool::new(Kind::Hold(HoldKind::Fixed)),
+            Hold::Pinned => Tool::new(Kind::Hold(HoldKind::Pinned)),
+            Hold::Floating { axis, beam } => {
+                let mut t = Tool::new(Kind::Hold(HoldKind::Floating));
+                t.axis = usize::from(axis.min(2));
+                t.beam_axes = beam;
+                t.more = beam;
+                t
+            }
+            Hold::Custom { dofs } => {
+                let mut t = Tool::new(Kind::Hold(HoldKind::Custom));
+                t.a = dofs;
+                t
+            }
+        };
+        t.set_at(c.at);
+        t.edit = Some(i);
+        t
+    }
+
+    /// The panel of load `i`, to edit it.
+    fn of_load(i: usize, l: &FaLoad) -> Self {
+        let mut t = match &l.kind {
+            FaLoadKind::Force { at, f, local } => {
+                let mut t = Tool::new(Kind::Force);
+                t.set_at(*at);
+                t.components = true;
+                t.more = true;
+                t.beam_axes = local.is_some();
+                t.v = local.unwrap_or(*f);
+                t
+            }
+            FaLoadKind::Moment { at, m } => {
+                let mut t = Tool::new(Kind::Moment);
+                t.set_at(*at);
+                t.v = m.map(|x| x / 1000.0);
+                t
+            }
+            FaLoadKind::AxialMoment { at, m } => {
+                let mut t = Tool::new(Kind::Axial);
+                t.set_at(*at);
+                t.value = m / 1000.0;
+                t
+            }
+            FaLoadKind::BendingMoment { at, m, angle } => {
+                let mut t = Tool::new(Kind::Bending);
+                t.set_at(*at);
+                t.value = m / 1000.0;
+                t.plane = angle.to_degrees();
+                t
+            }
+            FaLoadKind::Continuous {
+                member,
+                from,
+                to,
+                q,
+            } => {
+                let mut t = Tool::new(Kind::Continuous);
+                t.at = Some(At::new(*member, 0.0));
+                t.v = *q;
+                t.custom_size = *to < Real::MAX / 2.0;
+                t.more = t.custom_size;
+                t.from = *from;
+                t.length = if t.custom_size { to - from } else { 0.0 };
+                t
+            }
+            FaLoadKind::Gravity { g } => {
+                let mut t = Tool::new(Kind::Gravity);
+                let k = (0..3)
+                    .max_by(|a, b| g[*a].abs().total_cmp(&g[*b].abs()))
+                    .unwrap_or(2);
+                t.axis = k;
+                t.negative = g[k] < 0.0;
+                t.value = g[k].abs();
+                t
+            }
+        };
+        t.edit = Some(i);
+        t
+    }
+
+    fn set_at(&mut self, a: At) {
+        self.relative = a.rel.is_some();
+        if let Some(r) = a.rel {
+            self.rel = r;
+        }
+        self.at = Some(a);
+    }
+
+    /// The place as the simulation stores it (a beam `len` long).
+    fn place(&self, len: Option<Real>) -> Option<At> {
+        let a = self.at?;
+        Some(match (self.relative, len) {
+            (true, Some(l)) => At {
+                member: a.member,
+                s: self.rel.clamp(0.0, 1.0) * l,
+                rel: Some(self.rel.clamp(0.0, 1.0)),
+            },
+            _ => At::new(a.member, a.s),
+        })
+    }
+
+    /// Does the panel take a beam rather than a place on it?
+    fn takes_beam(&self) -> bool {
+        matches!(
+            self.kind,
+            Kind::Section | Kind::Material | Kind::Release | Kind::Continuous
+        )
     }
 
     /// The panel's selectors for Next and Back (rule 21); its values follow
@@ -180,7 +329,7 @@ impl Tool {
                     "parent"
                 });
             }
-            Kind::Beam | Kind::Release | Kind::Continuous => selectors.push(super::steps::input(
+            _ if self.takes_beam() => selectors.push(super::steps::input(
                 "place",
                 "Beam",
                 PLACE,
@@ -217,7 +366,8 @@ impl Tool {
             Kind::Node => "Custom Node",
             Kind::Release => "Release",
             Kind::Link => "Rigid Link",
-            Kind::Beam => "Beam Properties",
+            Kind::Section => "Beam Properties",
+            Kind::Material => "Beam Materials",
         }
     }
 
@@ -236,7 +386,8 @@ impl Tool {
             Kind::Node => Icon::FaNode,
             Kind::Release => Icon::FaRelease,
             Kind::Link => Icon::FaLink,
-            Kind::Beam => Icon::FaBeam,
+            Kind::Section => Icon::FaBeam,
+            Kind::Material => Icon::FaMaterial,
         }
     }
 
@@ -261,7 +412,8 @@ impl Tool {
                 "Rigid Link: click the child points, then OK"
             }
             Kind::Link => "Rigid Link: click the parent point",
-            Kind::Beam | Kind::Release | Kind::Continuous => "Click a beam",
+            _ if self.takes_beam() => "Click a beam",
+            _ if self.at.is_some() => "Drag the point along the beam, or set the values and OK",
             _ => "Click a node, or a beam at the place wanted",
         }
     }
@@ -270,104 +422,8 @@ impl Tool {
         match self.kind {
             Kind::Gravity => true,
             Kind::Link => self.at.is_some() && !self.children.is_empty(),
+            Kind::Material => self.at.is_some() && (!self.customize || !self.material.is_empty()),
             _ => self.at.is_some(),
-        }
-    }
-}
-
-/// Results a run left.
-#[derive(Clone, Debug, PartialEq)]
-enum Run {
-    Static(Box<StaticResult>),
-    Modal(Box<ModalResult>),
-}
-
-/// What the view colours.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Show {
-    Displacement,
-    Fx,
-    Fy,
-    Fz,
-    Mx,
-    My,
-    Mz,
-    Smax,
-    Smin,
-    SmaxMx,
-    SminMx,
-    SmaxMy,
-    SminMy,
-    Saxial,
-    Tx,
-    Ty,
-    T,
-}
-
-impl Show {
-    const LOADS: [(Show, &'static str); 3] = [(Show::Fx, "Fx"), (Show::Fy, "Fy"), (Show::Fz, "Fz")];
-    const MOMENTS: [(Show, &'static str); 3] =
-        [(Show::Mx, "Mx"), (Show::My, "My"), (Show::Mz, "Mz")];
-    const NORMAL: [(Show, &'static str); 7] = [
-        (Show::Smax, "Smax"),
-        (Show::Smin, "Smin"),
-        (Show::SmaxMx, "Smax(Mx)"),
-        (Show::SminMx, "Smin(Mx)"),
-        (Show::SmaxMy, "Smax(My)"),
-        (Show::SminMy, "Smin(My)"),
-        (Show::Saxial, "Saxial"),
-    ];
-    const SHEAR: [(Show, &'static str); 2] = [(Show::Tx, "Tx"), (Show::Ty, "Ty")];
-
-    fn label(self) -> &'static str {
-        for (s, l) in Self::LOADS
-            .iter()
-            .chain(&Self::MOMENTS)
-            .chain(&Self::NORMAL)
-            .chain(&Self::SHEAR)
-        {
-            if *s == self {
-                return l;
-            }
-        }
-        match self {
-            Show::T => "T",
-            _ => "Displacement",
-        }
-    }
-
-    /// The value of a station.
-    fn of(self, s: &Station, c: &BeamSection) -> Real {
-        match self {
-            Show::Displacement => {
-                let d = s.displacement;
-                (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
-            }
-            Show::Fx => s.fu,
-            Show::Fy => s.fv,
-            Show::Fz => s.n,
-            Show::Mx => s.mu / 1000.0,
-            Show::My => s.mv / 1000.0,
-            Show::Mz => s.t / 1000.0,
-            Show::Smax => s.s_max(c),
-            Show::Smin => s.s_min(c),
-            Show::SmaxMx => s.s_mu(c),
-            Show::SminMx => -s.s_mu(c),
-            Show::SmaxMy => s.s_mv(c),
-            Show::SminMy => -s.s_mv(c),
-            Show::Saxial => s.s_axial(c),
-            Show::Tx => s.t_u(c),
-            Show::Ty => s.t_v(c),
-            Show::T => s.t_t(c),
-        }
-    }
-
-    fn unit(self) -> &'static str {
-        match self {
-            Show::Displacement => "mm",
-            Show::Fx | Show::Fy | Show::Fz => "N",
-            Show::Mx | Show::My | Show::Mz => "N m",
-            _ => "MPa",
         }
     }
 }
@@ -376,19 +432,83 @@ impl Show {
 /// thread's answer goes nowhere.
 struct Job {
     of: Simulation,
-    answer: mpsc::Receiver<Result<Run, String>>,
+    answer: mpsc::Receiver<Result<Outcome, String>>,
 }
 
-/// The environment's state (never saved; the simulations are).
+/// Create Simulation and Edit Simulation.
+#[derive(Clone, Debug)]
+struct SimDialog {
+    /// The simulation edited; `None` = a new one.
+    edit: Option<usize>,
+    name: String,
+    modal: bool,
+    count: usize,
+    position: Option<u32>,
+    points: usize,
+    /// Tolerance, %.
+    tolerance: Real,
+    links: bool,
+}
+
+/// Frame Analysis Settings.
+#[derive(Clone, Debug)]
+struct SettingsDialog {
+    tab: usize,
+    s: FaSettings,
+    /// Tolerance, %.
+    tolerance: Real,
+    points: usize,
+}
+
+/// Result › Diagram.
+#[derive(Clone, Debug)]
+struct DiagramDialog {
+    quantity: Quantity,
+    /// Only the selected beam (else every beam).
+    selected: bool,
+    scale: Real,
+}
+
+/// The Color Bar's settings.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ColorBar {
+    /// The range follows the results.
+    automatic: bool,
+    min: Real,
+    max: Real,
+    /// Bands (0 = smooth).
+    steps: usize,
+    /// On the view's right side.
+    right: bool,
+}
+
+impl Default for ColorBar {
+    fn default() -> Self {
+        Self {
+            automatic: true,
+            min: 0.0,
+            max: 1.0,
+            steps: 0,
+            right: false,
+        }
+    }
+}
+
+/// The environment's state (never saved; the simulations and their results
+/// are).
 pub(super) struct FaUi {
     /// The environment is open.
     pub active: bool,
     sim: usize,
     tool: Option<Tool>,
-    /// The model of the active simulation, and the simulation it is of.
+    /// The model of the active simulation, and the inputs it is of.
     model: Option<Converted>,
     model_of: Option<Simulation>,
-    run: Option<Run>,
+    /// The saved results shown, and their run as the view reads it.
+    shown: Option<Box<SimResults>>,
+    run: Option<Outcome>,
+    /// What changed since those results.
+    stale: Stale,
     /// The run being solved.
     job: Option<Job>,
     show: Show,
@@ -396,13 +516,25 @@ pub(super) struct FaUi {
     /// Deformation scale.
     scale: Real,
     animate: bool,
+    /// Animation cycles per second.
+    speed: Real,
     /// The member Beam Detail shows and Properties speaks about.
     selected: Option<u32>,
     detail: bool,
+    /// A constraint whose reaction Properties shows first.
+    reaction: Option<usize>,
     /// Why the last conversion or run failed.
     status: Option<String>,
-    /// Create Simulation's dialog.
-    create: Option<(String, usize, usize)>,
+    sim_dialog: Option<SimDialog>,
+    settings: Option<SettingsDialog>,
+    diagram: Option<DiagramDialog>,
+    /// Diagram Scales: a copy of the scales being edited.
+    scales: Option<Vec<Real>>,
+    bar: ColorBar,
+    bar_open: bool,
+    animate_open: bool,
+    /// The panel's point is being dragged along its beam.
+    drag: bool,
 }
 
 impl Default for FaUi {
@@ -413,16 +545,27 @@ impl Default for FaUi {
             tool: None,
             model: None,
             model_of: None,
+            shown: None,
             run: None,
+            stale: Stale::default(),
             job: None,
             show: Show::Displacement,
             mode: 0,
             scale: 0.0,
             animate: false,
+            speed: 0.5,
             selected: None,
             detail: false,
+            reaction: None,
             status: None,
-            create: None,
+            sim_dialog: None,
+            settings: None,
+            diagram: None,
+            scales: None,
+            bar: ColorBar::default(),
+            bar_open: false,
+            animate_open: false,
+            drag: false,
         }
     }
 }
@@ -433,6 +576,9 @@ const HOLD: Color32 = Color32::from_rgb(30, 150, 70);
 const LOAD: Color32 = Color32::from_rgb(220, 60, 40);
 const LINK: Color32 = Color32::from_rgb(170, 90, 200);
 const HOVER: Color32 = Color32::from_rgb(255, 150, 0);
+const STALE: Color32 = Color32::from_rgb(230, 170, 0);
+const PLUS: Color32 = Color32::from_rgb(210, 50, 50);
+const MINUS: Color32 = Color32::from_rgb(40, 90, 210);
 
 /// Blue → green → red.
 fn colour(t: Real) -> Color32 {
@@ -449,48 +595,120 @@ fn colour(t: Real) -> Color32 {
     Color32::from_rgb((r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8)
 }
 
+/// A moment in the time of the user's computer.
+fn local_time(secs: u64) -> String {
+    chrono::DateTime::from_timestamp(secs as i64, 0).map_or_else(String::new, |t| {
+        t.with_timezone(&chrono::Local)
+            .format("%Y-%m-%d %H:%M")
+            .to_string()
+    })
+}
+
+/// The lightning mark of what is out of date, before a browser row.
+fn stale_mark(ui: &mut egui::Ui, stale: bool) {
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+    if stale {
+        super::icons::paint(
+            ui.painter(),
+            r,
+            Icon::FaStale,
+            &super::icons::Palette::enabled(),
+        );
+        resp.on_hover_text("Out of date: the assembly or the simulation changed since the results");
+    }
+}
+
+/// A free name like `Simulation:3`.
+fn free_name(names: &[String]) -> String {
+    (1..)
+        .map(|n| format!("Simulation:{n}"))
+        .find(|n| !names.contains(n))
+        .unwrap_or_default()
+}
+
 impl CadCraftApp {
     /// The active simulation of the frame's document.
     fn fa_sim(&self) -> Option<&Simulation> {
         self.frame_asm()?.simulations.get(self.fa.sim)
     }
 
-    /// Changes the active simulation as one Undo step.
-    fn fa_edit(&mut self, label: &str, f: impl FnOnce(&mut Simulation)) {
+    /// Changes the frame's assembly document as one Undo step.
+    fn fa_doc_edit(&mut self, label: &str, f: impl FnOnce(&mut crate::document::AssemblyDocument)) {
         self.checkpoint(label);
         let doc = self.frame_doc();
         if let Some(DocumentData::Assembly(a)) = self.project.document_mut(doc).map(|d| &mut d.data)
-            && let Some(s) = a.simulations.get_mut(self.fa.sim)
         {
-            f(s);
+            f(a);
         }
         self.fa_refresh();
     }
 
-    /// Converts the model again when the simulation changed (after an Undo
-    /// too); old results go with it.
-    fn fa_refresh(&mut self) {
-        let now = self.fa_sim().cloned();
-        if now == self.fa.model_of && self.fa.model.is_some() {
-            return;
-        }
-        self.fa.run = None;
-        self.fa.model = None;
-        self.fa.model_of = now.clone();
-        let Some(sim) = now else {
-            return;
-        };
-        let linked = self.frame_linked();
-        let Some(a) = self.frame_asm() else {
-            return;
-        };
-        match convert(&self.project, &linked, a, &sim) {
-            Ok(m) => {
-                self.fa.status = None;
-                self.fa.model = Some(m);
+    /// Changes the active simulation as one Undo step.
+    fn fa_edit(&mut self, label: &str, f: impl FnOnce(&mut Simulation)) {
+        let i = self.fa.sim;
+        self.fa_doc_edit(label, |a| {
+            if let Some(s) = a.simulations.get_mut(i) {
+                f(s);
             }
-            Err(e) => self.fa.status = Some(e),
+        });
+    }
+
+    /// Converts the model again when the simulation's inputs changed (after
+    /// an Undo too), shows its saved results again when they changed, and
+    /// marks what changed since them.
+    fn fa_refresh(&mut self) {
+        let Some(sim) = self.fa_sim() else {
+            self.fa.model = None;
+            self.fa.model_of = None;
+            self.fa.shown = None;
+            self.fa.run = None;
+            self.fa.stale = Stale::default();
+            return;
+        };
+        let inputs = sim.inputs();
+        let new_inputs = self.fa.model_of.as_ref() != Some(&inputs);
+        let new_results = sim.results.as_deref() != self.fa.shown.as_deref();
+        if !new_inputs && !new_results {
+            return;
         }
+        let results = if new_results {
+            sim.results.clone()
+        } else {
+            None
+        };
+        if new_inputs {
+            self.fa.model = None;
+            let linked = self.frame_linked();
+            let converted = self
+                .frame_asm()
+                .map(|a| convert(&self.project, &linked, a, &inputs));
+            match converted {
+                Some(Ok(m)) => {
+                    self.fa.status = None;
+                    self.fa.model = Some(m);
+                }
+                Some(Err(e)) => self.fa.status = Some(e),
+                None => {}
+            }
+            self.fa.model_of = Some(inputs);
+        }
+        if new_results {
+            self.fa.run = results.as_deref().map(SimResults::restore);
+            self.fa.shown = results;
+            if self
+                .fa
+                .run
+                .as_ref()
+                .is_none_or(|r| matches!(r, Outcome::Static(_)))
+            {
+                self.fa.mode = 0;
+            }
+        }
+        let stale = match (self.fa.shown.as_deref(), self.fa_sim()) {
+            (Some(r), Some(s)) => r.stale(s, self.fa.model.as_ref()),
+            _ => Stale::default(),
+        };
+        self.fa.stale = stale;
     }
 
     /// A ribbon command of the environment.
@@ -503,9 +721,15 @@ impl CadCraftApp {
                 self.tab = super::ribbon::Tab::Environments;
                 return;
             }
-            FaCmd::Create => {
-                let n = self.frame_asm().map_or(0, |a| a.simulations.len()) + 1;
-                self.fa.create = Some((format!("Simulation:{n}"), 0, 8));
+            FaCmd::Create => return self.fa_open_sim_dialog(None),
+            FaCmd::Settings => {
+                let s = self.frame_asm().map(|a| a.fa_settings).unwrap_or_default();
+                self.fa.settings = Some(SettingsDialog {
+                    tab: 0,
+                    s,
+                    tolerance: s.tolerance * 100.0,
+                    points: s.beam_points as usize,
+                });
                 return;
             }
             FaCmd::Simulate => return self.fa_simulate(),
@@ -513,8 +737,21 @@ impl CadCraftApp {
                 self.fa.detail = true;
                 return;
             }
+            FaCmd::Diagram => {
+                self.fa.diagram = Some(DiagramDialog {
+                    quantity: self.fa.show,
+                    selected: self.fa.selected.is_some(),
+                    scale: 1.0,
+                });
+                return;
+            }
             FaCmd::Animate => {
-                self.fa.animate = !self.fa.animate;
+                self.fa.animate_open = true;
+                self.fa.animate = true;
+                return;
+            }
+            FaCmd::ColorBar => {
+                self.fa.bar_open = true;
                 return;
             }
             _ => {}
@@ -533,7 +770,8 @@ impl CadCraftApp {
             FaCmd::Node => Kind::Node,
             FaCmd::Release => Kind::Release,
             FaCmd::Link => Kind::Link,
-            _ => Kind::Beam,
+            FaCmd::Material => Kind::Material,
+            _ => Kind::Section,
         };
         let mut t = Tool::new(kind);
         if kind == Kind::Moment || kind == Kind::Axial || kind == Kind::Bending {
@@ -545,7 +783,81 @@ impl CadCraftApp {
         if kind == Kind::Continuous {
             t.v = [0.0, 0.0, -1.0];
         }
+        // A beam selected in the browser or the view is the first input.
+        if matches!(kind, Kind::Section | Kind::Material | Kind::Release)
+            && let Some(m) = self.fa.selected
+        {
+            t.at = Some(At::new(m, 0.0));
+            self.fa_fill_beam(&mut t);
+        }
         self.fa.tool = Some(t);
+    }
+
+    /// Beam Properties / Materials: the beam's current numbers and override.
+    fn fa_fill_beam(&self, t: &mut Tool) {
+        let Some(a) = t.at else {
+            return;
+        };
+        let line = self.fa_line(a.member).cloned();
+        let over = self
+            .fa_sim()
+            .and_then(|s| s.overrides.iter().find(|o| o.member == a.member).cloned());
+        if let Some(l) = &line {
+            let c = l.section;
+            t.numbers = [c.area, c.iu, c.iv, c.j];
+            t.material = l.material_name.clone().unwrap_or_default();
+        }
+        match t.kind {
+            Kind::Section => t.customize = over.as_ref().is_some_and(BeamOverride::has_section),
+            Kind::Material => {
+                t.customize = over.as_ref().is_some_and(|o| o.material.is_some());
+            }
+            Kind::Release => {
+                if let Some(r) = self
+                    .fa_sim()
+                    .and_then(|s| s.releases.iter().find(|r| r.member == a.member))
+                {
+                    t.a = r.start;
+                    t.b = r.end;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Create Simulation (`None`) or Edit Simulation of simulation `edit`.
+    fn fa_open_sim_dialog(&mut self, edit: Option<usize>) {
+        let Some(a) = self.frame_asm() else {
+            return;
+        };
+        let d = a.fa_settings;
+        let names: Vec<String> = a.simulations.iter().map(|s| s.name.clone()).collect();
+        let dialog = match edit.and_then(|i| a.simulations.get(i)) {
+            Some(s) => SimDialog {
+                edit,
+                name: s.name.clone(),
+                modal: matches!(s.kind, SimKind::Modal { .. }),
+                count: match s.kind {
+                    SimKind::Modal { count } => count as usize,
+                    SimKind::Static => 8,
+                },
+                position: s.position,
+                points: s.beam_points as usize,
+                tolerance: s.tolerance * 100.0,
+                links: s.auto_links,
+            },
+            None => SimDialog {
+                edit: None,
+                name: free_name(&names),
+                modal: false,
+                count: 8,
+                position: None,
+                points: d.beam_points as usize,
+                tolerance: d.tolerance * 100.0,
+                links: d.auto_links,
+            },
+        };
+        self.fa.sim_dialog = Some(dialog);
     }
 
     /// Opens the environment: one simulation at least.
@@ -561,8 +873,8 @@ impl CadCraftApp {
             if let Some(DocumentData::Assembly(a)) =
                 self.project.document_mut(doc).map(|d| &mut d.data)
             {
-                a.simulations
-                    .push(Simulation::new("Simulation:1", SimKind::Static));
+                let s = Simulation::with_settings("Simulation:1", SimKind::Static, &a.fa_settings);
+                a.simulations.push(s);
             }
         }
         self.fa = FaUi {
@@ -578,7 +890,7 @@ impl CadCraftApp {
     }
 
     /// Simulate: refused without constraints, loads or when it can move;
-    /// the model is never changed.
+    /// the model is never changed. The results are saved in the simulation.
     fn fa_simulate(&mut self) {
         if self.fa.job.is_some() {
             return;
@@ -597,9 +909,9 @@ impl CadCraftApp {
         let of = sim.clone();
         std::thread::spawn(move || {
             let r = match sim.kind {
-                SimKind::Static => static_of(model, &sim).map(|r| Run::Static(Box::new(r))),
+                SimKind::Static => static_of(model, &sim).map(|r| Outcome::Static(Box::new(r))),
                 SimKind::Modal { count } => {
-                    modes_of(model, count.max(1) as usize).map(|r| Run::Modal(Box::new(r)))
+                    modes_of(model, count.max(1) as usize).map(|r| Outcome::Modal(Box::new(r)))
                 }
             };
             let _ = send.send(r);
@@ -607,7 +919,8 @@ impl CadCraftApp {
         self.fa.job = Some(Job { of, answer });
     }
 
-    /// Takes the answer of the run being solved, if it has come.
+    /// Takes the answer of the run being solved, if it has come, and keeps it
+    /// in the simulation.
     fn fa_poll(&mut self, ctx: &egui::Context) {
         let Some(job) = &self.fa.job else {
             return;
@@ -624,17 +937,20 @@ impl CadCraftApp {
             }
             Err(mpsc::TryRecvError::Disconnected) => Err("the solver stopped".to_owned()),
         };
+        let of = job.of.clone();
         self.fa.job = None;
         match r {
             Ok(run) => {
+                let saved = SimResults::of(&of, &run, now_seconds());
                 self.fa.scale = 0.0;
                 self.fa.mode = 0;
-                self.file_status = Some(Ok("Simulate: done".into()));
                 self.fa.status = None;
-                self.fa.run = Some(run);
+                self.fa_edit("Simulate", |s| s.results = Some(Box::new(saved)));
+                self.file_status = Some(Ok(
+                    "Simulate: done, the results are kept in the simulation".into(),
+                ));
             }
             Err(e) => {
-                self.fa.run = None;
                 self.fa.status = Some(e.clone());
                 self.file_status = Some(Err(format!("Simulate: {e}")));
             }
@@ -682,16 +998,27 @@ impl CadCraftApp {
                         s = on.clamp(0.0, l.length());
                     }
                 }
-                best = Some((
-                    dist,
-                    At {
-                        member: l.member,
-                        s,
-                    },
-                ));
+                best = Some((dist, At::new(l.member, s)));
             }
         }
         best.map(|b| b.1)
+    }
+
+    /// The nearest place on one member's beam (the grip's drag).
+    fn fa_pick_on(&self, p: Pos2, rect: Rect, member: u32) -> Option<Real> {
+        let l = self.fa_line(member)?;
+        let (a, b) = (
+            self.fa_project(&l.start, rect)?,
+            self.fa_project(&l.end, rect)?,
+        );
+        let d = b - a;
+        let t = ((p - a).dot(d) / d.length_sq().max(1e-6)).clamp(0.0, 1.0);
+        Some(t as Real * l.length())
+    }
+
+    fn fa_line(&self, member: u32) -> Option<&BeamLine> {
+        let m = self.fa.model.as_ref()?;
+        m.lines.get(m.line_of(member)?)
     }
 
     /// The view while the environment is open.
@@ -711,7 +1038,8 @@ impl CadCraftApp {
         let hover = pointer
             .filter(|_| !on_cube)
             .and_then(|p| self.fa_pick(p, rect));
-        if response.clicked_by(egui::PointerButton::Primary) && !on_cube {
+        self.fa_grip(ui, rect, response, on_cube);
+        if response.clicked_by(egui::PointerButton::Primary) && !on_cube && !self.fa.drag {
             self.fa_click(hover);
         }
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) && self.fa.tool.is_some() {
@@ -725,11 +1053,58 @@ impl CadCraftApp {
             });
         }
         self.fa_draw(&painter, rect, hover);
+        if self.fa.shown.is_some() && !self.fa.stale.is_current() {
+            painter.text(
+                Pos2::new(rect.center().x, rect.top() + 14.0),
+                egui::Align2::CENTER_CENTER,
+                "Results out of date: Simulate again",
+                egui::FontId::proportional(14.0),
+                STALE,
+            );
+        }
         self.draw_cursor_value(ui.ctx(), &painter, rect, pointer);
         if self.fa.animate {
             ui.ctx().request_repaint();
         }
         self.fa_windows(ui.ctx());
+    }
+
+    /// The grip of an open panel's place: dragged along its beam, it moves
+    /// the offset (the same value as the panel's Offset).
+    fn fa_grip(&mut self, ui: &egui::Ui, rect: Rect, response: &egui::Response, on_cube: bool) {
+        let Some(t) = self.fa.tool.as_ref() else {
+            self.fa.drag = false;
+            return;
+        };
+        let Some(a) = t.at.filter(|_| !t.takes_beam() && t.kind != Kind::Link) else {
+            return;
+        };
+        if response.drag_started_by(egui::PointerButton::Primary) && !on_cube {
+            let origin = ui.input(|i| i.pointer.press_origin());
+            let grip = self
+                .fa_line(a.member)
+                .map(|l| l.at(a.s))
+                .and_then(|p| self.fa_project(&p, rect));
+            if let (Some(o), Some(g)) = (origin, grip) {
+                self.fa.drag = o.distance(g) <= GRIP_PX;
+            }
+        }
+        if self.fa.drag {
+            if let Some(p) = response.interact_pointer_pos()
+                && let Some(s) = self.fa_pick_on(p, rect, a.member)
+            {
+                let len = self.fa_line(a.member).map_or(1.0, BeamLine::length);
+                if let Some(t) = self.fa.tool.as_mut()
+                    && let Some(at) = t.at.as_mut()
+                {
+                    at.s = s;
+                    t.rel = s / len.max(1e-9);
+                }
+            }
+            if !response.dragged() {
+                self.fa.drag = false;
+            }
+        }
     }
 
     /// The status bar's prompt.
@@ -763,6 +1138,9 @@ impl CadCraftApp {
     }
 
     fn fa_click(&mut self, hit: Option<At>) {
+        let len = hit
+            .and_then(|a| self.fa_line(a.member))
+            .map_or(0.0, BeamLine::length);
         let Some(t) = self.fa.tool.as_mut() else {
             self.fa.selected = hit.map(|a| a.member);
             return;
@@ -777,23 +1155,27 @@ impl CadCraftApp {
             return;
         }
         if t.kind == Kind::Continuous && t.length == 0.0 {
-            t.length = self
-                .fa
-                .model
-                .as_ref()
-                .and_then(|m| m.line_of(at.member).map(|l| m.lines[l].length()))
-                .unwrap_or(0.0);
+            t.length = len;
         }
         t.at = Some(at);
+        t.rel = at.s / len.max(1e-9);
         t.repick = false;
+        if t.takes_beam() {
+            let mut t = t.clone();
+            self.fa_fill_beam(&mut t);
+            self.fa.tool = Some(t);
+        }
     }
 
     fn fa_draw(&self, painter: &egui::Painter, rect: Rect, hover: Option<At>) {
-        let Some(m) = self.fa.model.as_ref() else {
+        let shown = self.fa.run.as_ref().map(Outcome::model);
+        let Some(m) = self.fa.model.as_ref().or(shown) else {
             return;
         };
-        let at = |a: &At| -> Option<Point3> { m.line_of(a.member).map(|l| m.lines[l].at(a.s)) };
-        if self.fa.run.is_none() {
+        let at = |a: &At| -> Option<Point3> { m.line_of(a.member).map(|l| m.lines[l].point(a)) };
+        if let Some(run) = self.fa.run.as_ref() {
+            self.fa_draw_results(painter, rect, run);
+        } else {
             for l in &m.lines {
                 if let (Some(a), Some(b)) = (
                     self.fa_project(&l.start, rect),
@@ -807,8 +1189,6 @@ impl CadCraftApp {
                     painter.line_segment([a, b], Stroke::new(w, BEAM));
                 }
             }
-        } else {
-            self.fa_draw_results(painter, rect, m);
         }
         for n in &m.model.nodes {
             if let Some(q) = self.fa_project(&Point3::from(*n), rect) {
@@ -822,6 +1202,17 @@ impl CadCraftApp {
                 self.fa_project(&Point3::from(b), rect),
             ) {
                 painter.line_segment([a, b], Stroke::new(2.0, LINK));
+            }
+        }
+        // Out-of-date beams in the mark's colour.
+        for member in &self.fa.stale.beams {
+            if let Some(l) = m.line_of(*member).map(|i| &m.lines[i])
+                && let (Some(a), Some(b)) = (
+                    self.fa_project(&l.start, rect),
+                    self.fa_project(&l.end, rect),
+                )
+            {
+                painter.line_segment([a, b], Stroke::new(1.5, STALE));
             }
         }
         let Some(sim) = self.fa_sim() else {
@@ -841,9 +1232,24 @@ impl CadCraftApp {
             painter.circle_stroke(q, 6.0, Stroke::new(2.0, HOVER));
         }
         if let Some(t) = &self.fa.tool {
-            for a in t.at.iter().chain(&t.children) {
+            if t.takes_beam()
+                && let Some(l) = t.at.and_then(|a| m.line_of(a.member)).map(|i| &m.lines[i])
+                && let (Some(a), Some(b)) = (
+                    self.fa_project(&l.start, rect),
+                    self.fa_project(&l.end, rect),
+                )
+            {
+                painter.line_segment([a, b], Stroke::new(5.0, HOVER));
+            }
+            let len = |a: &At| m.line_of(a.member).map(|l| m.lines[l].length());
+            let place = t.place(t.at.as_ref().and_then(len));
+            for a in place.iter().chain(&t.children) {
                 if let Some(q) = at(a).and_then(|p| self.fa_project(&p, rect)) {
                     painter.circle_filled(q, 5.0, HOVER);
+                    if Some(a) == place.as_ref() && !t.takes_beam() && t.kind != Kind::Link {
+                        // The grip.
+                        painter.circle_stroke(q, GRIP_PX, Stroke::new(1.5, HOVER));
+                    }
                 }
             }
         }
@@ -902,25 +1308,23 @@ impl CadCraftApp {
     }
 
     fn fa_load_glyph(&self, painter: &egui::Painter, rect: Rect, m: &Converted, k: &FaLoadKind) {
-        let size = m
-            .lines
-            .iter()
-            .map(|l| l.length())
-            .fold(0.0, Real::max)
-            .max(10.0)
-            * 0.1;
-        let at = |a: &At| m.line_of(a.member).map(|l| m.lines[l].at(a.s));
+        let size = model_size(m) * 0.1;
+        let line = |a: &At| m.line_of(a.member).map(|l| &m.lines[l]);
         let v = |a: &[Real; 3]| Vector3::new(a[0], a[1], a[2]);
         match k {
-            FaLoadKind::Force { at: a, f } => {
-                if let Some(p) = at(a) {
-                    self.fa_arrow(painter, rect, p, v(f), size);
+            FaLoadKind::Force { at: a, f, local } => {
+                if let Some(l) = line(a) {
+                    let dir = local.map_or_else(|| v(f), |x| l.to_global(&x));
+                    self.fa_arrow(painter, rect, l.point(a), dir, size);
                 }
             }
             FaLoadKind::Moment { at: a, .. }
             | FaLoadKind::AxialMoment { at: a, .. }
             | FaLoadKind::BendingMoment { at: a, .. } => {
-                if let Some(q) = at(a).and_then(|p| self.fa_project(&p, rect)) {
+                if let Some(q) = line(a)
+                    .map(|l| l.point(a))
+                    .and_then(|p| self.fa_project(&p, rect))
+                {
                     painter.add(egui::Shape::circle_stroke(q, 10.0, Stroke::new(2.0, LOAD)));
                     painter.circle_filled(q + egui::vec2(10.0, 0.0), 3.0, LOAD);
                 }
@@ -934,9 +1338,10 @@ impl CadCraftApp {
                 let Some(l) = m.line_of(*member).map(|i| &m.lines[i]) else {
                     return;
                 };
+                let (a, b) = (from.max(0.0), to.min(l.length()));
                 let n = 6;
                 for i in 0..=n {
-                    let s = from + (to - from) * i as Real / n as Real;
+                    let s = a + (b - a) * i as Real / n as Real;
                     self.fa_arrow(painter, rect, l.at(s), v(q), size * 0.7);
                 }
             }
@@ -948,24 +1353,20 @@ impl CadCraftApp {
         }
     }
 
-    fn fa_draw_results(&self, painter: &egui::Painter, rect: Rect, m: &Converted) {
+    fn fa_draw_results(&self, painter: &egui::Painter, rect: Rect, run: &Outcome) {
         let wave = if self.fa.animate {
-            (painter.ctx().input(|i| i.time) * 3.0).sin()
+            let t = painter.ctx().input(|i| i.time);
+            (t * self.fa.speed.max(0.01) * std::f64::consts::TAU).sin()
         } else {
             1.0
         };
-        let size = m
-            .lines
-            .iter()
-            .flat_map(|l| [l.start.coords.norm(), l.end.coords.norm()])
-            .fold(0.0, Real::max)
-            .max(1.0)
-            .max(m.lines.iter().map(|l| l.length()).fold(0.0, Real::max));
-        match self.fa.run.as_ref() {
-            Some(Run::Static(r)) => {
+        let m = run.model();
+        let size = model_size(m);
+        match run {
+            Outcome::Static(r) => {
                 let big = largest(&r.members, |_, s| Show::Displacement.of(s, &BLANK));
                 let scale = self.deform_scale(size, big) * wave;
-                let c = self.show_range(r);
+                let c = self.bar_range(r);
                 for mem in &r.members {
                     let l = &m.lines[mem.line];
                     let pts: Vec<(Option<Pos2>, Real)> = mem
@@ -985,35 +1386,132 @@ impl CadCraftApp {
                             } else {
                                 5.0
                             };
-                            painter.line_segment(
-                                [a, b],
-                                Stroke::new(width, colour((t - c.0) / (c.1 - c.0).max(1e-12))),
-                            );
+                            let k = self.bar_colour((t - c.0) / (c.1 - c.0).max(1e-12));
+                            painter.line_segment([a, b], Stroke::new(width, k));
                         }
                     }
                 }
+                self.fa_diagrams(painter, rect, r, size);
                 self.fa_legend(painter, rect, c, self.fa.show.unit());
             }
-            Some(Run::Modal(r)) => {
+            Outcome::Modal(r) => {
                 let Some(mode) = r.modes.get(self.fa.mode) else {
                     return;
                 };
                 let scale = size * 0.1 * wave;
-                for b in &m.model.beams {
-                    let p = |i: usize| {
-                        let u = mode.shape[i];
-                        Point3::from(m.model.nodes[i]) + Vector3::new(u[0], u[1], u[2]) * scale
-                    };
-                    if let (Some(a), Some(c)) = (
-                        self.fa_project(&p(b.start), rect),
-                        self.fa_project(&p(b.end), rect),
-                    ) {
-                        painter.line_segment([a, c], Stroke::new(4.0, HOVER));
+                // Each beam along its own curve (the elements' cubics).
+                for p in &m.pieces {
+                    let l = &m.lines[p.line];
+                    let pts: Vec<Pos2> = mode
+                        .along
+                        .get(p.beam)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|(s, d)| {
+                            let q = l.at(p.from + s) + Vector3::new(d[0], d[1], d[2]) * scale;
+                            self.fa_project(&q, rect)
+                        })
+                        .collect();
+                    painter.add(egui::Shape::line(pts, Stroke::new(4.0, HOVER)));
+                }
+                painter.text(
+                    Pos2::new(rect.left() + 18.0, rect.top() + 26.0),
+                    egui::Align2::LEFT_CENTER,
+                    format!("Mode {}: {:.3} Hz", self.fa.mode + 1, mode.hz),
+                    egui::FontId::proportional(14.0),
+                    super::theme::canvas().dimension,
+                );
+            }
+        }
+    }
+
+    /// The user diagrams on the beams.
+    fn fa_diagrams(&self, painter: &egui::Painter, rect: Rect, r: &StaticResult, size: Real) {
+        let Some(sim) = self.fa_sim() else {
+            return;
+        };
+        let settings = self.frame_asm().map(|a| a.fa_settings).unwrap_or_default();
+        for d in &sim.diagrams {
+            let big = largest(&r.members, |m, s| {
+                d.quantity.of(s, &r.model.lines[m.line].section)
+            });
+            if big <= 1e-12 {
+                continue;
+            }
+            let per = d.scale * 0.1 * size / big;
+            let ink = |v: Real| {
+                if !settings.differentiated {
+                    LOAD
+                } else if v >= 0.0 {
+                    PLUS
+                } else {
+                    MINUS
+                }
+            };
+            for mem in &r.members {
+                if !d.members.is_empty() && !d.members.contains(&mem.member) {
+                    continue;
+                }
+                let l = &r.model.lines[mem.line];
+                let pts = diagram_line(l, &mem.stations, d.quantity, per);
+                let screen: Vec<(Option<Pos2>, Option<Pos2>, Real)> = pts
+                    .iter()
+                    .map(|(b, t, v)| (self.fa_project(b, rect), self.fa_project(t, rect), *v))
+                    .collect();
+                for w in screen.windows(2) {
+                    if let ((Some(b0), Some(t0), v0), (Some(b1), Some(t1), v1)) = (w[0], w[1]) {
+                        let k = ink((v0 + v1) / 2.0);
+                        if settings.filled {
+                            let fill = Color32::from_rgba_unmultiplied(k.r(), k.g(), k.b(), 70);
+                            painter.add(egui::Shape::convex_polygon(
+                                vec![b0, t0, t1, b1],
+                                fill,
+                                Stroke::NONE,
+                            ));
+                        } else {
+                            painter.line_segment([b0, t0], Stroke::new(1.0, k));
+                        }
+                        painter.line_segment([t0, t1], Stroke::new(2.0, k));
                     }
                 }
+                // The beam's extreme value at its place.
+                if let Some((_, t, v)) = pts
+                    .iter()
+                    .max_by(|a, b| a.2.abs().total_cmp(&b.2.abs()))
+                    .copied()
+                    && let Some(q) = self.fa_project(&t, rect)
+                {
+                    painter.text(
+                        q + egui::vec2(4.0, -4.0),
+                        egui::Align2::LEFT_BOTTOM,
+                        format!("{} {v:.2} {}", d.quantity.label(), d.quantity.unit()),
+                        egui::FontId::proportional(11.0),
+                        ink(v),
+                    );
+                }
             }
-            None => {}
         }
+    }
+
+    /// The colour bar's range: the results' or the user's.
+    fn bar_range(&self, r: &StaticResult) -> (Real, Real) {
+        if !self.fa.bar.automatic {
+            return (
+                self.fa.bar.min,
+                self.fa.bar.max.max(self.fa.bar.min + 1e-12),
+            );
+        }
+        self.show_range(r)
+    }
+
+    /// A colour of the bar, in bands when it has steps.
+    fn bar_colour(&self, t: Real) -> Color32 {
+        let n = self.fa.bar.steps;
+        if n == 0 {
+            return colour(t);
+        }
+        let k = (t.clamp(0.0, 1.0) * n as Real).floor().min(n as Real - 1.0);
+        colour((k + 0.5) / n as Real)
     }
 
     /// The range of the shown value over all members.
@@ -1043,18 +1541,22 @@ impl CadCraftApp {
     }
 
     fn fa_legend(&self, painter: &egui::Painter, rect: Rect, c: (Real, Real), unit: &str) {
-        let x = rect.left() + 18.0;
+        let w = 16.0;
+        let x = if self.fa.bar.right {
+            rect.right() - 110.0
+        } else {
+            rect.left() + 18.0
+        };
         let top = rect.top() + 40.0;
         let h = 200.0;
-        let w = 16.0;
         let n = 40;
         for i in 0..n {
-            let t = 1.0 - i as Real / n as Real;
+            let t = 1.0 - (i as Real + 0.5) / n as Real;
             let y = top + h * i as f32 / n as f32;
             painter.rect_filled(
                 Rect::from_min_size(Pos2::new(x, y), egui::vec2(w, h / n as f32 + 1.0)),
                 0.0,
-                colour(t),
+                self.bar_colour(t),
             );
         }
         let font = egui::FontId::proportional(12.0);
@@ -1101,15 +1603,21 @@ impl CadCraftApp {
                 m.model.nodes.len(),
                 m.model.links.len()
             ));
-            for s in &m.skipped {
-                ui.colored_label(
-                    super::theme::tokens().warning,
-                    format!("Member {}: {}", s.member, s.why),
+            for w in &m.warnings {
+                ui.add(
+                    egui::Label::new(RichText::new(w).color(super::theme::tokens().warning)).wrap(),
                 );
             }
         }
-        if self.fa.run.is_some() {
+        if let Some(r) = &self.fa.shown {
             ui.separator();
+            ui.label(format!("Results of {}", local_time(r.ran_at)));
+            if !self.fa.stale.is_current() {
+                ui.colored_label(
+                    super::theme::tokens().warning,
+                    "Out of date: the assembly or the simulation changed. Simulate again.",
+                );
+            }
             ui.horizontal(|ui| {
                 ui.label("Display scale");
                 ui.add(ExprValue::new(&mut self.fa.scale).range(0.0..=1.0e9))
@@ -1117,51 +1625,68 @@ impl CadCraftApp {
             });
             ui.checkbox(&mut self.fa.animate, "Animate");
         }
-        if let Some(Run::Static(r)) = &self.fa.run {
-            let c = self.show_range(r);
-            ui.label(format!(
-                "{}: {:.3} … {:.3} {}",
-                self.fa.show.label(),
-                c.0,
-                c.1,
-                self.fa.show.unit()
-            ));
-            let stress = largest(&r.members, |m, s| {
-                let c = r.model.lines[m.line].section;
-                s.s_max(&c).abs().max(s.s_min(&c).abs())
-            });
-            ui.label(format!("Largest normal stress: {stress:.2} MPa"));
-            if let Some(y) = r
-                .model
-                .lines
-                .iter()
-                .filter_map(|l| l.yield_strength)
-                .reduce(Real::min)
-                && stress > 0.0
-            {
-                ui.label(format!("Safety factor to yield: {:.2}", y / stress));
-            }
-            let Some(sim) = self.fa_sim() else {
-                return;
+        let Some(Outcome::Static(r)) = &self.fa.run else {
+            return;
+        };
+        let c = self.show_range(r);
+        ui.label(format!(
+            "{}: {:.3} … {:.3} {}",
+            self.fa.show.label(),
+            c.0,
+            c.1,
+            self.fa.show.unit()
+        ));
+        let stress = largest(&r.members, |m, s| {
+            let c = r.model.lines[m.line].section;
+            s.s_max(&c).abs().max(s.s_min(&c).abs())
+        });
+        ui.label(format!("Largest normal stress: {stress:.2} MPa"));
+        if let Some(y) = r
+            .model
+            .lines
+            .iter()
+            .filter_map(|l| l.yield_strength)
+            .reduce(Real::min)
+            && stress > 0.0
+        {
+            ui.label(format!("Safety factor to yield: {:.2}", y / stress));
+        }
+        let Some(sim) = self.fa_sim() else {
+            return;
+        };
+        if r.solution.reactions.is_empty() && r.solution.skew_reactions.is_empty() {
+            return;
+        }
+        ui.separator();
+        ui.label(RichText::new("Reactions").strong());
+        let focus = self.fa.reaction;
+        for ((k, _), v) in r.model.held.iter().zip(&r.solution.reactions) {
+            let name = sim.constraints.get(*k).map_or("", |c| c.hold.label());
+            let text = format!(
+                "{name}:{} F {:.1} {:.1} {:.1} N, M {:.1} {:.1} {:.1} N m",
+                k + 1,
+                v[0],
+                v[1],
+                v[2],
+                v[3] / 1000.0,
+                v[4] / 1000.0,
+                v[5] / 1000.0
+            );
+            let t = if focus == Some(*k) {
+                RichText::new(text).strong()
+            } else {
+                RichText::new(text)
             };
-            if !r.solution.reactions.is_empty() {
-                ui.separator();
-                ui.label(RichText::new("Reactions").strong());
-                for ((k, _), v) in r.model.held.iter().zip(&r.solution.reactions) {
-                    let name = sim.constraints.get(*k).map_or("", |c| c.hold.label());
-                    let text = format!(
-                        "{name} {}: F {:.1} {:.1} {:.1} N, M {:.1} {:.1} {:.1} N m",
-                        k + 1,
-                        v[0],
-                        v[1],
-                        v[2],
-                        v[3] / 1000.0,
-                        v[4] / 1000.0,
-                        v[5] / 1000.0
-                    );
-                    ui.add(egui::Label::new(text).wrap());
-                }
-            }
+            ui.add(egui::Label::new(t).wrap());
+        }
+        for (k, v) in r.model.held_skew.iter().zip(&r.solution.skew_reactions) {
+            let text = format!("Floating:{} F {v:.1} N along its beam axis", k + 1);
+            let t = if focus == Some(*k) {
+                RichText::new(text).strong()
+            } else {
+                RichText::new(text)
+            };
+            ui.add(egui::Label::new(t).wrap());
         }
     }
 
@@ -1171,9 +1696,9 @@ impl CadCraftApp {
         };
         let title = t.title();
         self.panel_header(ui, t.icon(), title);
-        let lengths = self.fa.model.as_ref().and_then(|m| {
-            t.at.and_then(|a| m.line_of(a.member).map(|l| m.lines[l].length()))
-        });
+        let line = t.at.and_then(|a| self.fa_line(a.member).cloned());
+        let length = line.as_ref().map(BeamLine::length);
+        let lib = crate::materials::with_user();
         egui::Grid::new("fa_panel")
             .num_columns(2)
             .spacing([8.0, 6.0])
@@ -1184,34 +1709,46 @@ impl CadCraftApp {
                     ui.add(ExprValue::new(v).suffix(suffix.to_owned()).cursor(label));
                     ui.end_row();
                 };
+                let shown = |ui: &mut egui::Ui, label: &str, v: String| {
+                    super::panels::plabel(ui, label);
+                    ui.label(v);
+                    ui.end_row();
+                };
                 if t.kind != Kind::Gravity {
-                    ui.label(
-                        if matches!(t.kind, Kind::Beam | Kind::Release | Kind::Continuous) {
-                            "Beam"
-                        } else {
-                            "Location"
-                        },
-                    );
-                    ui.label(match (t.at, self.fa.model.as_ref()) {
-                        (Some(a), Some(m)) => m
-                            .line_of(a.member)
-                            .map_or("?".to_owned(), |l| m.lines[l].name.clone()),
-                        _ => "Select".to_owned(),
-                    });
+                    ui.label(if t.takes_beam() { "Beam" } else { "Location" });
+                    ui.label(line.as_ref().map_or("Select".to_owned(), |l| l.name.clone()));
                     ui.end_row();
                 }
-                if let (Some(a), Some(_)) = (t.at.as_mut(), lengths)
-                    && !matches!(t.kind, Kind::Beam | Kind::Release | Kind::Continuous)
-                {
-                    row(ui, "Offset", &mut a.s, " mm");
+                if let (Some(len), false) = (length, t.takes_beam()) {
+                    if t.relative {
+                        row(ui, "Offset (relative)", &mut t.rel, "");
+                        t.rel = t.rel.clamp(0.0, 1.0);
+                        if let Some(a) = t.at.as_mut() {
+                            a.s = t.rel * len;
+                        }
+                    } else if let Some(a) = t.at.as_mut() {
+                        row(ui, "Offset", &mut a.s, " mm");
+                        a.s = a.s.clamp(0.0, len);
+                        t.rel = a.s / len.max(1e-9);
+                    }
+                    super::panels::plabel(ui, "Relative offset");
+                    ui.checkbox(&mut t.relative, "").on_hover_text(
+                        "The offset is a fraction of the beam's length (0 start, 1 end) and follows the beam when it changes",
+                    );
+                    ui.end_row();
                 }
                 match t.kind {
                     Kind::Hold(HoldKind::Floating) => {
                         super::panels::plabel(ui, "Direction held");
+                        let names = if t.beam_axes {
+                            ["Beam X", "Beam Y", "Beam Z"]
+                        } else {
+                            ["X", "Y", "Z"]
+                        };
                         egui::ComboBox::from_id_salt("fa_axis")
-                            .selected_text(["X", "Y", "Z"][t.axis.min(2)])
+                            .selected_text(names[t.axis.min(2)])
                             .show_ui(ui, |ui| {
-                                for (i, n) in ["X", "Y", "Z"].iter().enumerate() {
+                                for (i, n) in names.iter().enumerate() {
                                     ui.selectable_value(&mut t.axis, i, *n);
                                 }
                             });
@@ -1225,13 +1762,15 @@ impl CadCraftApp {
                         }
                     }
                     Kind::Force => {
-                        super::panels::plabel(ui, "Vector Components");
-                        ui.checkbox(&mut t.components, "");
-                        ui.end_row();
                         if t.components {
-                            row(ui, "Fx (N)", &mut t.v[0], "");
-                            row(ui, "Fy (N)", &mut t.v[1], "");
-                            row(ui, "Fz (N)", &mut t.v[2], "");
+                            let (x, y, z) = if t.beam_axes {
+                                ("Fx beam (N)", "Fy beam (N)", "Fz beam (N)")
+                            } else {
+                                ("Fx (N)", "Fy (N)", "Fz (N)")
+                            };
+                            row(ui, x, &mut t.v[0], "");
+                            row(ui, y, &mut t.v[1], "");
+                            row(ui, z, &mut t.v[2], "");
                         } else {
                             row(ui, "Magnitude (N)", &mut t.value, "");
                             row(ui, "Angle of Plane", &mut t.plane, "°");
@@ -1242,13 +1781,6 @@ impl CadCraftApp {
                         row(ui, "Qx (N/mm)", &mut t.v[0], "");
                         row(ui, "Qy (N/mm)", &mut t.v[1], "");
                         row(ui, "Qz (N/mm)", &mut t.v[2], "");
-                        super::panels::plabel(ui, "Custom size");
-                        ui.checkbox(&mut t.custom_size, "");
-                        ui.end_row();
-                        if t.custom_size {
-                            row(ui, "Offset", &mut t.from, " mm");
-                            row(ui, "Length", &mut t.length, " mm");
-                        }
                     }
                     Kind::Moment => {
                         row(ui, "Mx (N m)", &mut t.v[0], "");
@@ -1289,27 +1821,122 @@ impl CadCraftApp {
                         ui.label(format!("{}", t.children.len()));
                         ui.end_row();
                     }
-                    Kind::Beam => {
-                        for (i, n) in [
-                            "E (MPa)",
-                            "G (MPa)",
-                            "Density (t/mm³)",
-                            "A (mm²)",
-                            "Ix (mm⁴)",
-                            "Iy (mm⁴)",
-                            "J (mm⁴)",
-                        ]
-                        .iter()
-                        .enumerate()
-                        {
-                            row(ui, n, &mut t.numbers[i], "");
+                    Kind::Section => {
+                        if let Some(l) = &line {
+                            shown(ui, "Section", l.section_name.clone());
                         }
+                        super::panels::plabel(ui, "Customize");
+                        ui.checkbox(&mut t.customize, "").on_hover_text(
+                            "Overrides the section's numbers in this simulation (the Sections folder lists them)",
+                        );
+                        ui.end_row();
+                        let names = ["A (mm²)", "Ix (mm⁴)", "Iy (mm⁴)", "J (mm⁴)"];
+                        for (i, n) in names.iter().enumerate() {
+                            super::panels::plabel(ui, n);
+                            ui.add_enabled(t.customize, ExprValue::new(&mut t.numbers[i]).cursor(n));
+                            ui.end_row();
+                        }
+                        if let Some(l) = &line {
+                            let c = l.section;
+                            shown(ui, "Wx (mm³)", format!("{:.1}", c.wu));
+                            shown(ui, "Wy (mm³)", format!("{:.1}", c.wv));
+                            shown(ui, "Wz (mm³)", format!("{:.1}", c.wt));
+                        }
+                    }
+                    Kind::Material => {
+                        if let Some(l) = &line {
+                            shown(
+                                ui,
+                                "Material",
+                                l.material_name.clone().unwrap_or_else(|| "(none)".into()),
+                            );
+                        }
+                        super::panels::plabel(ui, "Customize");
+                        ui.checkbox(&mut t.customize, "").on_hover_text(
+                            "Takes another material of the library in this simulation (the Materials folder lists them)",
+                        );
+                        ui.end_row();
+                        super::panels::plabel(ui, "New material");
+                        ui.add_enabled_ui(t.customize, |ui| {
+                            egui::ComboBox::from_id_salt("fa_material")
+                                .selected_text(if t.material.is_empty() {
+                                    "Select"
+                                } else {
+                                    t.material.as_str()
+                                })
+                                .show_ui(ui, |ui| {
+                                    for m in lib.materials.iter().filter(|m| m.youngs_modulus.is_some()) {
+                                        ui.selectable_value(&mut t.material, m.name.clone(), &m.name);
+                                    }
+                                });
+                        });
+                        ui.end_row();
+                        let pick = lib.material(&t.material);
+                        let e = if t.customize {
+                            pick.and_then(|m| m.youngs_modulus).map(|g| g * 1000.0)
+                        } else {
+                            line.as_ref().map(|l| l.material.e)
+                        };
+                        let rho = if t.customize {
+                            pick.map(|m| m.density)
+                        } else {
+                            line.as_ref().map(|l| l.material.rho * 1e9)
+                        };
+                        let y = if t.customize {
+                            pick.and_then(|m| m.yield_strength)
+                        } else {
+                            line.as_ref().and_then(|l| l.yield_strength)
+                        };
+                        let f = |v: Option<Real>, unit: &str| {
+                            v.map_or("-".into(), |v| format!("{v:.0} {unit}"))
+                        };
+                        shown(ui, "Young's modulus", f(e, "MPa"));
+                        shown(ui, "Density", f(rho, "kg/m³"));
+                        shown(ui, "Yield strength", f(y, "MPa"));
                     }
                     _ => {}
                 }
             });
-        if t.kind == Kind::Beam {
-            ui.label("0 keeps the frame's own value");
+        // More Options: what Inventor's HUD keeps out of sight.
+        if matches!(
+            t.kind,
+            Kind::Force | Kind::Continuous | Kind::Hold(HoldKind::Floating)
+        ) {
+            let r = egui::CollapsingHeader::new("More Options")
+                .open(Some(t.more))
+                .show(ui, |ui| match t.kind {
+                    Kind::Force => {
+                        ui.checkbox(&mut t.components, "Vector Components");
+                        ui.add_enabled(
+                            t.components,
+                            egui::Checkbox::new(&mut t.beam_axes, "In the beam's axes"),
+                        )
+                        .on_hover_text(
+                            "X and Y of the section, Z along the beam: the force turns with the beam",
+                        );
+                    }
+                    Kind::Continuous => {
+                        ui.checkbox(&mut t.custom_size, "Custom size");
+                        if t.custom_size {
+                            ui.horizontal(|ui| {
+                                ui.label("Offset");
+                                ui.add(ExprValue::new(&mut t.from).suffix(" mm").cursor("Offset"));
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label("Length");
+                                ui.add(ExprValue::new(&mut t.length).suffix(" mm").cursor("Length"));
+                            });
+                        }
+                    }
+                    _ => {
+                        ui.checkbox(&mut t.beam_axes, "In the beam's axes").on_hover_text(
+                            "The held direction is an axis of the beam, not of the assembly",
+                        );
+                    }
+                });
+            if r.header_response.clicked() {
+                t.more = !t.more;
+            }
         }
         let ready = t.ready();
         let mut ok = false;
@@ -1325,25 +1952,31 @@ impl CadCraftApp {
             return;
         }
         if ok {
-            self.fa_apply(&t);
+            self.fa_apply(&t, length);
             return;
         }
         self.fa.tool = Some(t);
     }
 
-    fn fa_apply(&mut self, t: &Tool) {
+    fn fa_apply(&mut self, t: &Tool, length: Option<Real>) {
         let k = |v: Real| v * 1000.0;
-        let at = t.at;
+        let place = t.place(length);
         let load = |kind| FaLoad {
             kind,
             suppressed: false,
         };
         let title = t.title();
         let t = t.clone();
+        let global = t.at.and_then(|a| self.fa_line(a.member).cloned());
         // A place on no member (Gravity) needs none below.
         self.fa_edit(title, |s| {
-            let Some(a) = at.or(Some(At { member: 0, s: 0.0 })) else {
-                return;
+            let a = place.unwrap_or(At::new(0, 0.0));
+            let put_load = |s: &mut Simulation, l: FaLoad| match t.edit {
+                Some(i) if i < s.loads.len() => {
+                    let suppressed = s.loads[i].suppressed;
+                    s.loads[i] = FaLoad { suppressed, ..l };
+                }
+                _ => s.loads.push(l),
             };
             match t.kind {
                 Kind::Hold(h) => {
@@ -1352,49 +1985,78 @@ impl CadCraftApp {
                         HoldKind::Pinned => Hold::Pinned,
                         HoldKind::Floating => Hold::Floating {
                             axis: t.axis.min(2) as u8,
+                            beam: t.beam_axes,
                         },
                         HoldKind::Custom => Hold::Custom { dofs: t.a },
                     };
-                    s.constraints.push(FaConstraint {
+                    let c = FaConstraint {
                         at: a,
                         hold,
                         suppressed: false,
-                    });
+                    };
+                    match t.edit {
+                        Some(i) if i < s.constraints.len() => {
+                            s.constraints[i] = FaConstraint {
+                                suppressed: s.constraints[i].suppressed,
+                                ..c
+                            };
+                        }
+                        _ => s.constraints.push(c),
+                    }
                 }
-                Kind::Force => s.loads.push(load(FaLoadKind::Force {
-                    at: a,
-                    f: t.force(),
-                })),
-                Kind::Moment => s.loads.push(load(FaLoadKind::Moment {
-                    at: a,
-                    m: t.v.map(k),
-                })),
-                Kind::Axial => s.loads.push(load(FaLoadKind::AxialMoment {
-                    at: a,
-                    m: k(t.value),
-                })),
-                Kind::Bending => s.loads.push(load(FaLoadKind::BendingMoment {
-                    at: a,
-                    m: k(t.value),
-                    angle: t.plane.to_radians(),
-                })),
+                Kind::Force => {
+                    let local = (t.components && t.beam_axes).then_some(t.v);
+                    let f = match (&local, &global) {
+                        (Some(v), Some(l)) => {
+                            let g = l.to_global(v);
+                            [g.x, g.y, g.z]
+                        }
+                        _ => t.force(),
+                    };
+                    put_load(s, load(FaLoadKind::Force { at: a, f, local }));
+                }
+                Kind::Moment => put_load(
+                    s,
+                    load(FaLoadKind::Moment {
+                        at: a,
+                        m: t.v.map(k),
+                    }),
+                ),
+                Kind::Axial => put_load(
+                    s,
+                    load(FaLoadKind::AxialMoment {
+                        at: a,
+                        m: k(t.value),
+                    }),
+                ),
+                Kind::Bending => put_load(
+                    s,
+                    load(FaLoadKind::BendingMoment {
+                        at: a,
+                        m: k(t.value),
+                        angle: t.plane.to_radians(),
+                    }),
+                ),
                 Kind::Continuous => {
                     let (from, to) = if t.custom_size {
                         (t.from, t.from + t.length)
                     } else {
                         (0.0, Real::MAX)
                     };
-                    s.loads.push(load(FaLoadKind::Continuous {
-                        member: a.member,
-                        from,
-                        to,
-                        q: t.v,
-                    }));
+                    put_load(
+                        s,
+                        load(FaLoadKind::Continuous {
+                            member: a.member,
+                            from,
+                            to,
+                            q: t.v,
+                        }),
+                    );
                 }
                 Kind::Gravity => {
                     let mut g = [0.0; 3];
                     g[t.axis.min(2)] = if t.negative { -t.value } else { t.value };
-                    s.loads.push(load(FaLoadKind::Gravity { g }));
+                    put_load(s, load(FaLoadKind::Gravity { g }));
                 }
                 Kind::Node => s.nodes.push(a),
                 Kind::Release => {
@@ -1409,20 +2071,27 @@ impl CadCraftApp {
                     parent: a,
                     children: t.children.clone(),
                 }),
-                Kind::Beam => {
-                    let v = |i: usize| (t.numbers[i] > 0.0).then_some(t.numbers[i]);
-                    s.overrides.retain(|o| o.member != a.member);
-                    let o = BeamOverride {
-                        member: a.member,
-                        e: v(0),
-                        g: v(1),
-                        rho: v(2),
-                        area: v(3),
-                        ix: v(4),
-                        iy: v(5),
-                        j: v(6),
-                    };
-                    if t.numbers.iter().any(|x| *x > 0.0) {
+                Kind::Section | Kind::Material => {
+                    let mut o = s
+                        .overrides
+                        .iter()
+                        .find(|o| o.member == a.member)
+                        .cloned()
+                        .unwrap_or(BeamOverride {
+                            member: a.member,
+                            ..Default::default()
+                        });
+                    if t.kind == Kind::Section {
+                        let v =
+                            |i: usize| (t.customize && t.numbers[i] > 0.0).then_some(t.numbers[i]);
+                        (o.area, o.ix, o.iy, o.j) = (v(0), v(1), v(2), v(3));
+                    } else {
+                        o.material =
+                            (t.customize && !t.material.is_empty()).then(|| t.material.clone());
+                        (o.e, o.g, o.rho) = (None, None, None);
+                    }
+                    s.overrides.retain(|x| x.member != a.member);
+                    if !o.is_empty() {
                         s.overrides.push(o);
                     }
                 }
@@ -1430,49 +2099,263 @@ impl CadCraftApp {
         });
     }
 
-    /// The browser of the environment.
+    /// The browser of the environment: the simulations, and the active one's
+    /// folders with its saved results.
     pub(super) fn fa_tree(&mut self, ui: &mut egui::Ui) {
-        let sims: Vec<String> = self
+        let sims: Vec<(String, bool)> = self
             .frame_asm()
-            .map(|a| a.simulations.iter().map(|s| s.name.clone()).collect())
+            .map(|a| {
+                a.simulations
+                    .iter()
+                    .map(|s| (s.name.clone(), matches!(s.kind, SimKind::Modal { .. })))
+                    .collect()
+            })
             .unwrap_or_default();
-        let mut delete_load = None;
-        let mut delete_hold = None;
-        let mut toggle_load = None;
-        let mut toggle_hold = None;
-        for (i, name) in sims.iter().enumerate() {
-            if ui
-                .selectable_label(i == self.fa.sim, RichText::new(name).strong())
-                .clicked()
-                && i != self.fa.sim
-            {
-                self.fa.sim = i;
-                self.fa_refresh();
+        let mut act: Option<TreeAct> = None;
+        let root = ui.label(RichText::new("Frame Analysis").strong());
+        root.context_menu(|ui| {
+            if ui.button("Create Simulation...").clicked() {
+                act = Some(TreeAct::Create);
+                ui.close();
             }
-        }
-        let Some(sim) = self.fa_sim().cloned() else {
-            return;
-        };
-        ui.separator();
-        let names = self.fa.model.as_ref().map(|m| {
-            m.lines
-                .iter()
-                .map(|l| (l.member, l.name.clone()))
-                .collect::<Vec<_>>()
+            if ui.button("Frame Analysis Settings...").clicked() {
+                act = Some(TreeAct::Settings);
+                ui.close();
+            }
         });
-        egui::CollapsingHeader::new("Beams")
-            .default_open(false)
-            .show(ui, |ui| {
-                for (m, n) in names.iter().flatten() {
-                    if ui
-                        .selectable_label(self.fa.selected == Some(*m), n)
-                        .clicked()
-                    {
-                        self.fa.selected = Some(*m);
+        for (i, (name, modal)) in sims.iter().enumerate() {
+            let kind = if *modal { "Modal" } else { "Static" };
+            let r = ui.selectable_label(
+                i == self.fa.sim,
+                RichText::new(format!("{name} ({kind})")).strong(),
+            );
+            if r.clicked() && i != self.fa.sim {
+                act = Some(TreeAct::Activate(i));
+            }
+            r.context_menu(|ui| {
+                for (label, a) in [
+                    ("Activate", TreeAct::Activate(i)),
+                    ("Edit Simulation...", TreeAct::EditSim(i)),
+                    ("Simulate", TreeAct::Simulate(i)),
+                    ("Copy Simulation", TreeAct::CopySim(i)),
+                    ("Delete", TreeAct::DeleteSim(i)),
+                ] {
+                    if ui.button(label).clicked() {
+                        act = Some(a);
+                        ui.close();
                     }
                 }
             });
+        }
+        if let Some(sim) = self.fa_sim().cloned() {
+            ui.separator();
+            self.fa_sim_tree(ui, &sim, &mut act);
+        }
+        if let Some(a) = act {
+            self.fa_tree_act(a);
+        }
+    }
+
+    /// The active simulation's folders.
+    fn fa_sim_tree(&mut self, ui: &mut egui::Ui, sim: &Simulation, act: &mut Option<TreeAct>) {
+        let warn = super::theme::tokens().warning;
+        let stale = self.fa.stale.clone();
+        let marks = self.fa.shown.is_some();
+        let names: Vec<(u32, String)> = self
+            .fa
+            .model
+            .as_ref()
+            .map(|m| m.lines.iter().map(|l| (l.member, l.name.clone())).collect())
+            .unwrap_or_default();
+        let asm_names: Vec<(u32, String)> = self
+            .frame_asm()
+            .map(|a| {
+                a.occurrences
+                    .iter()
+                    .map(|o| (o.id, o.name.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let name_of = |m: u32| -> String {
+            names
+                .iter()
+                .chain(&asm_names)
+                .find(|x| x.0 == m)
+                .map_or_else(|| format!("Member {m}"), |x| x.1.clone())
+        };
+        // Status: what the conversion and the last run warned about.
+        let mut status: Vec<String> = self.fa.status.iter().cloned().collect();
+        if let Some(m) = &self.fa.model {
+            status.extend(m.warnings.iter().cloned());
+        }
+        if let Some(r) = &self.fa.shown {
+            for w in &r.warnings {
+                if !status.contains(w) {
+                    status.push(w.clone());
+                }
+            }
+        }
+        egui::CollapsingHeader::new(format!("Status ({})", status.len()))
+            .id_salt("fa_status")
+            .default_open(!status.is_empty())
+            .show(ui, |ui| {
+                if status.is_empty() {
+                    ui.weak("No warnings");
+                }
+                for w in &status {
+                    ui.add(egui::Label::new(RichText::new(w).color(warn)).wrap());
+                }
+            });
+        ui.horizontal(|ui| {
+            stale_mark(ui, marks && !stale.beams.is_empty());
+            egui::CollapsingHeader::new("Beams")
+                .id_salt("fa_beams")
+                .default_open(false)
+                .show(ui, |ui| {
+                    for (m, n) in &names {
+                        ui.horizontal(|ui| {
+                            stale_mark(ui, marks && stale.beams.contains(m));
+                            let r = ui.selectable_label(self.fa.selected == Some(*m), n);
+                            if r.clicked() {
+                                self.fa.selected = Some(*m);
+                            }
+                            r.context_menu(|ui| {
+                                for (label, a) in [
+                                    ("Beam Properties...", TreeAct::Beam(*m, Kind::Section)),
+                                    ("Beam Materials...", TreeAct::Beam(*m, Kind::Material)),
+                                    ("Release...", TreeAct::Beam(*m, Kind::Release)),
+                                    ("Exclude", TreeAct::Exclude(*m, true)),
+                                ] {
+                                    if ui.button(label).clicked() {
+                                        *act = Some(a);
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        });
+                    }
+                    for m in &sim.excluded {
+                        ui.horizontal(|ui| {
+                            stale_mark(ui, false);
+                            ui.label(RichText::new(format!("{} (excluded)", name_of(*m))).weak())
+                                .context_menu(|ui| {
+                                    if ui.button("Include").clicked() {
+                                        *act = Some(TreeAct::Exclude(*m, false));
+                                        ui.close();
+                                    }
+                                });
+                        });
+                    }
+                });
+        });
+        let nodes = self.fa.model.as_ref().map_or(0, |m| m.model.nodes.len());
+        ui.horizontal(|ui| {
+            stale_mark(ui, marks && !stale.nodes.is_empty());
+            egui::CollapsingHeader::new(format!("Nodes ({nodes})"))
+                .id_salt("fa_nodes")
+                .default_open(false)
+                .show(ui, |ui| {
+                    for k in 0..nodes {
+                        ui.horizontal(|ui| {
+                            stale_mark(ui, marks && stale.nodes.contains(&k));
+                            ui.label(format!("Node:{}", k + 1));
+                        });
+                    }
+                    for (k, a) in sim.nodes.iter().enumerate() {
+                        ui.label(format!("Custom Node:{} ({})", k + 1, name_of(a.member)))
+                            .context_menu(|ui| {
+                                if ui.button("Delete").clicked() {
+                                    *act = Some(TreeAct::DeleteNode(k));
+                                    ui.close();
+                                }
+                            });
+                    }
+                });
+        });
+        let materials: Vec<&BeamOverride> =
+            sim.overrides.iter().filter(|o| o.has_material()).collect();
+        if !materials.is_empty() {
+            egui::CollapsingHeader::new("Materials")
+                .id_salt("fa_materials")
+                .show(ui, |ui| {
+                    for o in &materials {
+                        let text = format!(
+                            "{}: {}",
+                            name_of(o.member),
+                            o.material
+                                .clone()
+                                .unwrap_or_else(|| "custom numbers".into())
+                        );
+                        ui.label(text).context_menu(|ui| {
+                            if ui.button("Edit...").clicked() {
+                                *act = Some(TreeAct::Beam(o.member, Kind::Material));
+                                ui.close();
+                            }
+                            if ui.button("Delete").clicked() {
+                                *act = Some(TreeAct::ClearOverride(o.member, Kind::Material));
+                                ui.close();
+                            }
+                        });
+                    }
+                });
+        }
+        let sections: Vec<&BeamOverride> =
+            sim.overrides.iter().filter(|o| o.has_section()).collect();
+        if !sections.is_empty() {
+            egui::CollapsingHeader::new("Sections")
+                .id_salt("fa_sections")
+                .show(ui, |ui| {
+                    for o in &sections {
+                        ui.label(format!("{}: customized", name_of(o.member)))
+                            .context_menu(|ui| {
+                                if ui.button("Edit...").clicked() {
+                                    *act = Some(TreeAct::Beam(o.member, Kind::Section));
+                                    ui.close();
+                                }
+                                if ui.button("Delete").clicked() {
+                                    *act = Some(TreeAct::ClearOverride(o.member, Kind::Section));
+                                    ui.close();
+                                }
+                            });
+                    }
+                });
+        }
+        if !sim.releases.is_empty() {
+            egui::CollapsingHeader::new("Releases")
+                .id_salt("fa_releases")
+                .show(ui, |ui| {
+                    for (k, r) in sim.releases.iter().enumerate() {
+                        ui.label(format!("Release:{} ({})", k + 1, name_of(r.member)))
+                            .context_menu(|ui| {
+                                if ui.button("Edit...").clicked() {
+                                    *act = Some(TreeAct::Beam(r.member, Kind::Release));
+                                    ui.close();
+                                }
+                                if ui.button("Delete").clicked() {
+                                    *act = Some(TreeAct::DeleteRelease(k));
+                                    ui.close();
+                                }
+                            });
+                    }
+                });
+        }
+        if !sim.links.is_empty() {
+            egui::CollapsingHeader::new("Rigid Links")
+                .id_salt("fa_links")
+                .show(ui, |ui| {
+                    for k in 0..sim.links.len() {
+                        ui.label(format!("Rigid Link:{}", k + 1))
+                            .context_menu(|ui| {
+                                if ui.button("Delete").clicked() {
+                                    *act = Some(TreeAct::DeleteLink(k));
+                                    ui.close();
+                                }
+                            });
+                    }
+                });
+        }
         egui::CollapsingHeader::new("Constraints")
+            .id_salt("fa_constraints")
             .default_open(true)
             .show(ui, |ui| {
                 for (i, c) in sim.constraints.iter().enumerate() {
@@ -1483,18 +2366,29 @@ impl CadCraftApp {
                         RichText::new(text)
                     };
                     ui.label(text).context_menu(|ui| {
-                        if ui.button("Suppress").clicked() {
-                            toggle_hold = Some(i);
-                            ui.close();
-                        }
-                        if ui.button("Delete").clicked() {
-                            delete_hold = Some(i);
-                            ui.close();
+                        for (label, a) in [
+                            ("Edit...", TreeAct::EditHold(i)),
+                            ("Reactions", TreeAct::Reactions(i)),
+                            (
+                                if c.suppressed {
+                                    "Unsuppress"
+                                } else {
+                                    "Suppress"
+                                },
+                                TreeAct::SuppressHold(i),
+                            ),
+                            ("Delete", TreeAct::DeleteHold(i)),
+                        ] {
+                            if ui.button(label).clicked() {
+                                *act = Some(a);
+                                ui.close();
+                            }
                         }
                     });
                 }
             });
         egui::CollapsingHeader::new("Loads")
+            .id_salt("fa_loads")
             .default_open(true)
             .show(ui, |ui| {
                 for (i, l) in sim.loads.iter().enumerate() {
@@ -1505,65 +2399,52 @@ impl CadCraftApp {
                         RichText::new(text)
                     };
                     ui.label(text).context_menu(|ui| {
-                        if ui.button("Suppress").clicked() {
-                            toggle_load = Some(i);
-                            ui.close();
-                        }
-                        if ui.button("Delete").clicked() {
-                            delete_load = Some(i);
-                            ui.close();
+                        for (label, a) in [
+                            ("Edit...", TreeAct::EditLoad(i)),
+                            (
+                                if l.suppressed {
+                                    "Unsuppress"
+                                } else {
+                                    "Suppress"
+                                },
+                                TreeAct::SuppressLoad(i),
+                            ),
+                            ("Delete", TreeAct::DeleteLoad(i)),
+                        ] {
+                            if ui.button(label).clicked() {
+                                *act = Some(a);
+                                ui.close();
+                            }
                         }
                     });
                 }
             });
-        if !sim.releases.is_empty() {
-            ui.label(format!("Releases ({})", sim.releases.len()));
-        }
-        if !sim.links.is_empty() {
-            ui.label(format!("Rigid Links ({})", sim.links.len()));
-        }
-        match &self.fa.run {
-            Some(Run::Static(_)) => {
-                egui::CollapsingHeader::new("Results")
-                    .default_open(true)
-                    .show(ui, |ui| {
-                        let pick = |ui: &mut egui::Ui, s: Show, n: &str, cur: &mut Show| {
-                            if ui.selectable_label(*cur == s, n).clicked() {
-                                *cur = s;
-                            }
-                        };
-                        let cur = &mut self.fa.show;
-                        pick(ui, Show::Displacement, "Displacement", cur);
-                        ui.collapsing("Loads", |ui| {
-                            for (s, n) in Show::LOADS {
-                                pick(ui, s, n, cur);
-                            }
-                        });
-                        ui.collapsing("Moments", |ui| {
-                            for (s, n) in Show::MOMENTS {
-                                pick(ui, s, n, cur);
-                            }
-                        });
-                        ui.collapsing("Normal Stresses", |ui| {
-                            for (s, n) in Show::NORMAL {
-                                pick(ui, s, n, cur);
-                            }
-                        });
-                        ui.collapsing("Shear Stresses", |ui| {
-                            for (s, n) in Show::SHEAR {
-                                pick(ui, s, n, cur);
-                            }
-                        });
-                        ui.collapsing("Torsional Stresses", |ui| {
-                            pick(ui, Show::T, "T", cur);
-                        });
-                    });
-            }
-            Some(Run::Modal(r)) => {
-                let freq: Vec<Real> = r.modes.iter().map(|m| m.hz).collect();
-                egui::CollapsingHeader::new("Modal Frequency")
-                    .default_open(true)
-                    .show(ui, |ui| {
+        self.fa_results_tree(ui, sim, act);
+    }
+
+    /// Results and Diagrams: what the saved results show.
+    fn fa_results_tree(&mut self, ui: &mut egui::Ui, sim: &Simulation, act: &mut Option<TreeAct>) {
+        let Some(saved) = self.fa.shown.as_deref() else {
+            ui.weak("Results: Simulate to make them");
+            return;
+        };
+        let stale = !self.fa.stale.is_current();
+        let when = local_time(saved.ran_at);
+        let freq: Vec<Real> = match &self.fa.run {
+            Some(Outcome::Modal(m)) => m.modes.iter().map(|x| x.hz).collect(),
+            _ => Vec::new(),
+        };
+        let modal = !freq.is_empty();
+        let current = self.fa.sim;
+        ui.horizontal(|ui| {
+            stale_mark(ui, stale);
+            let h = egui::CollapsingHeader::new("Results")
+                .id_salt("fa_results")
+                .default_open(true)
+                .show(ui, |ui| {
+                    ui.weak(format!("Solved {when}"));
+                    if modal {
+                        ui.label("Modal Frequency");
                         for (i, hz) in freq.iter().enumerate() {
                             if ui
                                 .selectable_label(
@@ -1575,84 +2456,635 @@ impl CadCraftApp {
                                 self.fa.mode = i;
                             }
                         }
+                        return;
+                    }
+                    let pick = |ui: &mut egui::Ui, s: Show, n: &str, cur: &mut Show| {
+                        if ui.selectable_label(*cur == s, n).clicked() {
+                            *cur = s;
+                        }
+                    };
+                    let cur = &mut self.fa.show;
+                    pick(ui, Show::Displacement, "Displacement", cur);
+                    ui.collapsing("Loads", |ui| {
+                        for (s, n) in Show::LOADS {
+                            pick(ui, s, n, cur);
+                        }
                     });
+                    ui.collapsing("Moments", |ui| {
+                        for (s, n) in Show::MOMENTS {
+                            pick(ui, s, n, cur);
+                        }
+                    });
+                    ui.collapsing("Normal Stresses", |ui| {
+                        for (s, n) in Show::NORMAL {
+                            pick(ui, s, n, cur);
+                        }
+                    });
+                    ui.collapsing("Shear Stresses", |ui| {
+                        for (s, n) in Show::SHEAR {
+                            pick(ui, s, n, cur);
+                        }
+                    });
+                    ui.collapsing("Torsional Stresses", |ui| {
+                        pick(ui, Show::T, "T", cur);
+                    });
+                });
+            h.header_response.context_menu(|ui| {
+                if ui.button("Simulate").clicked() {
+                    *act = Some(TreeAct::Simulate(current));
+                    ui.close();
+                }
+            });
+        });
+        if modal {
+            return;
+        }
+        let h = egui::CollapsingHeader::new(format!("Diagrams ({})", sim.diagrams.len()))
+            .id_salt("fa_diagrams")
+            .default_open(true)
+            .show(ui, |ui| {
+                for (k, d) in sim.diagrams.iter().enumerate() {
+                    let on = if d.members.is_empty() {
+                        "all beams".to_owned()
+                    } else {
+                        format!("{} beams", d.members.len())
+                    };
+                    ui.label(format!("{}:{} ({on})", d.quantity.label(), k + 1))
+                        .context_menu(|ui| {
+                            if ui.button("Diagram Scales...").clicked() {
+                                *act = Some(TreeAct::Scales);
+                                ui.close();
+                            }
+                            if ui.button("Delete").clicked() {
+                                *act = Some(TreeAct::DeleteDiagram(k));
+                                ui.close();
+                            }
+                        });
+                }
+            });
+        h.header_response.context_menu(|ui| {
+            if ui.button("Diagram...").clicked() {
+                *act = Some(TreeAct::NewDiagram);
+                ui.close();
             }
-            None => {}
-        }
-        if let Some(i) = delete_hold {
-            self.fa_edit("Delete Constraint", |s| {
-                s.constraints.remove(i);
-            });
-        }
-        if let Some(i) = delete_load {
-            self.fa_edit("Delete Load", |s| {
-                s.loads.remove(i);
-            });
-        }
-        if let Some(i) = toggle_hold {
-            self.fa_edit("Suppress Constraint", |s| {
-                s.constraints[i].suppressed ^= true;
-            });
-        }
-        if let Some(i) = toggle_load {
-            self.fa_edit("Suppress Load", |s| {
-                s.loads[i].suppressed ^= true;
-            });
+            if ui.button("Diagram Scales...").clicked() {
+                *act = Some(TreeAct::Scales);
+                ui.close();
+            }
+        });
+    }
+
+    /// What a browser menu asked for.
+    fn fa_tree_act(&mut self, a: TreeAct) {
+        match a {
+            TreeAct::Create => self.fa_command(FaCmd::Create),
+            TreeAct::Settings => self.fa_command(FaCmd::Settings),
+            TreeAct::NewDiagram => self.fa_command(FaCmd::Diagram),
+            TreeAct::Activate(i) => {
+                self.fa.sim = i;
+                self.fa.tool = None;
+                self.fa_refresh();
+            }
+            TreeAct::EditSim(i) => self.fa_open_sim_dialog(Some(i)),
+            TreeAct::Simulate(i) => {
+                if i != self.fa.sim {
+                    self.fa.sim = i;
+                    self.fa_refresh();
+                }
+                self.fa_simulate();
+            }
+            TreeAct::CopySim(i) => {
+                let mut to = i;
+                self.fa_doc_edit("Copy Simulation", |a| {
+                    let Some(mut s) = a.simulations.get(i).cloned() else {
+                        return;
+                    };
+                    let names: Vec<String> = a.simulations.iter().map(|s| s.name.clone()).collect();
+                    s.name = free_name(&names);
+                    a.simulations.insert(i + 1, s);
+                    to = i + 1;
+                });
+                self.fa.sim = to;
+                self.fa_refresh();
+            }
+            TreeAct::DeleteSim(i) => {
+                self.fa_doc_edit("Delete Simulation", |a| {
+                    if i < a.simulations.len() {
+                        a.simulations.remove(i);
+                    }
+                });
+                if self.fa.sim >= i && self.fa.sim > 0 {
+                    self.fa.sim -= 1;
+                }
+                self.fa.tool = None;
+                self.fa_refresh();
+            }
+            TreeAct::Beam(m, kind) => {
+                self.fa.selected = Some(m);
+                let mut t = Tool::new(kind);
+                t.at = Some(At::new(m, 0.0));
+                self.fa_fill_beam(&mut t);
+                self.fa.tool = Some(t);
+            }
+            TreeAct::Exclude(m, on) => {
+                let label = if on { "Exclude Beam" } else { "Include Beam" };
+                self.fa_edit(label, |s| {
+                    s.excluded.retain(|x| *x != m);
+                    if on {
+                        s.excluded.push(m);
+                    }
+                });
+            }
+            TreeAct::ClearOverride(m, kind) => self.fa_edit("Delete Override", |s| {
+                for o in s.overrides.iter_mut().filter(|o| o.member == m) {
+                    if kind == Kind::Section {
+                        (o.area, o.ix, o.iy, o.j) = (None, None, None, None);
+                    } else {
+                        (o.material, o.e, o.g, o.rho) = (None, None, None, None);
+                    }
+                }
+                s.overrides.retain(|o| !o.is_empty());
+            }),
+            TreeAct::DeleteNode(k) => self.fa_edit("Delete Node", |s| {
+                if k < s.nodes.len() {
+                    s.nodes.remove(k);
+                }
+            }),
+            TreeAct::DeleteRelease(k) => self.fa_edit("Delete Release", |s| {
+                if k < s.releases.len() {
+                    s.releases.remove(k);
+                }
+            }),
+            TreeAct::DeleteLink(k) => self.fa_edit("Delete Rigid Link", |s| {
+                if k < s.links.len() {
+                    s.links.remove(k);
+                }
+            }),
+            TreeAct::EditHold(i) => {
+                if let Some(c) = self.fa_sim().and_then(|s| s.constraints.get(i)).copied() {
+                    self.fa.tool = Some(Tool::of_constraint(i, &c));
+                }
+            }
+            TreeAct::EditLoad(i) => {
+                if let Some(l) = self.fa_sim().and_then(|s| s.loads.get(i)).copied() {
+                    self.fa.tool = Some(Tool::of_load(i, &l));
+                }
+            }
+            TreeAct::Reactions(i) => self.fa.reaction = Some(i),
+            TreeAct::SuppressHold(i) => self.fa_edit("Suppress Constraint", |s| {
+                if let Some(c) = s.constraints.get_mut(i) {
+                    c.suppressed ^= true;
+                }
+            }),
+            TreeAct::DeleteHold(i) => self.fa_edit("Delete Constraint", |s| {
+                if i < s.constraints.len() {
+                    s.constraints.remove(i);
+                }
+            }),
+            TreeAct::SuppressLoad(i) => self.fa_edit("Suppress Load", |s| {
+                if let Some(l) = s.loads.get_mut(i) {
+                    l.suppressed ^= true;
+                }
+            }),
+            TreeAct::DeleteLoad(i) => self.fa_edit("Delete Load", |s| {
+                if i < s.loads.len() {
+                    s.loads.remove(i);
+                }
+            }),
+            TreeAct::DeleteDiagram(k) => self.fa_edit("Delete Diagram", |s| {
+                if k < s.diagrams.len() {
+                    s.diagrams.remove(k);
+                }
+            }),
+            TreeAct::Scales => {
+                self.fa.scales = self
+                    .fa_sim()
+                    .map(|s| s.diagrams.iter().map(|d| d.scale).collect());
+            }
         }
     }
 
-    /// Create Simulation and Beam Detail windows.
+    /// The environment's dialogs.
     fn fa_windows(&mut self, ctx: &egui::Context) {
-        if let Some((mut name, mut kind, mut count)) = self.fa.create.take() {
-            let (mut ok, mut cancel) = (false, false);
-            egui::Window::new("Create New Simulation")
-                .collapsible(false)
-                .resizable(false)
-                .default_pos(ctx.content_rect().center() - egui::vec2(170.0, 80.0))
-                .show(ctx, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label("Name");
-                        ui.text_edit_singleline(&mut name);
-                    });
-                    ui.horizontal(|ui| {
-                        ui.radio_value(&mut kind, 0, "Static Analysis");
-                        ui.radio_value(&mut kind, 1, "Modal Analysis");
-                    });
-                    if kind == 1 {
-                        ui.horizontal(|ui| {
-                            ui.label("Number of Frequencies");
-                            ui.add(ExprValue::new(&mut count).range(1..=64));
-                        });
-                    }
-                    ui.horizontal(|ui| {
-                        ok = ui.add(super::theme::ok_button("OK")).clicked();
-                        cancel = ui.button("Cancel").clicked();
-                    });
-                });
-            if ok {
-                let doc = self.frame_doc();
-                self.checkpoint("Create Simulation");
-                if let Some(DocumentData::Assembly(a)) =
-                    self.project.document_mut(doc).map(|d| &mut d.data)
-                {
-                    let k = if kind == 0 {
-                        SimKind::Static
-                    } else {
-                        SimKind::Modal {
-                            count: count as u32,
-                        }
-                    };
-                    a.simulations.push(Simulation::new(name.trim(), k));
-                    self.fa.sim = a.simulations.len() - 1;
-                }
-                self.fa_refresh();
-            } else if !cancel {
-                self.fa.create = Some((name, kind, count));
-            }
-        }
+        self.fa_sim_window(ctx);
+        self.fa_settings_window(ctx);
+        self.fa_diagram_window(ctx);
+        self.fa_scales_window(ctx);
+        self.fa_bar_window(ctx);
+        self.fa_animate_window(ctx);
         if self.fa.detail {
             self.fa_detail_window(ctx);
         }
+    }
+
+    /// Create Simulation / Edit Simulation.
+    fn fa_sim_window(&mut self, ctx: &egui::Context) {
+        let Some(mut d) = self.fa.sim_dialog.take() else {
+            return;
+        };
+        let positions: Vec<(u32, String)> = self
+            .frame_asm()
+            .map(|a| {
+                a.reps
+                    .positions
+                    .iter()
+                    .map(|p| (p.id, p.name.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let (mut ok, mut cancel) = (false, false);
+        let title = if d.edit.is_some() {
+            "Edit Simulation Properties"
+        } else {
+            "Create New Simulation"
+        };
+        egui::Window::new(title)
+            .collapsible(false)
+            .resizable(false)
+            .default_pos(ctx.content_rect().center() - egui::vec2(180.0, 120.0))
+            .show(ctx, |ui| {
+                egui::Grid::new("fa_sim_grid")
+                    .num_columns(2)
+                    .spacing([8.0, 6.0])
+                    .show(ui, |ui| {
+                        ui.label("Name");
+                        ui.text_edit_singleline(&mut d.name);
+                        ui.end_row();
+                        ui.label("Simulation Type");
+                        ui.horizontal(|ui| {
+                            ui.radio_value(&mut d.modal, false, "Static Analysis");
+                            ui.radio_value(&mut d.modal, true, "Modal Analysis");
+                        });
+                        ui.end_row();
+                        if d.modal {
+                            ui.label("Number of Frequencies");
+                            ui.add(ExprValue::new(&mut d.count).range(1..=64));
+                            ui.end_row();
+                        }
+                        ui.label("Positional");
+                        let current = d
+                            .position
+                            .and_then(|p| positions.iter().find(|x| x.0 == p))
+                            .map_or("[Primary]".to_owned(), |x| x.1.clone());
+                        egui::ComboBox::from_id_salt("fa_position")
+                            .selected_text(current)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut d.position, None, "[Primary]");
+                                for (id, n) in &positions {
+                                    ui.selectable_value(&mut d.position, Some(*id), n);
+                                }
+                            })
+                            .response
+                            .on_hover_text(
+                                "The positional representation the frame is analysed in",
+                            );
+                        ui.end_row();
+                        ui.label("Beam Points");
+                        ui.add(ExprValue::new(&mut d.points).range(2..=201));
+                        ui.end_row();
+                        ui.label("Create Rigid Links");
+                        ui.checkbox(&mut d.links, "");
+                        ui.end_row();
+                        ui.label("Tolerance");
+                        ui.add_enabled(
+                            d.links,
+                            ExprValue::new(&mut d.tolerance)
+                                .range(-100.0..=500.0)
+                                .suffix(" %"),
+                        )
+                        .on_hover_text(
+                            "Beams nearer than this share of their section sizes are joined by rigid links",
+                        );
+                        ui.end_row();
+                    });
+                if d.edit.is_some() {
+                    ui.weak("A change of type, position or model numbers puts the saved results out of date");
+                }
+                ui.horizontal(|ui| {
+                    ok = ui.add(super::theme::ok_button("OK")).clicked();
+                    cancel = ui.button("Cancel").clicked();
+                });
+            });
+        if cancel {
+            return;
+        }
+        if !ok {
+            self.fa.sim_dialog = Some(d);
+            return;
+        }
+        let kind = if d.modal {
+            SimKind::Modal {
+                count: d.count.max(1) as u32,
+            }
+        } else {
+            SimKind::Static
+        };
+        let edit = d.edit;
+        let apply = move |s: &mut Simulation| {
+            if !d.name.trim().is_empty() {
+                s.name = d.name.trim().to_owned();
+            }
+            s.kind = kind;
+            s.position = d.position;
+            s.beam_points = d.points.max(2) as u32;
+            s.tolerance = d.tolerance / 100.0;
+            s.auto_links = d.links;
+        };
+        match edit {
+            Some(i) => {
+                self.fa.sim = i;
+                self.fa_edit("Edit Simulation", apply);
+            }
+            None => {
+                let mut at = 0;
+                self.fa_doc_edit("Create Simulation", |a| {
+                    let mut s = Simulation::with_settings("", kind, &a.fa_settings);
+                    apply(&mut s);
+                    a.simulations.push(s);
+                    at = a.simulations.len() - 1;
+                });
+                self.fa.sim = at;
+                self.fa_refresh();
+            }
+        }
+    }
+
+    /// Frame Analysis Settings: the defaults of new simulations.
+    fn fa_settings_window(&mut self, ctx: &egui::Context) {
+        let Some(mut d) = self.fa.settings.take() else {
+            return;
+        };
+        let (mut ok, mut cancel) = (false, false);
+        egui::Window::new("Frame Analysis Settings")
+            .collapsible(false)
+            .resizable(false)
+            .default_pos(ctx.content_rect().center() - egui::vec2(180.0, 120.0))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    for (i, n) in ["Solver", "Beam Model", "Diagrams"].iter().enumerate() {
+                        ui.selectable_value(&mut d.tab, i, *n);
+                    }
+                });
+                ui.separator();
+                match d.tab {
+                    0 => {
+                        ui.horizontal(|ui| {
+                            ui.label("Beam Points");
+                            ui.add(ExprValue::new(&mut d.points).range(2..=201))
+                                .on_hover_text("Result stations along each beam");
+                        });
+                        let mut dsc = false;
+                        ui.add_enabled(
+                            false,
+                            egui::Checkbox::new(&mut dsc, "DSC Algorithm (Beam Releases)"),
+                        )
+                        .on_disabled_hover_text(
+                            "Spec 7.1a §3.1: releases are condensed out of each beam exactly; no choice is needed",
+                        );
+                        ui.horizontal(|ui| {
+                            ui.label("Solving Method");
+                            ui.add_enabled(false, egui::Button::new("Automatic (skyline)"))
+                                .on_disabled_hover_text(
+                                    "Spec 7.1a §6: one direct solver (skyline L·D·Lᵀ)",
+                                );
+                        });
+                    }
+                    1 => {
+                        ui.checkbox(&mut d.s.auto_links, "Create Rigid Links")
+                            .on_hover_text(
+                                "Beams near each other are joined by rigid links at conversion",
+                            );
+                        ui.horizontal(|ui| {
+                            ui.label("Tolerance");
+                            ui.add_enabled(
+                                d.s.auto_links,
+                                ExprValue::new(&mut d.tolerance)
+                                    .range(-100.0..=500.0)
+                                    .suffix(" %"),
+                            );
+                        });
+                    }
+                    _ => {
+                        ui.label("Positive and Negative Values");
+                        ui.horizontal(|ui| {
+                            ui.radio_value(&mut d.s.differentiated, false, "Undifferentiated");
+                            ui.radio_value(&mut d.s.differentiated, true, "Differentiated");
+                        });
+                        ui.label("Filling");
+                        ui.horizontal(|ui| {
+                            ui.radio_value(&mut d.s.filled, false, "Fence");
+                            ui.radio_value(&mut d.s.filled, true, "Filled");
+                        });
+                    }
+                }
+                ui.weak("New simulations start with these values; Edit Simulation changes one simulation's");
+                ui.horizontal(|ui| {
+                    ok = ui.add(super::theme::ok_button("OK")).clicked();
+                    cancel = ui.button("Cancel").clicked();
+                });
+            });
+        if cancel {
+            return;
+        }
+        if !ok {
+            self.fa.settings = Some(d);
+            return;
+        }
+        let mut s = d.s;
+        s.tolerance = d.tolerance / 100.0;
+        s.beam_points = d.points.max(2) as u32;
+        self.fa_doc_edit("Frame Analysis Settings", |a| a.fa_settings = s);
+    }
+
+    /// Result › Diagram.
+    fn fa_diagram_window(&mut self, ctx: &egui::Context) {
+        let Some(mut d) = self.fa.diagram.take() else {
+            return;
+        };
+        let (mut ok, mut cancel) = (false, false);
+        let selected = self.fa.selected;
+        let static_run = matches!(self.fa.run, Some(Outcome::Static(_)));
+        egui::Window::new("Diagram")
+            .collapsible(false)
+            .resizable(false)
+            .default_pos(ctx.content_rect().center() - egui::vec2(160.0, 100.0))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Result");
+                    egui::ComboBox::from_id_salt("fa_diagram_q")
+                        .selected_text(d.quantity.label())
+                        .show_ui(ui, |ui| {
+                            for q in Quantity::all() {
+                                ui.selectable_value(&mut d.quantity, q, q.label());
+                            }
+                        });
+                });
+                ui.horizontal(|ui| {
+                    ui.radio_value(&mut d.selected, false, "All beams");
+                    ui.add_enabled_ui(selected.is_some(), |ui| {
+                        ui.radio_value(&mut d.selected, true, "Selected beam");
+                    });
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Scale");
+                    ui.add(ExprValue::new(&mut d.scale).range(0.0..=1000.0));
+                });
+                if !static_run {
+                    ui.colored_label(
+                        super::theme::tokens().warning,
+                        "Diagrams show the results of a static simulation",
+                    );
+                }
+                ui.horizontal(|ui| {
+                    ok = ui.add(super::theme::ok_button("OK")).clicked();
+                    cancel = ui.button("Cancel").clicked();
+                });
+            });
+        if cancel {
+            return;
+        }
+        if !ok {
+            self.fa.diagram = Some(d);
+            return;
+        }
+        let members = match (d.selected, selected) {
+            (true, Some(m)) => vec![m],
+            _ => Vec::new(),
+        };
+        self.fa_edit("Diagram", |s| {
+            s.diagrams.push(UserDiagram {
+                quantity: d.quantity,
+                members,
+                scale: d.scale,
+            });
+        });
+    }
+
+    /// Diagram Scales: one scale per diagram.
+    fn fa_scales_window(&mut self, ctx: &egui::Context) {
+        let Some(mut v) = self.fa.scales.take() else {
+            return;
+        };
+        let labels: Vec<String> = self
+            .fa_sim()
+            .map(|s| {
+                s.diagrams
+                    .iter()
+                    .enumerate()
+                    .map(|(k, d)| format!("{}:{}", d.quantity.label(), k + 1))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let (mut ok, mut cancel) = (false, false);
+        egui::Window::new("Diagram Scales")
+            .collapsible(false)
+            .resizable(false)
+            .default_pos(ctx.content_rect().center() - egui::vec2(140.0, 100.0))
+            .show(ctx, |ui| {
+                if labels.is_empty() {
+                    ui.weak("No diagrams yet: Result › Diagram adds one");
+                }
+                egui::Grid::new("fa_scales").num_columns(2).show(ui, |ui| {
+                    for (l, s) in labels.iter().zip(v.iter_mut()) {
+                        ui.label(l);
+                        ui.add(ExprValue::new(s).range(0.0..=1000.0).cursor(l));
+                        ui.end_row();
+                    }
+                });
+                ui.weak(
+                    "1 draws a diagram's largest value a tenth of the frame's size from its beam",
+                );
+                ui.horizontal(|ui| {
+                    ok = ui.add(super::theme::ok_button("OK")).clicked();
+                    cancel = ui.button("Cancel").clicked();
+                });
+            });
+        if cancel {
+            return;
+        }
+        if !ok {
+            self.fa.scales = Some(v);
+            return;
+        }
+        self.fa_edit("Diagram Scales", |s| {
+            for (d, x) in s.diagrams.iter_mut().zip(&v) {
+                d.scale = *x;
+            }
+        });
+    }
+
+    /// Color Bar: the range, bands and place of the legend.
+    fn fa_bar_window(&mut self, ctx: &egui::Context) {
+        if !self.fa.bar_open {
+            return;
+        }
+        let range = match &self.fa.run {
+            Some(Outcome::Static(r)) => Some(self.show_range(r)),
+            _ => None,
+        };
+        let mut open = true;
+        let mut b = self.fa.bar;
+        egui::Window::new("Color Bar Settings")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_pos(ctx.content_rect().center() - egui::vec2(140.0, 100.0))
+            .show(ctx, |ui| {
+                ui.checkbox(&mut b.automatic, "Automatic");
+                ui.add_enabled_ui(!b.automatic, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("Maximum");
+                        ui.add(ExprValue::new(&mut b.max).cursor("Maximum"));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Minimum");
+                        ui.add(ExprValue::new(&mut b.min).cursor("Minimum"));
+                    });
+                });
+                if b.automatic
+                    && let Some((lo, hi)) = range
+                {
+                    (b.min, b.max) = (lo, hi);
+                }
+                ui.horizontal(|ui| {
+                    ui.label("Color steps");
+                    ui.add(ExprValue::new(&mut b.steps).range(0..=12))
+                        .on_hover_text("0 = smooth");
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Position");
+                    ui.radio_value(&mut b.right, false, "Left");
+                    ui.radio_value(&mut b.right, true, "Right");
+                });
+            });
+        self.fa.bar = b;
+        self.fa.bar_open = open;
+    }
+
+    /// Animate: the deformed shape (or the mode) back and forth.
+    fn fa_animate_window(&mut self, ctx: &egui::Context) {
+        if !self.fa.animate_open {
+            return;
+        }
+        let mut open = true;
+        let (mut play, mut speed) = (self.fa.animate, self.fa.speed);
+        egui::Window::new("Animate Results")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_pos(ctx.content_rect().center() - egui::vec2(120.0, 60.0))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    if ui.button(if play { "Pause" } else { "Play" }).clicked() {
+                        play = !play;
+                    }
+                    ui.label("Speed");
+                    ui.add(ExprValue::new(&mut speed).range(0.05..=5.0).suffix(" /s"));
+                });
+            });
+        self.fa.animate = play && open;
+        self.fa.speed = speed;
+        self.fa.animate_open = open;
     }
 
     /// Beam Detail: the diagrams of the selected member.
@@ -1666,7 +3098,7 @@ impl CadCraftApp {
         self.layout
             .place("fa_detail", ctx.content_rect(), true, win)
             .show(ctx, |ui| {
-                let Some(Run::Static(r)) = &run else {
+                let Some(Outcome::Static(r)) = &run else {
                     ui.label("Run a static simulation first");
                     return;
                 };
@@ -1689,10 +3121,50 @@ impl CadCraftApp {
     }
 }
 
+/// What a browser menu asks for (done after the browser is drawn).
+#[derive(Clone, Copy, Debug)]
+enum TreeAct {
+    Create,
+    Settings,
+    NewDiagram,
+    Activate(usize),
+    EditSim(usize),
+    Simulate(usize),
+    CopySim(usize),
+    DeleteSim(usize),
+    Beam(u32, Kind),
+    Exclude(u32, bool),
+    ClearOverride(u32, Kind),
+    DeleteNode(usize),
+    DeleteRelease(usize),
+    DeleteLink(usize),
+    EditHold(usize),
+    EditLoad(usize),
+    Reactions(usize),
+    SuppressHold(usize),
+    DeleteHold(usize),
+    SuppressLoad(usize),
+    DeleteLoad(usize),
+    DeleteDiagram(usize),
+    Scales,
+}
+
+/// The model's size: its longest beam.
+fn model_size(m: &Converted) -> Real {
+    m.lines
+        .iter()
+        .map(BeamLine::length)
+        .fold(0.0, Real::max)
+        .max(10.0)
+}
+
 /// Snap radius onto a node, pixels.
 const NODE_SNAP_PX: f32 = 12.0;
 
-/// A section of zero numbers, for values that do not read it.
+/// The grip's radius, pixels.
+const GRIP_PX: f32 = 9.0;
+
+/// A section of unit numbers, for values that do not read it.
 const BLANK: BeamSection = BeamSection {
     area: 1.0,
     iu: 1.0,
@@ -1757,4 +3229,56 @@ fn diagram(
     );
     let pts: Vec<Pos2> = values.iter().copied().map(to).collect();
     p.add(egui::Shape::line(pts, Stroke::new(2.0, tokens.accent)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Editing a load fills the panel with its values, and the panel gives
+    /// the same place back.
+    #[test]
+    fn a_load_reopens_with_its_values() {
+        let l = FaLoad {
+            kind: FaLoadKind::Force {
+                at: At {
+                    member: 4,
+                    s: 250.0,
+                    rel: Some(0.25),
+                },
+                f: [1.0, 2.0, 3.0],
+                local: Some([0.0, 0.0, 9.0]),
+            },
+            suppressed: false,
+        };
+        let t = Tool::of_load(2, &l);
+        assert_eq!(t.edit, Some(2));
+        assert!(t.components && t.beam_axes && t.relative);
+        assert_eq!(t.v, [0.0, 0.0, 9.0]);
+        assert_eq!(t.place(Some(1000.0)).map(|a| a.rel), Some(Some(0.25)));
+        let g = FaLoad {
+            kind: FaLoadKind::Gravity {
+                g: [0.0, 0.0, -9806.65],
+            },
+            suppressed: false,
+        };
+        let t = Tool::of_load(0, &g);
+        assert_eq!((t.axis, t.negative), (2, true));
+        let c = FaConstraint {
+            at: At::new(1, 0.0),
+            hold: Hold::Floating {
+                axis: 1,
+                beam: true,
+            },
+            suppressed: false,
+        };
+        let t = Tool::of_constraint(0, &c);
+        assert_eq!((t.axis, t.beam_axes), (1, true));
+    }
+
+    #[test]
+    fn simulation_names_are_free() {
+        let names = vec!["Simulation:1".to_owned(), "Simulation:2".to_owned()];
+        assert_eq!(free_name(&names), "Simulation:3");
+    }
 }

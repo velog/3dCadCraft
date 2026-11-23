@@ -1397,7 +1397,7 @@ fn tab_panels(tab: Tab, st: &State) -> Vec<PanelDef> {
         Tab::FrameAnalysis => vec![
             panel("Manage", vec![c("fa.create").large()]),
             panel("Solve", vec![c("fa.simulate").large()]),
-            panel("Beams", vec![c("fa.beam"), c("fa.node")]),
+            panel("Beams", vec![c("fa.beam"), c("fa.material"), c("fa.node")]),
             panel(
                 "Constraints",
                 vec![
@@ -1419,7 +1419,12 @@ fn tab_panels(tab: Tab, st: &State) -> Vec<PanelDef> {
                 ],
             ),
             panel("Connections", vec![c("fa.release"), c("fa.link")]),
-            panel("Result", vec![c("fa.detail"), c("fa.animate")]),
+            panel(
+                "Result",
+                vec![c("fa.detail"), c("fa.diagram"), c("fa.animate")],
+            ),
+            panel("Display", vec![c("fa.color_bar")]),
+            panel("Settings", vec![c("fa.settings")]),
             panel("Exit", vec![c("fa.finish").large()]),
         ],
         Tab::Environments if st.assembly => vec![panel(

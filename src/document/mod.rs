@@ -446,6 +446,12 @@ pub struct AssemblyDocument {
     /// Frame Analysis (spec 7.1a). Older builds ignore them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub simulations: Vec<crate::assembly::frame_analysis::Simulation>,
+    /// Frame Analysis Settings: defaults for new simulations.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::assembly::frame_analysis::FaSettings::is_default"
+    )]
+    pub fa_settings: crate::assembly::frame_analysis::FaSettings,
     /// An assembly made from a STEP file (spec 7.7a 3a): the occurrences that came from it and,
     /// on the top one, the file it follows. Older builds ignore it (a plain assembly).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -817,6 +823,7 @@ mod tests {
             frames: Vec::new(),
             frame_links: Vec::new(),
             simulations: Vec::new(),
+            fa_settings: Default::default(),
             import: None,
             features: None,
             bolts: Vec::new(),
