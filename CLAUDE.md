@@ -1615,6 +1615,11 @@ screenshot and measure first (crop + `-scale 300%` to locate small dots).
   `InPlace::crumbs` their occurrence names (taken at entry). Return goes one level (`return_to_assembly`), Return to
   Top repeats it (`return_to_top`) so each level's Return work runs; the Return panel is added to every ribbon tab
   (`ribbon::panels`) and the browser bar is `in_place_bar`. A new way to start Edit in place must fill `crumbs`.
+- **Projecting many points goes through `camera.screen(rect)`** (`ScreenMap::project`): `OrbitCamera::project` builds the
+  view-projection matrix per call, and the sheet metal preview's triangles took 23–38 ms a frame that way (Flange with
+  Height To, owner 2026-11-23). The preview is an `Arc` and its projected mesh is kept while camera and preview stay
+  (`SheetUi::drawn`). An option that adds a selector makes it active (`sheet_metal::newly_shown`); a selection menu entry for
+  sheet edges is `SelKind::SheetEdge` / `SheetCorner` (`sm_sheet_edge_of`, `sm_start_with_edges`).
 - **Properties label column**: `panels::plabel` draws a drag handle on its right border; the width lives in
   egui temp data (`label_width`) and `UiSettings::props_label_width`. New property grids use
   `min_col_width(label_width(ctx))` and `plabel`.

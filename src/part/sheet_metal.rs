@@ -451,7 +451,9 @@ pub struct SheetFlangeFeature {
     /// Corner Overrides: single corners between two of its flanges.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub seams: Vec<CornerOverride>,
-    /// Between: where the flange starts along each edge.
+    /// Between: where the flange starts along each edge; Width (not
+    /// centred): the reference its Offset is measured from (none: the
+    /// edge's start).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<FlangeRef>,
     /// Between: where it ends.
@@ -551,6 +553,44 @@ impl SheetFlangeFeature {
             FlangeWidth::Offset => v.extend([("offset1", Unit::Mm), ("offset2", Unit::Mm)]),
         }
         v
+    }
+
+    /// Width from an offset measured from a reference (`from`, Inventor's
+    /// offset reference): the flange starts `offset1` from where the
+    /// reference lies along the edge (`at`, mm from the edge's start) and
+    /// runs `width` towards the edge's farther end.
+    pub fn width_from_reference(&self) -> bool {
+        self.extents == FlangeWidth::Width && !self.centered && self.from.is_some()
+    }
+
+    /// The direction (+1 towards the edge's end, -1 towards its start) a
+    /// Width measured from a reference at `at` runs on an edge `len` long.
+    pub fn width_sense(at: Real, len: Real) -> Real {
+        if at <= len * 0.5 { 1.0 } else { -1.0 }
+    }
+
+    /// [`Self::spans`] with the offset reference's place along the edge
+    /// (`Some(at)` when [`Self::width_from_reference`]).
+    pub fn spans_at(&self, len: Real, at: Option<Real>) -> Result<(Real, Real), String> {
+        let Some(at) = at.filter(|_| self.width_from_reference()) else {
+            return self.spans(len);
+        };
+        if self.width.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
+            return Err("the flange's width must be positive".into());
+        }
+        let (lo, hi) = if Self::width_sense(at, len) > 0.0 {
+            let lo = at + self.offset1;
+            (lo, lo + self.width)
+        } else {
+            let hi = at - self.offset1;
+            (hi - self.width, hi)
+        };
+        if !(lo >= -1e-6 && hi <= len + 1e-6 && hi - lo > 1e-6) {
+            return Err(format!(
+                "the width and offset from the reference do not fit the edge ({len:.3} mm long)"
+            ));
+        }
+        Ok((lo.max(0.0), (len - hi).max(0.0)))
     }
 
     /// How far the flange stays off the start and end of an edge `len`
