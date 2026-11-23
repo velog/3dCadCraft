@@ -40,6 +40,9 @@ pub(super) struct RelGlyphs {
     spots: Vec<(Rect, u32)>,
     /// The frame members' glyphs as drawn last (frame document ids).
     members: Vec<(Rect, u32)>,
+    /// The frame member whose glyph was under the pointer last frame: its
+    /// faces light up as a browser row's would.
+    pub hot_member: Option<u32>,
     /// Where the selected relationship's value box stands (by the glyph drawn last).
     value_at: Option<(u32, Pos2)>,
     /// A joint's glyph being dragged.
@@ -793,6 +796,7 @@ impl CadCraftApp {
         pointer: Option<Pos2>,
         taken: &[(Rect, u32)],
     ) -> Option<String> {
+        self.cons.glyphs.hot_member = None;
         if !self.cons.glyphs.all {
             return None;
         }
@@ -819,6 +823,9 @@ impl CadCraftApp {
             } else {
                 colours.dimension
             };
+            if hot {
+                self.cons.glyphs.hot_member = Some(m);
+            }
             if hot
                 && let (Some(a), Some(b)) =
                     (self.camera.project(&p, rect), self.camera.project(&q, rect))

@@ -31,6 +31,14 @@ pub enum DrawPlane {
         /// What was picked, for the status bar.
         name: String,
     },
+    /// A plane of a UCS moved through the last point (its orientation, the
+    /// place of the last point, as the part's planes).
+    Through {
+        /// The UCS's plane (its origin is used before the first point).
+        plane: Plane,
+        /// `UCS1: XY`, for the status bar.
+        name: String,
+    },
 }
 
 impl DrawPlane {
@@ -40,7 +48,7 @@ impl DrawPlane {
         match self {
             DrawPlane::Xy => DrawPlane::Xz,
             DrawPlane::Xz => DrawPlane::Yz,
-            DrawPlane::Yz | DrawPlane::Aligned { .. } => DrawPlane::Xy,
+            DrawPlane::Yz | DrawPlane::Aligned { .. } | DrawPlane::Through { .. } => DrawPlane::Xy,
         }
     }
 
@@ -50,7 +58,7 @@ impl DrawPlane {
             DrawPlane::Xy => "XY".into(),
             DrawPlane::Xz => "XZ".into(),
             DrawPlane::Yz => "YZ".into(),
-            DrawPlane::Aligned { name, .. } => name.clone(),
+            DrawPlane::Aligned { name, .. } | DrawPlane::Through { name, .. } => name.clone(),
         }
     }
 
@@ -60,7 +68,9 @@ impl DrawPlane {
             DrawPlane::Xy => Vector3::z(),
             DrawPlane::Xz => Vector3::y(),
             DrawPlane::Yz => Vector3::x(),
-            DrawPlane::Aligned { plane, .. } => plane.normal.into_inner(),
+            DrawPlane::Aligned { plane, .. } | DrawPlane::Through { plane, .. } => {
+                plane.normal.into_inner()
+            }
         }
     }
 
@@ -70,7 +80,7 @@ impl DrawPlane {
             DrawPlane::Xy => [Vector3::x(), Vector3::y()],
             DrawPlane::Xz => [Vector3::x(), Vector3::z()],
             DrawPlane::Yz => [Vector3::y(), Vector3::z()],
-            DrawPlane::Aligned { plane, .. } => {
+            DrawPlane::Aligned { plane, .. } | DrawPlane::Through { plane, .. } => {
                 let x = plane.x_axis.into_inner();
                 [x, plane.normal.cross(&x)]
             }
@@ -83,7 +93,7 @@ impl DrawPlane {
             DrawPlane::Xy => ["dX", "dY"],
             DrawPlane::Xz => ["dX", "dZ"],
             DrawPlane::Yz => ["dY", "dZ"],
-            DrawPlane::Aligned { .. } => ["dU", "dV"],
+            DrawPlane::Aligned { .. } | DrawPlane::Through { .. } => ["dU", "dV"],
         }
     }
 
@@ -92,6 +102,7 @@ impl DrawPlane {
     pub fn origin(&self, through: Option<Point3>) -> Point3 {
         match self {
             DrawPlane::Aligned { plane, .. } => plane.origin,
+            DrawPlane::Through { plane, .. } => through.unwrap_or(plane.origin),
             _ => through.unwrap_or_else(Point3::origin),
         }
     }
@@ -153,6 +164,21 @@ impl DrawPlane {
             Some((_, k, c)) => (c, Some(k)),
             None => (q, None),
         }
+    }
+
+    /// The point `du`, `dv` along the plane's axes from the last point (the
+    /// plane's own origin, or the part's, before the first point): typed
+    /// in-plane values.
+    pub fn at_deltas(&self, last: Option<Point3>, du: Real, dv: Real) -> Point3 {
+        let [a, b] = self.axes();
+        let base = match (self, last) {
+            (_, Some(p)) => p,
+            (DrawPlane::Aligned { plane, .. } | DrawPlane::Through { plane, .. }, None) => {
+                plane.origin
+            }
+            _ => Point3::origin(),
+        };
+        base + a * du + b * dv
     }
 
     /// `q - last` in the plane's axes (Dynamic Input's two deltas).
@@ -240,6 +266,44 @@ mod tests {
         let [a, b] = p.axes();
         assert!(a.dot(&b).abs() < 1e-12 && a.dot(&p.normal()).abs() < 1e-12);
         assert!(b.dot(&p.normal()).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_ucs_plane_moves_through_the_last_point() {
+        let plane = Plane::new(
+            Point3::new(100.0, 0.0, 0.0),
+            Vector3::new(1.0, 1.0, 0.0),
+            Vector3::z(),
+        )
+        .unwrap();
+        let p = DrawPlane::Through {
+            plane,
+            name: "UCS1: YZ".into(),
+        };
+        let last = Point3::new(10.0, 0.0, 5.0);
+        let q = p
+            .ray_point(Some(last), Point3::new(0.0, 50.0, 5.0), -Vector3::y())
+            .unwrap();
+        // The plane x + y = 10 (through the last point, the UCS's normal).
+        assert!((q.x + q.y - 10.0).abs() < 1e-9, "{q:?}");
+        // Before the first point: the UCS's own place.
+        let q = p
+            .ray_point(None, Point3::new(0.0, 50.0, 5.0), -Vector3::y())
+            .unwrap();
+        assert!((q.x + q.y - 100.0).abs() < 1e-9, "{q:?}");
+        assert_eq!(p.next(), DrawPlane::Xy);
+        assert_eq!(p.axis_names(), ["dU", "dV"]);
+        // Typed in-plane values: along the plane's axes from the last point.
+        let t = p.at_deltas(Some(last), 3.0, 4.0);
+        assert_eq!(
+            p.deltas(last, t).map(|v| (v * 1e9).round() / 1e9),
+            [3.0, 4.0]
+        );
+        assert!((t - last).dot(&p.normal()).abs() < 1e-12);
+        assert_eq!(
+            DrawPlane::Xz.at_deltas(None, 2.0, 5.0),
+            Point3::new(2.0, 0.0, 5.0)
+        );
     }
 
     #[test]

@@ -268,6 +268,8 @@ impl CadCraftApp {
             }
             self.asm_refresh_status();
             self.scene_dirty = true;
+            // The title's `*` caught the drive: look again at once.
+            self.dirty_cache.0 = f64::NEG_INFINITY;
         }
     }
 }

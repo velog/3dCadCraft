@@ -114,9 +114,12 @@ fn associative_pattern_follows_the_part() {
     let local = |_: &GeomRef| -> Result<Geom, String> { Err("none".into()) };
     let part_now = std::cell::RefCell::new(part.clone());
     let feature = |_: u32, id: &str| pattern::feature_instances(&part_now.borrow(), id);
+    let path =
+        |_: &GeomRef| -> Result<Vec<cadcraft3d::kernel::Point3>, String> { Err("none".into()) };
     let look = Lookup {
         local: &local,
         feature: &feature,
+        path: &path,
     };
     let layout = Layout::Feature {
         occurrence: p,

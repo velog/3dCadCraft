@@ -2769,6 +2769,12 @@ impl CadCraftApp {
         });
 
         // --- 3D ---
+        // A frame member's glyph under the pointer lights the member.
+        if self.asm.tree_hover.is_none()
+            && let Some(m) = self.cons.glyphs.hot_member
+        {
+            self.frame_tree_hover(m);
+        }
         // A prehighlight the overlay draws changes only the overlay.
         let in_overlay = self.asm_hover_in_overlay().is_some();
         let hovered = (

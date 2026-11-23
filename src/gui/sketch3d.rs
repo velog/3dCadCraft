@@ -223,6 +223,8 @@ pub(super) struct Sk3dEdit {
     pub ortho: bool,
     /// Align to Plane waits for the click on a plane.
     pub align_pick: bool,
+    /// Typed in-plane values from the last point (Drawing Plane's dU / dV).
+    pub uv: [Real; 2],
 }
 
 impl Sk3dEdit {
@@ -250,6 +252,7 @@ impl Sk3dEdit {
             plane: Default::default(),
             ortho: false,
             align_pick: false,
+            uv: [0.0; 2],
         }
     }
 }
@@ -505,6 +508,26 @@ impl CadCraftApp {
         });
     }
 
+    /// Drawing Plane's dU / dV: a point at those in-plane values from the
+    /// last point (the fields go back to 0 for the next one).
+    pub(super) fn sk3_add_in_plane(&mut self) {
+        let Some(e) = self.sketch3d.as_ref() else {
+            return;
+        };
+        let (tool, uv) = (e.tool, e.uv);
+        let q = e.plane.at_deltas(self.sk3_plane_through(), uv[0], uv[1]);
+        match tool {
+            Some(Tool3::Line | Tool3::Point) => self.sketch3d_add(q, false, None),
+            Some(t @ (Tool3::Arc | Tool3::Spline)) => {
+                self.sketch3d_pick_point(Hit3::At(q, false), t)
+            }
+            _ => return,
+        }
+        if let Some(e) = self.sketch3d.as_mut() {
+            e.uv = [0.0; 2];
+        }
+    }
+
     /// Precise Input's Add Point: the typed coordinates (relative to the
     /// last point when chosen).
     fn sketch3d_add_typed(&mut self) {
@@ -561,7 +584,10 @@ impl CadCraftApp {
     }
 
     fn sketch3d_click_at(&mut self, p: Pos2, rect: Rect, ctrl: bool) {
-        if self.sk3_align_click(p, rect) || self.sk3_gizmo_click(p, rect) {
+        if self.sk3_align_click(p, rect)
+            || self.sk3_triad_click(p, rect)
+            || self.sk3_gizmo_click(p, rect)
+        {
             return;
         }
         let Some(tool) = self.sketch3d.as_ref().and_then(|e| e.tool) else {
@@ -945,6 +971,7 @@ impl CadCraftApp {
         };
         self.panel_header(ui, Icon::Sketch3d, &s.name);
         let mut add_typed = false;
+        let mut add_in_plane = false;
         let mut restart = false;
         let mut finish = false;
         // The tools are on the 3D Sketch tab (the ribbon); the panel holds
@@ -1047,6 +1074,30 @@ impl CadCraftApp {
                 plabel(ui, "Ortho");
                 ui.checkbox(&mut e.ortho, "")
                     .on_hover_text("Ctrl+R: the point always goes onto one of the plane's axes through the last point");
+                ui.end_row();
+                // In-plane values from the last point: typed next to the
+                // cursor (Tab between them), the second one places the point.
+                let names = e.plane.axis_names();
+                let before = e.uv;
+                for (name, v) in names.iter().zip(e.uv.iter_mut()) {
+                    plabel(ui, name);
+                    ui.add(
+                        super::valuefield::ExprValue::new(v)
+                            .suffix(" mm")
+                            .cursor(name),
+                    )
+                    .on_hover_text("Along the drawing plane's axis from the last point; typing a number in the view edits it");
+                    ui.end_row();
+                }
+                plabel(ui, "");
+                if ui
+                    .button("Add Point in Plane")
+                    .on_hover_text("A point at these in-plane values from the last point (Line: and a segment to it)")
+                    .clicked()
+                    || e.uv[1] != before[1]
+                {
+                    add_in_plane = true;
+                }
                 ui.end_row();
             });
         }
@@ -1268,6 +1319,9 @@ impl CadCraftApp {
         self.sketch3d = Some(e);
         if add_typed {
             self.sketch3d_add_typed();
+        }
+        if add_in_plane {
+            self.sk3_add_in_plane();
         }
         if make_spline {
             self.sketch3d_make_spline();

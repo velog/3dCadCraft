@@ -10,11 +10,36 @@ use eframe::egui::{self, Align2, FontId, Pos2, Rect, Stroke};
 
 use super::CadCraftApp;
 use super::sketch3d::Tool3;
-use crate::kernel::{Point3, Real};
+use crate::kernel::{Point3, Real, Vector3};
+use crate::part::placement::PlaneRef;
 use crate::part::sketch3d_plane::DrawPlane;
 
 /// Half the grid square's side on screen (pixels).
 const SQUARE_PX: f32 = 36.0;
+
+/// The triad's plane squares at the last point: from this far along each
+/// axis (pixels) ...
+const TRIAD_IN_PX: f32 = 16.0;
+/// ... to this far.
+const TRIAD_OUT_PX: f32 = 34.0;
+
+/// Whether `p` lies in the convex quadrilateral `q`.
+fn in_quad(p: Pos2, q: &[Pos2; 4]) -> bool {
+    let mut sign = 0.0f32;
+    for k in 0..4 {
+        let (a, b) = (q[k], q[(k + 1) % 4]);
+        let c = (b - a).x * (p - a).y - (b - a).y * (p - a).x;
+        if c.abs() < 1e-6 {
+            continue;
+        }
+        if sign == 0.0 {
+            sign = c.signum();
+        } else if c.signum() != sign {
+            return false;
+        }
+    }
+    sign != 0.0
+}
 
 impl CadCraftApp {
     /// Whether the running tool places points (and so draws on the plane).
@@ -60,6 +85,257 @@ impl CadCraftApp {
         )
     }
 
+    /// The planes of every UCS of the part, each moved through the last
+    /// point: (work plane key `UCS1:XY`, the drawing plane).
+    pub(super) fn sk3_ucs_planes(&self) -> Vec<(String, DrawPlane)> {
+        use crate::part::Feature;
+        use crate::part::work::WorkDef;
+        let part = self.part();
+        let mut out = Vec::new();
+        for f in &part.features {
+            let Feature::Work(w) = f else {
+                continue;
+            };
+            if !matches!(w.def, WorkDef::Ucs(_)) {
+                continue;
+            }
+            for (key, _) in crate::part::work::ucs_parts(&w.id).into_iter().take(3) {
+                if let Some(plane) = part.work.planes.get(&key) {
+                    let short = key.rsplit(':').next().unwrap_or("").to_owned();
+                    out.push((
+                        key.clone(),
+                        DrawPlane::Through {
+                            plane: plane.clone(),
+                            name: format!("{}: {short}", w.name),
+                        },
+                    ));
+                }
+            }
+        }
+        out
+    }
+
+    /// The triad's three plane squares at the last point, as seen: (plane,
+    /// corners). Empty before the first point or when no tool draws.
+    fn sk3_triad_squares(&self, rect: Rect) -> Vec<(DrawPlane, [Pos2; 4])> {
+        let Some(e) = self.sketch3d.as_ref() else {
+            return Vec::new();
+        };
+        if !self.sk3_draws_on_plane() || e.align_pick {
+            return Vec::new();
+        }
+        let Some(last) = self.sk3_plane_through() else {
+            return Vec::new();
+        };
+        let Some(c) = self.camera.project(&last, rect) else {
+            return Vec::new();
+        };
+        // Pixels per millimetre at the point (the longest axis on screen).
+        let px = [Vector3::x(), Vector3::y(), Vector3::z()]
+            .iter()
+            .filter_map(|a| {
+                self.camera
+                    .project(&(last + a), rect)
+                    .map(|s| s.distance(c))
+            })
+            .fold(0.0f32, f32::max);
+        if px < 1e-6 {
+            return Vec::new();
+        }
+        let mm = 1.0 / px as Real;
+        let (i, o) = (TRIAD_IN_PX as Real * mm, TRIAD_OUT_PX as Real * mm);
+        let mut out = Vec::new();
+        for pl in [DrawPlane::Xy, DrawPlane::Xz, DrawPlane::Yz] {
+            let [a, b] = pl.axes();
+            let q = [(i, i), (o, i), (o, o), (i, o)]
+                .map(|(u, v)| self.camera.project(&(last + a * u + b * v), rect));
+            if let [Some(p0), Some(p1), Some(p2), Some(p3)] = q {
+                // Seen edge-on it cannot be clicked.
+                let area = ((p1 - p0).x * (p3 - p0).y - (p1 - p0).y * (p3 - p0).x).abs();
+                if area > 30.0 {
+                    out.push((pl, [p0, p1, p2, p3]));
+                }
+            }
+        }
+        out
+    }
+
+    /// The triad's plane square under `p`.
+    fn sk3_triad_under(&self, p: Pos2, rect: Rect) -> Option<DrawPlane> {
+        self.sk3_triad_squares(rect)
+            .into_iter()
+            .find(|(_, q)| in_quad(p, q))
+            .map(|(pl, _)| pl)
+    }
+
+    /// A click on one of the triad's plane squares makes it the drawing
+    /// plane (Inventor's way to switch). True when the click was taken.
+    pub(super) fn sk3_triad_click(&mut self, p: Pos2, rect: Rect) -> bool {
+        let Some(pl) = self.sk3_triad_under(p, rect) else {
+            return false;
+        };
+        if let Some(e) = self.sketch3d.as_mut() {
+            e.plane = pl;
+        }
+        true
+    }
+
+    /// The triad's plane squares at the last point: each in its normal's
+    /// axis colour, the active plane filled, the one under the cursor lit.
+    pub(super) fn sk3_draw_triad(
+        &self,
+        painter: &egui::Painter,
+        rect: Rect,
+        pointer: Option<Pos2>,
+    ) {
+        let Some(e) = self.sketch3d.as_ref() else {
+            return;
+        };
+        let c = super::theme::canvas();
+        for (pl, q) in self.sk3_triad_squares(rect) {
+            let col = match pl {
+                DrawPlane::Xy => c.axis_z,
+                DrawPlane::Xz => c.axis_y,
+                _ => c.axis_x,
+            };
+            let hover = pointer.is_some_and(|p| in_quad(p, &q));
+            let on = e.plane == pl;
+            let alpha = if hover {
+                150
+            } else if on {
+                90
+            } else {
+                30
+            };
+            painter.add(egui::Shape::convex_polygon(
+                q.to_vec(),
+                super::theme::with_alpha(col, alpha),
+                Stroke::new(if hover || on { 2.0 } else { 1.0 }, col),
+            ));
+            if hover {
+                painter.text(
+                    q[2] + egui::vec2(4.0, -4.0),
+                    Align2::LEFT_BOTTOM,
+                    format!("{} plane (click)", pl.label()),
+                    FontId::proportional(12.0),
+                    col,
+                );
+            }
+        }
+    }
+
+    /// Align to Plane waiting: the plane a click would take, lit at the
+    /// cursor with its name.
+    pub(super) fn sk3_draw_align_hover(
+        &self,
+        painter: &egui::Painter,
+        rect: Rect,
+        pointer: Option<Pos2>,
+    ) {
+        let Some(p) = pointer.filter(|p| rect.contains(*p)) else {
+            return;
+        };
+        if !self.sketch3d.as_ref().is_some_and(|e| e.align_pick) {
+            return;
+        }
+        let Some(r) = self.plane_under_pub(p, rect) else {
+            return;
+        };
+        let part = self.part();
+        let Ok(plane) = crate::part::placement::plane_of(&r, &part.body, &part.work) else {
+            return;
+        };
+        let Some((o, d)) = self.camera.ray(p, rect) else {
+            return;
+        };
+        let Some(d) = d.try_normalize(1e-12) else {
+            return;
+        };
+        let n = plane.normal.into_inner();
+        let cos = d.dot(&n);
+        if cos.abs() < 1e-3 {
+            return;
+        }
+        let q = o + d * ((plane.origin - o).dot(&n) / cos);
+        let Some(sq) = self.camera.project(&q, rect) else {
+            return;
+        };
+        let a = plane.x_axis.into_inner();
+        let b = n.cross(&a);
+        let mm = self
+            .camera
+            .project(&(q + a), rect)
+            .map(|s| s.distance(sq))
+            .filter(|d| *d > 1e-6)
+            .map_or(1.0, |d| 1.0 / d as Real);
+        let h = 2.0 * SQUARE_PX as Real * mm;
+        let col = super::theme::canvas().hover_edge;
+        let corners: Vec<Pos2> = [(-h, -h), (h, -h), (h, h), (-h, h)]
+            .iter()
+            .filter_map(|(u, v)| self.camera.project(&(q + a * *u + b * *v), rect))
+            .collect();
+        if corners.len() == 4 {
+            painter.add(egui::Shape::convex_polygon(
+                corners,
+                super::theme::with_alpha(col, 50),
+                Stroke::new(2.0, col),
+            ));
+        }
+        let name = match &r {
+            PlaneRef::Origin(o) => format!("{o:?} Plane"),
+            PlaneRef::Face(n) => n.clone(),
+            PlaneRef::Work(id) => id.clone(),
+            other => format!("{other:?}"),
+        };
+        painter.text(
+            sq + egui::vec2(SQUARE_PX * 0.6, -SQUARE_PX * 0.6),
+            Align2::LEFT_BOTTOM,
+            format!("Align to {name}"),
+            FontId::proportional(12.0),
+            col,
+        );
+    }
+
+    /// The 3D sketch's plane entries in the view's right-click menu: the
+    /// part's planes, every UCS's planes, Align to Plane, Ortho. True when
+    /// drawn.
+    pub(super) fn sk3_plane_menu(&mut self, ui: &mut egui::Ui) -> bool {
+        if !self.sk3_draws_on_plane() {
+            return false;
+        }
+        let ucs = self.sk3_ucs_planes();
+        let Some(e) = self.sketch3d.as_mut() else {
+            return false;
+        };
+        ui.label(egui::RichText::new("Drawing Plane").weak());
+        for pl in [DrawPlane::Xy, DrawPlane::Xz, DrawPlane::Yz]
+            .into_iter()
+            .chain(ucs.into_iter().map(|(_, p)| p))
+        {
+            let on = e.plane == pl && !e.align_pick;
+            let text = format!("{} Plane", pl.label());
+            if ui.radio(on, text).clicked() {
+                e.plane = pl;
+                e.align_pick = false;
+                ui.close();
+            }
+        }
+        if ui
+            .radio(
+                e.align_pick || matches!(e.plane, DrawPlane::Aligned { .. }),
+                "Align to Plane...",
+            )
+            .clicked()
+        {
+            e.align_pick = true;
+            ui.close();
+        }
+        if ui.checkbox(&mut e.ortho, "Ortho Mode (Ctrl+R)").clicked() {
+            ui.close();
+        }
+        true
+    }
+
     /// Shift+Space: the next drawing plane.
     pub(super) fn sk3_cycle_plane(&mut self) {
         if let Some(e) = self.sketch3d.as_mut() {
@@ -90,7 +366,17 @@ impl CadCraftApp {
                 crate::part::placement::PlaneRef::Work(id) => id.clone(),
                 other => format!("{other:?}"),
             };
-            Some(DrawPlane::Aligned { plane, name })
+            // A UCS's plane goes through the last point (spec 1.10).
+            Some(
+                match self
+                    .sk3_ucs_planes()
+                    .into_iter()
+                    .find(|(k, _)| r == PlaneRef::Work(k.clone()))
+                {
+                    Some((_, through)) => through,
+                    None => DrawPlane::Aligned { plane, name },
+                },
+            )
         });
         match picked {
             Some(pl) => {
@@ -149,7 +435,7 @@ impl CadCraftApp {
             DrawPlane::Xy => c.axis_z,
             DrawPlane::Xz => c.axis_y,
             DrawPlane::Yz => c.axis_x,
-            DrawPlane::Aligned { .. } => c.sketch_open,
+            DrawPlane::Aligned { .. } | DrawPlane::Through { .. } => c.sketch_open,
         };
         let Some(sq) = self.camera.project(&q, rect) else {
             return;

@@ -489,6 +489,7 @@ fn the_copies_follow_the_holes_of_the_feature() {
             &Lookup {
                 local: &local,
                 feature: &feature,
+                path: &|_| Err("none".into()),
             },
         )
     };

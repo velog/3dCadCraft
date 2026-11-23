@@ -1098,7 +1098,11 @@ impl CadCraftApp {
         let line = polyline_key(pts);
         let known = {
             let mut memo = self.visible_memo.borrow_mut();
-            if memo.0.as_ref() != Some(&view) {
+            // While the view is being dragged round (orbit, pan, zoom) the
+            // last runs stand: 24 rays per edge on every frame of an orbit
+            // cost as much as a still view's first frame. Once the drag ends
+            // the key differs and the runs are found again.
+            if memo.0.as_ref() != Some(&view) && !(self.nav_dragging && memo.0.is_some()) {
                 *memo = (Some(view), std::collections::HashMap::new());
             }
             memo.1.get(&line).cloned()

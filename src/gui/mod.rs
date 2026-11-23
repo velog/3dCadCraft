@@ -7166,6 +7166,10 @@ impl CadCraftApp {
                 if self.command_context_menu(ui) {
                     return;
                 }
+                // The 3D sketch's drawing plane (spec 1.10).
+                if self.sk3_plane_menu(ui) {
+                    ui.separator();
+                }
                 // Every other command: Next and Back to its inputs (rule 21),
                 // Flip where there is a direction, OK and Cancel of its panel.
                 if self.step_menu(ui) {
@@ -8198,6 +8202,8 @@ impl CadCraftApp {
             self.draw_split_arrow(&painter, rect);
             self.draw_pattern_refs(&painter, rect);
             self.sk3_draw_plane(&painter, rect, pointer.filter(|_| on_cube.is_none()));
+            self.sk3_draw_triad(&painter, rect, pointer.filter(|_| on_cube.is_none()));
+            self.sk3_draw_align_hover(&painter, rect, pointer.filter(|_| on_cube.is_none()));
             self.draw_sketches3d(&painter, rect, pointer);
             self.sk3_draw_view(&painter, rect, pointer);
             self.sk3_view_boxes(ui.ctx(), rect);
