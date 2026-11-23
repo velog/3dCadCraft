@@ -1670,6 +1670,12 @@ fn spring_extra(
             l.warnings
                 .push("Warning: the installed length is not shorter than the free length".into());
         }
+        if fmin > 0.0 {
+            l.warnings.push(format!(
+                "The Minimum Load follows from the Installed Length (the typed {} N is not used)",
+                num(fmin)
+            ));
+        }
         (installed, f1)
     } else if fmin > 0.0 {
         let l1 = l0 - fmin / k;

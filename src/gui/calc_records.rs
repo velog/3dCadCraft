@@ -486,12 +486,13 @@ impl CadCraftApp {
                     for (id, name, state, revs) in rows {
                         ui.horizontal(|ui| {
                             super::panels::tree_icon(ui, kind_icon(kind));
-                            let r = ui.selectable_label(open == Some(*id), name);
+                            // The state first: a long name is cut at the panel's edge.
                             ui.label(
                                 RichText::new(state.label())
                                     .color(state_color(*state))
                                     .small(),
                             );
+                            let r = ui.selectable_label(open == Some(*id), name);
                             let r = r.on_hover_text(format!(
                                 "{name}: {}, {revs} revision{}. Click: the report",
                                 state.label(),
