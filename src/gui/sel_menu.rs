@@ -20,6 +20,10 @@ pub(super) enum SelKind {
     CurvedFace,
     Edge,
     StraightEdge,
+    /// A free edge of a sheet metal part's sheet (a flange can stand on it).
+    SheetEdge,
+    /// A sheet metal part's thickness edge where two flanges meet.
+    SheetCorner,
     Vertex,
     Solid,
     SurfaceBody,
@@ -46,6 +50,12 @@ pub(super) enum Entry {
     MoveBodies,
     Fillet,
     Chamfer,
+    /// Sheet metal Flange on the selected sheet edges.
+    Flange,
+    /// Sheet metal Hem on the selected sheet edges.
+    Hem,
+    /// Sheet metal Corner Seam at the selected corner.
+    CornerSeam,
     WorkPlane,
     WorkAxis,
     WorkPoint,
@@ -79,6 +89,9 @@ impl Entry {
             Entry::MoveBodies => "Move Bodies",
             Entry::Fillet => "Fillet",
             Entry::Chamfer => "Chamfer",
+            Entry::Flange => "Flange",
+            Entry::Hem => "Hem",
+            Entry::CornerSeam => "Corner Seam",
             Entry::WorkPlane => "Work Plane",
             Entry::WorkAxis => "Work Axis",
             Entry::WorkPoint => "Work Point",
@@ -142,6 +155,27 @@ pub(super) fn entries(kind: SelKind, one: bool) -> Vec<Entry> {
             E::WorkAxis,
             E::WorkPoint,
         ],
+        // Sheet metal: its own commands first, as Inventor's sheet metal
+        // environment offers them, then the part's.
+        SelKind::SheetEdge => vec![
+            E::Flange,
+            E::Hem,
+            E::Separator,
+            E::Fillet,
+            E::Chamfer,
+            E::Separator,
+            E::WorkAxis,
+            E::WorkPoint,
+        ],
+        SelKind::SheetCorner => vec![
+            E::CornerSeam,
+            E::Separator,
+            E::Fillet,
+            E::Chamfer,
+            E::Separator,
+            E::WorkAxis,
+            E::WorkPoint,
+        ],
         SelKind::Edge => vec![
             E::Fillet,
             E::Chamfer,
@@ -189,7 +223,11 @@ pub(super) fn entries(kind: SelKind, one: bool) -> Vec<Entry> {
     // A face, an edge or a sketch also edits what made it.
     let edits: &[Entry] = match kind {
         SelKind::PlanarFace => &[E::EditFeature, E::EditSketch, E::LookAt],
-        SelKind::CurvedFace | SelKind::Edge | SelKind::StraightEdge => &[E::EditFeature],
+        SelKind::CurvedFace
+        | SelKind::Edge
+        | SelKind::StraightEdge
+        | SelKind::SheetEdge
+        | SelKind::SheetCorner => &[E::EditFeature],
         _ => &[],
     };
     if one && !edits.is_empty() {
@@ -266,6 +304,8 @@ impl CadCraftApp {
         match item {
             SelItem::Face(n) if self.face_is_planar(n) => SelKind::PlanarFace,
             SelItem::Face(_) => SelKind::CurvedFace,
+            SelItem::Edge(e) if self.sm_sheet_edge_of(*e).is_some() => SelKind::SheetEdge,
+            SelItem::Edge(e) if self.sm_corner_of(*e).is_some() => SelKind::SheetCorner,
             SelItem::Edge(e) if crate::part::select::edge_is_straight(&part.body, *e) => {
                 SelKind::StraightEdge
             }
@@ -288,17 +328,31 @@ impl CadCraftApp {
         let first = kinds.next()?;
         // Straight and curved edges together are edges; planar and curved
         // faces together are curved faces (the commands both take).
-        Some(kinds.fold(first, |a, b| match (a, b) {
-            _ if a == b => a,
-            (SelKind::Edge | SelKind::StraightEdge, SelKind::Edge | SelKind::StraightEdge) => {
-                SelKind::Edge
-            }
-            (
-                SelKind::PlanarFace | SelKind::CurvedFace,
-                SelKind::PlanarFace | SelKind::CurvedFace,
-            ) => SelKind::CurvedFace,
-            _ => SelKind::Mixed,
-        }))
+        Some(
+            kinds.fold(first, |a, b| match (a, b) {
+                _ if a == b => a,
+                (
+                    SelKind::SheetEdge | SelKind::SheetCorner,
+                    SelKind::SheetEdge | SelKind::SheetCorner,
+                )
+                | (
+                    SelKind::Edge | SelKind::StraightEdge,
+                    SelKind::SheetEdge | SelKind::SheetCorner,
+                )
+                | (
+                    SelKind::SheetEdge | SelKind::SheetCorner,
+                    SelKind::Edge | SelKind::StraightEdge,
+                ) => SelKind::StraightEdge,
+                (SelKind::Edge | SelKind::StraightEdge, SelKind::Edge | SelKind::StraightEdge) => {
+                    SelKind::Edge
+                }
+                (
+                    SelKind::PlanarFace | SelKind::CurvedFace,
+                    SelKind::PlanarFace | SelKind::CurvedFace,
+                ) => SelKind::CurvedFace,
+                _ => SelKind::Mixed,
+            }),
+        )
     }
 
     /// The bodies of the selection: selected bodies, and the bodies of selected faces.
@@ -418,6 +472,7 @@ impl CadCraftApp {
         match (e, self.sel.first()) {
             (E::EditFeature, Some(SelItem::Face(n))) => self.face_feature(n).is_some(),
             (E::EditFeature, Some(SelItem::Edge(x))) => self.edge_feature(*x).is_some(),
+            (E::CornerSeam, _) => self.sel.len() == 1,
             (E::EditSketch, Some(SelItem::Face(n))) => self.face_sketch(n).is_some(),
             (E::Combine, _) => self.part().body.solids().filter(|(_, s)| !s.open).count() > 1,
             _ => true,
@@ -494,6 +549,24 @@ impl CadCraftApp {
             E::MoveBodies => self.apply(Action::MoveBodies),
             E::Fillet => self.apply(Action::Fillet),
             E::Chamfer => self.apply(Action::Chamfer),
+            E::Flange | E::Hem | E::CornerSeam => {
+                let edges: Vec<crate::kernel::EdgeId> = sel
+                    .iter()
+                    .filter_map(|x| match x {
+                        SelItem::Edge(e) => Some(*e),
+                        _ => None,
+                    })
+                    .collect();
+                self.sel.clear();
+                self.sm_start_with_edges(
+                    match e {
+                        E::Flange => Action::SmFlange,
+                        E::Hem => Action::SmHem,
+                        _ => Action::SmCornerSeam,
+                    },
+                    &edges,
+                );
+            }
             E::WorkPlane | E::WorkAxis | E::WorkPoint => {
                 let action = match e {
                     E::WorkAxis => Action::WorkAxis,
@@ -661,6 +734,8 @@ mod tests {
             SelKind::CurvedFace,
             SelKind::Edge,
             SelKind::StraightEdge,
+            SelKind::SheetEdge,
+            SelKind::SheetCorner,
             SelKind::Vertex,
             SelKind::Solid,
             SelKind::SurfaceBody,
@@ -677,6 +752,11 @@ mod tests {
         let many = entries(SelKind::PlanarFace, false);
         assert!(!many.contains(&E::NewSketch) && many.contains(&E::Shell));
         assert!(entries(SelKind::StraightEdge, true).contains(&E::Fillet));
+        // A sheet edge offers Flange first, then Hem, then the part's blends.
+        let sheet = entries(SelKind::SheetEdge, true);
+        assert_eq!(&sheet[..2], &[E::Flange, E::Hem]);
+        assert!(sheet.contains(&E::Fillet) && sheet.contains(&E::Chamfer));
+        assert_eq!(entries(SelKind::SheetCorner, true)[0], E::CornerSeam);
         assert!(entries(SelKind::CurvedFace, true).contains(&E::Thread));
         assert!(entries(SelKind::Solid, false).contains(&E::Combine));
     }

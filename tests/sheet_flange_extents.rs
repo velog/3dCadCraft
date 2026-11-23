@@ -191,3 +191,145 @@ fn bad_references_are_refused() {
     assert!(p.add_sheet_flange(fl).is_err());
     assert_eq!(p.features.len(), n);
 }
+
+/// Every Width Extents type on the same 50 mm of the edge gives the same
+/// flange: Inventor's 14631.239 mm³ (Width 50 at Offset 20 = Offset 20 / 30 =
+/// From/To x 20..70), and the same flat pattern. Centred it is Offset 25 / 25.
+#[test]
+fn every_width_extents_type() {
+    let offsets = flange(plate(), |f| {
+        f.extents = FlangeWidth::Offset;
+        f.offset1 = 20.0;
+        f.offset2 = 30.0;
+    });
+    let width = flange(plate(), |f| {
+        f.extents = FlangeWidth::Width;
+        f.width = 50.0;
+        f.offset1 = 20.0;
+    });
+    let centred = flange(plate(), |f| {
+        f.extents = FlangeWidth::Width;
+        f.width = 50.0;
+        f.centered = true;
+        // Ignored when centred.
+        f.offset1 = 7.0;
+    });
+    let even = flange(plate(), |f| {
+        f.extents = FlangeWidth::Offset;
+        f.offset1 = 25.0;
+        f.offset2 = 25.0;
+    });
+    for p in [&offsets, &width, &centred, &even] {
+        assert!(p.feature_health.is_empty(), "{:?}", p.feature_health);
+        assert!(near(volume(p), BETWEEN_20_70), "{}", volume(p));
+    }
+    let flat = |p: &PartDocument| p.flat_extents().unwrap();
+    for p in [&width, &centred, &even] {
+        let (a, b) = (flat(&offsets), flat(p));
+        assert!((a.area - b.area).abs() < 1e-3, "{} {}", a.area, b.area);
+        assert!((a.length - b.length).abs() < 1e-6 && (a.width - b.width).abs() < 1e-6);
+    }
+    // The flat is the plate's 100 mm by 60 + the flange's developed length.
+    let f = flat(&offsets);
+    assert!((f.length - 100.0).abs() < 1e-6, "{}", f.length);
+    assert!(
+        f.width > 60.0 + 25.0 && f.width < 60.0 + 30.0,
+        "{}",
+        f.width
+    );
+    // Where the flange stands: x 20..70 (Width from an offset), 25..75 (centred).
+    let xs = |p: &PartDocument| {
+        let xs: Vec<Real> = p
+            .body
+            .faces()
+            .filter_map(|(_, f)| f.mesh.as_ref())
+            .flat_map(|m| m.positions.iter().copied())
+            .filter(|q| q.z > 10.0)
+            .map(|q| q.x)
+            .collect();
+        (
+            xs.iter().copied().fold(Real::INFINITY, Real::min),
+            xs.iter().copied().fold(Real::NEG_INFINITY, Real::max),
+        )
+    };
+    let (lo, hi) = xs(&width);
+    assert!(
+        (lo - 20.0).abs() < 1e-3 && (hi - 70.0).abs() < 1e-3,
+        "{lo} {hi}"
+    );
+    let (lo, hi) = xs(&centred);
+    assert!(
+        (lo - 25.0).abs() < 1e-3 && (hi - 75.0).abs() < 1e-3,
+        "{lo} {hi}"
+    );
+}
+
+/// Width and offsets that do not fit the edge are refused with the edge's
+/// length in the message, and nothing is added.
+#[test]
+fn width_extents_that_do_not_fit_are_refused() {
+    let p = plate();
+    let (body, e) = p.sheet_edge_at(Point3::new(50.0, 0.0, 2.0)).unwrap();
+    for f in [
+        |f: &mut SheetFlangeFeature| {
+            f.extents = FlangeWidth::Width;
+            f.width = 90.0;
+            f.offset1 = 20.0;
+        },
+        |f: &mut SheetFlangeFeature| {
+            f.extents = FlangeWidth::Width;
+            f.width = 0.0;
+            f.centered = true;
+        },
+        |f: &mut SheetFlangeFeature| {
+            f.extents = FlangeWidth::Offset;
+            f.offset1 = 60.0;
+            f.offset2 = 40.0;
+        },
+    ] {
+        let mut q = p.clone();
+        let mut fl = SheetFlangeFeature::new(&body, vec![e.clone()], 30.0);
+        f(&mut fl);
+        let n = q.features.len();
+        let err = q.add_sheet_flange(fl).unwrap_err().to_string();
+        assert!(err.contains("width"), "{err}");
+        assert_eq!(q.features.len(), n);
+    }
+}
+
+/// Width from an offset measured from a reference (Inventor's offset
+/// reference): a work plane at x = 20, Offset 0, Width 50 is the flange of
+/// x 20..70; a plane at x = 80 with Offset 10 runs back towards the edge's
+/// nearer start: x 20..70 again. No reference: from the edge's start.
+#[test]
+fn width_offset_from_a_reference() {
+    let mut p = plate();
+    let x20 = offset(&mut p, OriginPlane::YZ, 20.0);
+    let x80 = offset(&mut p, OriginPlane::YZ, 80.0);
+    let a = flange(p.clone(), |f| {
+        f.extents = FlangeWidth::Width;
+        f.width = 50.0;
+        f.from = Some(FlangeRef::Plane(PlaneRef::Work(x20)));
+    });
+    let b = flange(p, |f| {
+        f.extents = FlangeWidth::Width;
+        f.width = 50.0;
+        f.offset1 = 10.0;
+        f.from = Some(FlangeRef::Plane(PlaneRef::Work(x80.clone())));
+    });
+    for q in [&a, &b] {
+        assert!(q.feature_health.is_empty(), "{:?}", q.feature_health);
+        assert!(near(volume(q), BETWEEN_20_70), "{}", volume(q));
+    }
+    // Past the edge's end: refused.
+    let mut q = plate();
+    let x80 = offset(&mut q, OriginPlane::YZ, 80.0);
+    let (body, e) = q.sheet_edge_at(Point3::new(50.0, 0.0, 2.0)).unwrap();
+    let mut fl = SheetFlangeFeature::new(&body, vec![e], 30.0);
+    fl.extents = FlangeWidth::Width;
+    fl.width = 50.0;
+    fl.offset1 = 40.0;
+    fl.from = Some(FlangeRef::Plane(PlaneRef::Work(x80)));
+    let err = q.add_sheet_flange(fl).unwrap_err().to_string();
+    assert!(err.contains("do not fit"), "{err}");
+}

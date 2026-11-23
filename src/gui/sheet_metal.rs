@@ -174,6 +174,21 @@ impl SmDraft {
                     false,
                     f.edges.len(),
                 )];
+                if f.extents == FlangeWidth::Width && !f.centered {
+                    // Inventor: the Offset is measured from a reference;
+                    // none picked: from the edge's start.
+                    v.push(Selector {
+                        required: false,
+                        ..sel(
+                            "offset_from",
+                            "Offset From",
+                            "click the vertex, face or work plane the Offset is measured from (none: the edge's start)",
+                            refs,
+                            true,
+                            usize::from(f.from.is_some()),
+                        )
+                    });
+                }
                 if f.extents == FlangeWidth::Between {
                     v.push(sel(
                         "between_from",
@@ -342,7 +357,19 @@ pub(super) struct SmPreview {
     found: Option<(usize, f64)>,
 }
 
-type SmResult = Result<SmPreview, String>;
+/// A preview shared without copying its triangles (it is handed out every
+/// frame).
+type SmResult = Result<std::sync::Arc<SmPreview>, String>;
+
+/// The preview projected for one camera, view rectangle and preview: its
+/// see-through mesh and edge lines (re-projecting thousands of triangles
+/// every frame took 23–38 ms).
+struct SmDrawn {
+    view: super::HoverKey,
+    preview: std::sync::Arc<SmPreview>,
+    mesh: std::sync::Arc<egui::Mesh>,
+    lines: Vec<Vec<Pos2>>,
+}
 
 /// The environment's state.
 #[derive(Default)]
@@ -358,6 +385,8 @@ pub(super) struct SheetUi {
     job: RefCell<Option<(String, Receiver<SmResult>)>>,
     /// The last finished preview.
     ready: RefCell<Option<(String, SmResult)>>,
+    /// The preview as last drawn (kept while the camera and the preview stay).
+    drawn: RefCell<Option<SmDrawn>>,
     /// The corners of the last good Flange preview (Corner Overrides).
     corners: RefCell<Vec<(usize, usize, Point3)>>,
     /// Whether a flange can stand on an edge, by (model key, edge).
@@ -1900,6 +1929,12 @@ impl CadCraftApp {
                     Err(e) => self.file_status = Some(Err(format!("{}: {e}", d.title()))),
                 }
             }
+            // An option that adds a selector (Height Extents To, Width Extents
+            // Between, Cut To) makes it the active one at once: the next click
+            // picks its reference (owner, 2026-11-23).
+            if let Some(k) = newly_shown(&flow, &d.flow()) {
+                d.active = k;
+            }
             if let Some(k) = ev.activate {
                 d.active = k;
             }
@@ -2076,7 +2111,7 @@ impl CadCraftApp {
                         .map(|id| {
                             let mut pv = new_faces(&trial, &before, &id);
                             pv.found = convert_found(&trial, &feature);
-                            pv
+                            std::sync::Arc::new(pv)
                         })
                         .map_err(|e| e.to_string())
                 }))
@@ -2115,8 +2150,15 @@ impl CadCraftApp {
             return false;
         }
         // The preview first (under the highlights).
-        match self.sm_preview() {
-            Some(Ok(pv)) => self.sm_draw_preview(painter, rect, &pv),
+        let preview = {
+            let _t = super::frame_trace::span("sm preview");
+            self.sm_preview()
+        };
+        match preview {
+            Some(Ok(pv)) => {
+                let _t = super::frame_trace::span("sm preview draw");
+                self.sm_draw_preview(painter, rect, &pv)
+            }
             Some(Err(e)) if e == super::PREVIEW_PENDING => {
                 painter
                     .ctx()
@@ -2124,7 +2166,11 @@ impl CadCraftApp {
             }
             _ => {}
         }
-        for line in self.sm_chosen() {
+        let chosen = {
+            let _t = super::frame_trace::span("sm chosen");
+            self.sm_chosen()
+        };
+        for line in chosen {
             self.draw_visible_polyline(painter, rect, &line, Stroke::new(3.0, CHOSEN));
         }
         self.sm_draw_corners(painter, rect);
@@ -2133,9 +2179,11 @@ impl CadCraftApp {
             .ctx()
             .input(|i| i.modifiers.command || i.modifiers.ctrl);
         if let Some(p) = pointer {
-            let hover = self
-                .sm_corner_hover(p, rect)
-                .or_else(|| self.sm_hover(p, rect));
+            let hover = {
+                let _t = super::frame_trace::span("sm hover");
+                self.sm_corner_hover(p, rect)
+                    .or_else(|| self.sm_hover(p, rect))
+            };
             if let Some((_, lines)) = &hover {
                 for line in lines {
                     self.draw_visible_polyline(painter, rect, line, Stroke::new(3.0, pick_color()));
@@ -2224,16 +2272,41 @@ impl CadCraftApp {
             })
     }
 
-    fn sm_draw_preview(&self, painter: &egui::Painter, rect: Rect, pv: &SmPreview) {
+    fn sm_draw_preview(&self, painter: &egui::Painter, rect: Rect, pv: &std::sync::Arc<SmPreview>) {
+        let view = super::HoverKey::new(Pos2::ZERO, rect, &self.camera, String::new());
+        let mut drawn = self.sm.drawn.borrow_mut();
+        if !drawn
+            .as_ref()
+            .is_some_and(|d| std::sync::Arc::ptr_eq(&d.preview, pv) && d.view == view)
+        {
+            let (mesh, lines) = self.sm_project_preview(rect, pv);
+            *drawn = Some(SmDrawn {
+                view,
+                preview: pv.clone(),
+                mesh: std::sync::Arc::new(mesh),
+                lines,
+            });
+        }
+        let Some(d) = drawn.as_ref() else {
+            return;
+        };
+        painter.add(egui::Shape::Mesh(d.mesh.clone()));
+        let stroke = Stroke::new(1.5, PREVIEW);
+        for pts in &d.lines {
+            painter.add(egui::Shape::line(pts.clone(), stroke));
+        }
+    }
+
+    /// The preview's triangles and edges on the screen.
+    fn sm_project_preview(&self, rect: Rect, pv: &SmPreview) -> (egui::Mesh, Vec<Vec<Pos2>>) {
         let (back, _) = self.camera.frame();
+        // One view-projection matrix for every point (`project` built it per point).
+        let map = self.camera.screen(rect);
         let step = (pv.tris.len() / 20000).max(1);
         let mut m = egui::Mesh::default();
         for [a, b, c] in pv.tris.iter().step_by(step) {
-            let (Some(pa), Some(pb), Some(pc)) = (
-                self.camera.project(a, rect),
-                self.camera.project(b, rect),
-                self.camera.project(c, rect),
-            ) else {
+            let (Some(pa), Some(pb), Some(pc)) = (map.project(a), map.project(b), map.project(c))
+            else {
                 continue;
             };
             let n = (b - a).cross(&(c - a)).try_normalize(1e-18).unwrap_or(back);
@@ -2250,15 +2323,12 @@ impl CadCraftApp {
             }
             m.add_triangle(i, i + 1, i + 2);
         }
-        painter.add(egui::Shape::mesh(m));
-        let stroke = Stroke::new(1.5, PREVIEW);
-        for e in &pv.edges {
-            let pts: Vec<Pos2> = e
-                .iter()
-                .filter_map(|q| self.camera.project(q, rect))
-                .collect();
-            painter.add(egui::Shape::line(pts, stroke));
-        }
+        let lines = pv
+            .edges
+            .iter()
+            .map(|e| e.iter().filter_map(|q| map.project(q)).collect())
+            .collect();
+        (m, lines)
     }
 
     /// What the selectors hold, as polylines.
@@ -2302,6 +2372,10 @@ impl CadCraftApp {
             Feature::SheetFace(f) => region_lines(d.sketch, &f.profiles, false, &mut out),
             Feature::SheetFlange(f) => {
                 out.extend(f.edges.iter().filter_map(|e| edge_line(&f.body, e)));
+                // The references a Between / Height To holds (rule 23).
+                for r in [&f.from, &f.to, &f.height_to].into_iter().flatten() {
+                    out.extend(self.sm_ref_lines(r));
+                }
             }
             Feature::SheetConvert(c) => {
                 let opts = crate::kernel::TessellationOptions::default();
@@ -2325,35 +2399,123 @@ impl CadCraftApp {
                     }
                 }
             }
-            Feature::SheetOp(o) => match &o.op {
-                SheetOp::Hem { body, edges, .. } => {
-                    out.extend(edges.iter().filter_map(|e| edge_line(body, e)));
-                }
-                SheetOp::Cut { profiles, .. } => region_lines(d.sketch, profiles, true, &mut out),
-                SheetOp::Fold { sketch, line, .. } => {
-                    if let Some(l) = sketch_line(part, sketch, line) {
-                        out.push(l);
+            Feature::SheetOp(o) => {
+                match &o.op {
+                    SheetOp::Hem { body, edges, .. } => {
+                        out.extend(edges.iter().filter_map(|e| edge_line(body, e)));
                     }
-                }
-                SheetOp::Contour { sketch, .. } => {
-                    if let Some(ps) = part.sketches.iter().find(|s| s.id == *sketch) {
-                        out.extend(sketch_lines(ps));
+                    SheetOp::Cut { profiles, to, .. } => {
+                        region_lines(d.sketch, profiles, true, &mut out);
+                        if let Some(to) = to {
+                            out.extend(self.sm_ref_lines(
+                                &crate::part::sheet_metal::FlangeRef::Plane(to.clone()),
+                            ));
+                        }
                     }
-                }
-                SheetOp::CornerSeam { a, b, .. } if !a.is_empty() => {
-                    if let Some(c) = part
-                        .sheet_corners()
-                        .into_iter()
-                        .find(|c| c.a == *a && c.b == *b)
-                    {
-                        out.push(vec![c.at, c.at + c.up * 15.0]);
+                    SheetOp::Fold { sketch, line, .. } => {
+                        if let Some(l) = sketch_line(part, sketch, line) {
+                            out.push(l);
+                        }
                     }
+                    SheetOp::Contour { sketch, .. } => {
+                        if let Some(ps) = part.sketches.iter().find(|s| s.id == *sketch) {
+                            out.extend(sketch_lines(ps));
+                        }
+                    }
+                    SheetOp::CornerSeam { a, b, .. } if !a.is_empty() => {
+                        if let Some(c) = part
+                            .sheet_corners()
+                            .into_iter()
+                            .find(|c| c.a == *a && c.b == *b)
+                        {
+                            out.push(vec![c.at, c.at + c.up * 15.0]);
+                        }
+                    }
+                    _ => {}
                 }
-                _ => {}
-            },
+            }
             _ => {}
         }
         out
+    }
+
+    /// Where reference `r` lies along the line from `a` in direction `dd`
+    /// (mm), as the regeneration projects it.
+    fn sm_ref_along(
+        &self,
+        r: &crate::part::sheet_metal::FlangeRef,
+        a: Point3,
+        dd: Vector3,
+    ) -> Option<f64> {
+        use crate::part::sheet_metal::FlangeRef;
+        let part = self.part();
+        match r {
+            FlangeRef::Point(p) => crate::part::placement::point_of(p, &part.body, &part.work)
+                .ok()
+                .map(|q| (q - a).dot(&dd)),
+            FlangeRef::Plane(p) => {
+                let pl = crate::part::placement::plane_of(p, &part.body, &part.work).ok()?;
+                let n = pl.normal.into_inner();
+                let den = dd.dot(&n);
+                (den.abs() > 1e-9).then(|| (pl.origin - a).dot(&n) / den)
+            }
+        }
+    }
+
+    /// How a Flange reference is drawn (rule 23): a point as a small 3D
+    /// cross, a face by its edges, a work / origin plane as a square round
+    /// the first edge's middle seen in it.
+    fn sm_ref_lines(&self, r: &crate::part::sheet_metal::FlangeRef) -> Vec<Vec<Point3>> {
+        use crate::part::sheet_metal::FlangeRef;
+        let part = self.part();
+        let s = self.camera.distance * 0.012;
+        match r {
+            FlangeRef::Point(r) => {
+                let Ok(at) = crate::part::placement::point_of(r, &part.body, &part.work) else {
+                    return Vec::new();
+                };
+                [Vector3::x(), Vector3::y(), Vector3::z()]
+                    .iter()
+                    .map(|a| vec![at - a * s, at + a * s])
+                    .collect()
+            }
+            FlangeRef::Plane(crate::part::PlaneRef::Face(name)) => {
+                let opts = crate::kernel::TessellationOptions::default();
+                part.body
+                    .find_face(name)
+                    .map(|f| {
+                        crate::part::select::edges_of_face(&part.body, f)
+                            .into_iter()
+                            .filter_map(|e| part.body.sample_edge(e, &opts).ok())
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            }
+            FlangeRef::Plane(pr) => {
+                let Ok(pl) = crate::part::placement::plane_of(pr, &part.body, &part.work) else {
+                    return Vec::new();
+                };
+                let near = match self.sm.draft.as_ref().map(|d| &d.feature) {
+                    Some(Feature::SheetFlange(f)) => f
+                        .edges
+                        .first()
+                        .and_then(|e| part.sheet_edge_ends(&f.body, e))
+                        .map(|(a, b)| nalgebra::center(&a, &b)),
+                    _ => None,
+                }
+                .unwrap_or(self.camera.target);
+                let c = pl.project(&near);
+                let h = s * 8.0;
+                let corner = |u: f64, v: f64| pl.point_at(c.x + u * h, c.y + v * h);
+                vec![vec![
+                    corner(-1.0, -1.0),
+                    corner(1.0, -1.0),
+                    corner(1.0, 1.0),
+                    corner(-1.0, 1.0),
+                    corner(-1.0, -1.0),
+                ]]
+            }
+        }
     }
 
     /// What a click at `p` would pick for the active selector, with its outline.
@@ -2444,36 +2606,19 @@ impl CadCraftApp {
             }
             return None;
         }
-        if matches!(sel.key, "between_from" | "between_to" | "height_to") {
+        if matches!(
+            sel.key,
+            "between_from" | "between_to" | "height_to" | "offset_from"
+        ) {
             // A Flange's reference: a vertex / edge midpoint / work point, else a
             // planar face or a work / origin plane.
             use crate::part::sheet_metal::FlangeRef;
-            if let Some(r) = self.vertex_under(p, rect)
-                && let Ok(at) = crate::part::placement::point_of(&r, &part.body, &part.work)
-            {
-                let s = self.camera.distance * 0.012;
-                let lines = [Vector3::x(), Vector3::y(), Vector3::z()]
-                    .iter()
-                    .map(|a| vec![at - a * s, at + a * s])
-                    .collect();
-                return Some((Pick::Ref(FlangeRef::Point(r)), lines));
-            }
-            let r = self.plane_under_pub(p, rect)?;
-            let opts = crate::kernel::TessellationOptions::default();
-            let lines = match &r {
-                crate::part::PlaneRef::Face(name) => part
-                    .body
-                    .find_face(name)
-                    .map(|f| {
-                        crate::part::select::edges_of_face(&part.body, f)
-                            .into_iter()
-                            .filter_map(|e| part.body.sample_edge(e, &opts).ok())
-                            .collect()
-                    })
-                    .unwrap_or_default(),
-                _ => Vec::new(),
+            let r = match self.vertex_under(p, rect) {
+                Some(r) => FlangeRef::Point(r),
+                None => FlangeRef::Plane(self.plane_under_pub(p, rect)?),
             };
-            return Some((Pick::Ref(FlangeRef::Plane(r)), lines));
+            let lines = self.sm_ref_lines(&r);
+            return Some((Pick::Ref(r), lines));
         }
         if sel.key == "edges" && d.loop_mode && matches!(d.feature, Feature::SheetFlange(_)) {
             // Edge Loop: every free sheet edge of the face's outline.
@@ -2521,20 +2666,7 @@ impl CadCraftApp {
         if sel.key == "to" {
             // Cut To: a planar face or a work / origin plane.
             let r = self.plane_under_pub(p, rect)?;
-            let opts = crate::kernel::TessellationOptions::default();
-            let lines = match &r {
-                crate::part::PlaneRef::Face(name) => part
-                    .body
-                    .find_face(name)
-                    .map(|f| {
-                        crate::part::select::edges_of_face(&part.body, f)
-                            .into_iter()
-                            .filter_map(|e| part.body.sample_edge(e, &opts).ok())
-                            .collect()
-                    })
-                    .unwrap_or_default(),
-                _ => Vec::new(),
-            };
+            let lines = self.sm_ref_lines(&crate::part::sheet_metal::FlangeRef::Plane(r.clone()));
             return Some((Pick::Plane(r), lines));
         }
         if sel.takes(PickKind::PlanarFace) {
@@ -2572,22 +2704,8 @@ impl CadCraftApp {
                     Some((Pick::Corner(c), vec![pts, line]))
                 }
                 _ => {
-                    // Only an edge a flange can stand on (owner, 2026-10-26): the model
-                    // edge under the cursor must run along a free sheet edge — not a
-                    // thickness edge or a bend's edge snapped to one nearby, nor an
-                    // edge with a bend on it already.
-                    let (body, edge) = part.sheet_edge_at(at)?;
-                    let (a, b) = part.sheet_edge_ends(&body, &edge)?;
-                    let t = rule_of(part).values().thickness;
-                    let along = |q: &Point3| {
-                        let ab = b - a;
-                        let u = ((q - a).dot(&ab) / ab.norm_squared()).clamp(0.0, 1.0);
-                        (a + ab * u - q).norm() < 0.05 * t
-                    };
-                    if !(pts.iter().all(along) && self.sm_edge_free(&body, &edge, at)) {
-                        return None;
-                    }
-                    Some((Pick::SheetEdge(body, edge), vec![vec![a, b]]))
+                    let (body, edge, line) = self.sm_free_sheet_edge(&pts, at)?;
+                    Some((Pick::SheetEdge(body, edge), vec![line]))
                 }
             };
         }
@@ -2762,6 +2880,85 @@ impl CadCraftApp {
 
     /// Whether a flange can stand on `edge` (cached per edge and model: the
     /// trial runs once, not every frame).
+    /// The free sheet edge a model edge (its samples `pts`, a point `at` on
+    /// it) runs along, with the sheet edge's line — only an edge a flange can
+    /// stand on (owner, 2026-10-26): not a thickness edge or a bend's edge
+    /// snapped to one nearby, nor an edge with a bend on it already.
+    fn sm_free_sheet_edge(
+        &self,
+        pts: &[Point3],
+        at: Point3,
+    ) -> Option<(String, SheetEdge, Vec<Point3>)> {
+        let part = self.part();
+        let (body, edge) = part.sheet_edge_at(at)?;
+        let (a, b) = part.sheet_edge_ends(&body, &edge)?;
+        let t = rule_of(part).values().thickness;
+        let ab = b - a;
+        let along = |q: &Point3| {
+            let u = ((q - a).dot(&ab) / ab.norm_squared()).clamp(0.0, 1.0);
+            (a + ab * u - q).norm() < 0.05 * t
+        };
+        if !(pts.iter().all(along) && self.sm_edge_free(&body, &edge, at)) {
+            return None;
+        }
+        Some((body, edge, vec![a, b]))
+    }
+
+    /// Model edge `e` as a free sheet edge (the selection menu's Flange / Hem).
+    pub(super) fn sm_sheet_edge_of(&self, e: crate::kernel::EdgeId) -> Option<(String, SheetEdge)> {
+        if !self.is_sheet_metal() {
+            return None;
+        }
+        let body = &self.part().body;
+        let opts = crate::kernel::TessellationOptions::default();
+        let pts = body.sample_edge(e, &opts).ok()?;
+        let at = crate::part::select::polyline_middle(&pts)?;
+        self.sm_free_sheet_edge(&pts, at).map(|(b, x, _)| (b, x))
+    }
+
+    /// Model edge `e` as a corner of the sheet (the selection menu's Corner
+    /// Seam): a thickness edge where two flanges meet.
+    pub(super) fn sm_corner_of(
+        &self,
+        e: crate::kernel::EdgeId,
+    ) -> Option<crate::part::sheet_metal::SheetCorner> {
+        if !self.is_sheet_metal() || !self.sm_corner_edge(e) {
+            return None;
+        }
+        let body = &self.part().body;
+        let opts = crate::kernel::TessellationOptions::default();
+        let pts = body.sample_edge(e, &opts).ok()?;
+        let at = crate::part::select::polyline_middle(&pts)?;
+        let t = rule_of(self.part()).values().thickness;
+        let c = self.part().sheet_corner_near(at, 1e3)?;
+        let h = (at - c.at).dot(&c.up).max(0.0);
+        ((at - (c.at + c.up * h)).norm() < 3.0 * t + 1.0).then_some(c)
+    }
+
+    /// Starts Flange / Hem / Corner Seam with the selected edges as their
+    /// first input (rule 17).
+    pub(super) fn sm_start_with_edges(
+        &mut self,
+        a: super::ribbon::Action,
+        edges: &[crate::kernel::EdgeId],
+    ) {
+        use super::ribbon::Action;
+        let picks: Vec<Pick> = edges
+            .iter()
+            .filter_map(|&e| match a {
+                Action::SmCornerSeam => self.sm_corner_of(e).map(Pick::Corner),
+                _ => self.sm_sheet_edge_of(e).map(|(b, x)| Pick::SheetEdge(b, x)),
+            })
+            .collect();
+        self.sm_apply(a);
+        if self.sm.draft.is_none() {
+            return;
+        }
+        for p in picks {
+            self.sm_pick(p, false);
+        }
+    }
+
     fn sm_edge_free(&self, body: &str, edge: &SheetEdge, at: Point3) -> bool {
         let key = (self.body_key(), format!("{body}/{}", edge.name));
         if let Some(&ok) = self.sm.free.borrow().get(&key) {
@@ -3007,7 +3204,7 @@ impl CadCraftApp {
         let active = d.active;
         match (&mut d.feature, pick) {
             (Feature::SheetFlange(f), Pick::Ref(r)) => match active {
-                "between_from" => f.from = Some(r),
+                "between_from" | "offset_from" => f.from = Some(r),
                 "between_to" => f.to = Some(r),
                 _ => f.height_to = Some(r),
             },
@@ -3167,6 +3364,7 @@ impl CadCraftApp {
         let Some(d) = &self.sm.draft else {
             return Vec::new();
         };
+        let _t = super::frame_trace::span("sm handles");
         let part = self.part();
         let arrow = |field: &'static str, origin: Point3, dir: Vector3, len: f64| {
             let tip = origin + dir * len;
@@ -3198,7 +3396,13 @@ impl CadCraftApp {
                     return Vec::new();
                 }
                 let dd = (b - a) / len;
-                let (o1, o2) = f.spans(len).unwrap_or((f.offset1, f.offset2));
+                // Width from an offset reference: where it lies along the edge.
+                let at = f
+                    .from
+                    .as_ref()
+                    .filter(|_| f.width_from_reference())
+                    .and_then(|r| self.sm_ref_along(r, a, dd));
+                let (o1, o2) = f.spans_at(len, at).unwrap_or((f.offset1, f.offset2));
                 let reach = (len * 0.08).clamp(3.0, 20.0);
                 let side = |field: &'static str, origin: Point3, dir: Vector3, off: f64| {
                     let grip = origin + dir * off;
@@ -3221,18 +3425,52 @@ impl CadCraftApp {
                 let up = if f.flip { -n } else { n };
                 let rise = (out * f.angle.cos() + up * f.angle.sin()).normalize();
                 let mid = a + dd * (o1 + (len - o1 - o2) * 0.5);
+                // The width's own arrow: from `origin` along `dir`, the value
+                // `scale` times the distance (2: centred, both sides move).
+                let width = |origin: Point3, dir: Vector3, scale: f64| {
+                    let grip = origin + dir * (f.width / scale);
+                    Handle {
+                        field: "width",
+                        path: vec![grip - dir * reach, grip],
+                        grip,
+                        geom: DragGeom::Linear { origin, dir, scale },
+                        arrow: Some(dir),
+                        angle: false,
+                        signed: false,
+                    }
+                };
                 let mut hs = vec![
                     arrow("height", mid, rise, f.height),
                     flange_angle_handle("angle", mid, out, up, f.angle, f.height),
-                    side("offset1", a, dd, o1),
-                    side("offset2", b, -dd, o2),
                 ];
-                // Height To / Between: the reference decides, no arrow drags it.
+                // Width Extents: arrows at the flange's ends edit the values
+                // the panel shows (rule 12); Between: the references decide.
+                match f.extents {
+                    FlangeWidth::Edge | FlangeWidth::Offset => {
+                        hs.push(side("offset1", a, dd, o1));
+                        hs.push(side("offset2", b, -dd, o2));
+                    }
+                    FlangeWidth::Width if f.centered => {
+                        let centre = a + dd * (len * 0.5);
+                        hs.push(width(centre, dd, 2.0));
+                        hs.push(width(centre, -dd, 2.0));
+                    }
+                    FlangeWidth::Width => {
+                        // From the reference's foot (or the edge's start)
+                        // towards the edge's farther end.
+                        let s0 = at.unwrap_or(0.0);
+                        let sense =
+                            crate::part::sheet_metal::SheetFlangeFeature::width_sense(s0, len);
+                        let foot = a + dd * s0;
+                        let dir = dd * sense;
+                        hs.push(side("offset1", foot, dir, f.offset1));
+                        hs.push(width(foot + dir * f.offset1, dir, 1.0));
+                    }
+                    FlangeWidth::Between => {}
+                }
+                // Height To: the reference decides, no arrow drags it.
                 if f.height_to.is_some() {
                     hs.retain(|h| h.field != "height");
-                }
-                if f.extents == FlangeWidth::Between {
-                    hs.retain(|h| h.field != "offset1" && h.field != "offset2");
                 }
                 // Further bends: each starts where the one before ends (its
                 // virtual sharp; thickness and radius are left out — the
@@ -3355,20 +3593,48 @@ impl CadCraftApp {
             if let Some(d) = self.sm.draft.as_mut()
                 && let Feature::SheetFlange(f) = &mut d.feature
             {
-                let (o1, o2) = f.spans(len).unwrap_or((0.0, 0.0));
-                // Dragged ends: the flange is Offset-wide from now on.
-                f.extents = FlangeWidth::Offset;
-                (f.offset1, f.offset2) = (o1, o2);
                 let room = |other: f64| (len - other - 1.0).max(0.0);
-                if field == "offset1" {
-                    f.offset1 = v.clamp(0.0, room(f.offset2));
+                if f.extents == FlangeWidth::Width {
+                    // Width from an offset: the start moves, the width stays.
+                    f.offset1 = v.clamp(0.0, room(f.width - 1.0));
                 } else {
-                    f.offset2 = v.clamp(0.0, room(f.offset1));
+                    let (o1, o2) = f.spans(len).unwrap_or((0.0, 0.0));
+                    // Dragged ends of a whole-edge flange: Offset from now on.
+                    f.extents = FlangeWidth::Offset;
+                    (f.offset1, f.offset2) = (o1, o2);
+                    if field == "offset1" {
+                        f.offset1 = v.clamp(0.0, room(f.offset2));
+                    } else {
+                        f.offset2 = v.clamp(0.0, room(f.offset1));
+                    }
                 }
                 for k in ["offset1", "offset2"] {
                     if let Some(p) = f.params.0.get_mut(k) {
                         p.expr = None;
                     }
+                }
+            }
+            return;
+        }
+        if field == "width" {
+            let ends = match self.sm.draft.as_ref().map(|d| &d.feature) {
+                Some(Feature::SheetFlange(f)) => f
+                    .edges
+                    .first()
+                    .and_then(|e| self.part().sheet_edge_ends(&f.body, e)),
+                _ => None,
+            };
+            let Some((a, b)) = ends else {
+                return;
+            };
+            let len = (b - a).norm();
+            if let Some(d) = self.sm.draft.as_mut()
+                && let Feature::SheetFlange(f) = &mut d.feature
+            {
+                let most = if f.centered { len } else { len - f.offset1 };
+                f.width = v.clamp(1.0_f64.min(most), most.max(1.0));
+                if let Some(p) = f.params.0.get_mut("width") {
+                    p.expr = None;
                 }
             }
             return;
@@ -3962,6 +4228,16 @@ fn sketch_lines(ps: &crate::part::PartSketch) -> Vec<Vec<Point3>> {
 }
 
 /// Clears the selector `key` of a draft.
+/// The first selector of `after` that `before` did not have and that holds
+/// nothing yet: the input an option just asked for.
+fn newly_shown(before: &Flow, after: &Flow) -> Option<&'static str> {
+    after
+        .selectors
+        .iter()
+        .find(|s| s.count == 0 && !before.selectors.iter().any(|b| b.key == s.key))
+        .map(|s| s.key)
+}
+
 fn sm_clear(d: &mut SmDraft, key: &str) {
     if let Some(p) = d.planned.as_mut() {
         p.clear(key);
@@ -3970,6 +4246,9 @@ fn sm_clear(d: &mut SmDraft, key: &str) {
     match (&mut d.feature, key) {
         (Feature::SheetFace(f), "profile") => f.profiles.clear(),
         (Feature::SheetFlange(f), "edges") => f.edges.clear(),
+        (Feature::SheetFlange(f), "between_from" | "offset_from") => f.from = None,
+        (Feature::SheetFlange(f), "between_to") => f.to = None,
+        (Feature::SheetFlange(f), "height_to") => f.height_to = None,
         (Feature::SheetConvert(c), "face") => c.face.face.clear(),
         (Feature::SheetConvert(c), "bends") => c.bends.clear(),
         (Feature::SheetOp(_), _) => sm_clear_inputs(&mut d.feature),
@@ -4294,6 +4573,46 @@ mod tests {
         );
         sm_clear(&mut d, "face");
         assert!(matches!(&d.feature, Feature::SheetConvert(c) if c.face.face.is_empty()));
+    }
+
+    /// Choosing Height Extents To, Width Extents Between or Width from an
+    /// offset adds a selector that becomes the active one (owner, 2026-11-23);
+    /// its `x` clears what it holds.
+    #[test]
+    fn a_new_reference_selector_becomes_active() {
+        use crate::part::sheet_metal::FlangeRef;
+        let edge = SheetEdge {
+            name: "base:0:top".into(),
+            hint: [0.0; 3],
+        };
+        let f = SheetFlangeFeature::new("Face1", vec![edge], 20.0);
+        let mut d = SmDraft::new(Feature::SheetFlange(f), "edges");
+        let before = d.flow();
+        d.height_to = true;
+        assert_eq!(newly_shown(&before, &d.flow()), Some("height_to"));
+        let before = d.flow();
+        if let Feature::SheetFlange(f) = &mut d.feature {
+            f.extents = FlangeWidth::Between;
+        }
+        assert_eq!(newly_shown(&before, &d.flow()), Some("between_from"));
+        let before = d.flow();
+        if let Feature::SheetFlange(f) = &mut d.feature {
+            f.extents = FlangeWidth::Width;
+            f.centered = false;
+        }
+        assert_eq!(newly_shown(&before, &d.flow()), Some("offset_from"));
+        // Nothing new: the active selector stays.
+        assert_eq!(newly_shown(&d.flow(), &d.flow()), None);
+        let r = FlangeRef::Plane(crate::part::PlaneRef::Origin(crate::part::OriginPlane::YZ));
+        if let Feature::SheetFlange(f) = &mut d.feature {
+            f.from = Some(r.clone());
+            f.height_to = Some(r);
+        }
+        sm_clear(&mut d, "offset_from");
+        sm_clear(&mut d, "height_to");
+        assert!(
+            matches!(&d.feature, Feature::SheetFlange(f) if f.from.is_none() && f.height_to.is_none())
+        );
     }
 
     /// A command whose inputs are all optional (Unfold: Stationary Reference,

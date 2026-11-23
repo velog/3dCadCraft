@@ -312,8 +312,12 @@ Every part has the Sheet Metal tab (after 3D Model; no separate sheet metal part
 table in Excel: one rule per row; save it, then **Reload**); thickness,
 K-factor, bend radius and reliefs (unticked values follow the thickness). **Face**: choose the sketch with the
 closed profile, Flip. **Flange**: click sheet edges (green under the cursor, blue dots when taken; again
-removes), Height, Angle, Bend Radius, Bend Position, Flip. **Width Extents** of a Flange: Edge, Width (centred or from an offset) or Offset; the orange arrows at
-the flange's ends drag it narrower (it becomes Offset), the orange lines are the preview. **Convert to Sheet
+removes), Height, Angle, Bend Radius, Bend Position, Flip. **Width Extents** of a Flange: Edge, Width (centred, or an Offset from the edge's start or from a picked
+**Offset From** reference: vertex, face or work plane), Offset (Offset 1 / Offset 2) or Between (From / To);
+the arrows at the flange's ends edit those values (Edge: dragging an end makes it Offset; Width: the offset and
+the width), the orange lines are the preview. Choosing Height Extents **To**, Between or Cut To makes its
+selector active at once. A sheet edge's right-click menu has **Flange** and **Hem** (a corner's: **Corner
+Seam**), started with the selected edges. **Convert to Sheet
 Metal** (Setup, or 3D Model › Convert) on a solid: click the base face (orange dot), then the edges that
 become bends (blue dots; again removes), OK. Defaults has the **Corner Relief Shape** (Round, Square, Tear,
 Trim to Bend). **Hem**: click sheet edges, Length, Gap, Flip. **Fold**: choose the sketch and its line (on

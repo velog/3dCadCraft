@@ -5584,6 +5584,13 @@ pub(super) fn sheet_flange(
     } else {
         None
     };
+    // Width from an offset reference (Inventor: the offset is measured from a
+    // vertex, work point, face or work plane).
+    let width_ref = if fl.width_from_reference() {
+        Some(at_ref(&fl.from, "Offset reference")?)
+    } else {
+        None
+    };
     let height_to = match &fl.height_to {
         Some(_) => Some(at_ref(&fl.height_to, "Height To reference")?),
         None => None,
@@ -5595,26 +5602,27 @@ pub(super) fn sheet_flange(
         let (a, b, _) = ksm::edge_ends(&state.model, at)
             .ok_or_else(|| User(format!("the edge {} no longer exists", e.name)))?;
         let len = (b - a).norm();
+        let dir = (b - a) / len.max(1e-12);
+        // A reference projected onto the edge's line: mm from its start.
+        let along = |r: &RefAt, what: &str| -> Result<Real, Fail> {
+            match r {
+                RefAt::Point(p) => Ok((p - a).dot(&dir)),
+                RefAt::Plane(pl) => {
+                    let n = pl.normal.into_inner();
+                    let den = dir.dot(&n);
+                    if den.abs() < 1e-9 {
+                        return Err(User(format!(
+                            "a {what} plane runs along the edge: it must cross it"
+                        )));
+                    }
+                    Ok((pl.origin - a).dot(&n) / den)
+                }
+            }
+        };
         let offsets = match &between {
             // Between: each reference projected onto the edge's line.
             Some((r1, r2)) => {
-                let dir = (b - a) / len.max(1e-12);
-                let along = |r: &RefAt| -> Result<Real, Fail> {
-                    match r {
-                        RefAt::Point(p) => Ok((p - a).dot(&dir)),
-                        RefAt::Plane(pl) => {
-                            let n = pl.normal.into_inner();
-                            let den = dir.dot(&n);
-                            if den.abs() < 1e-9 {
-                                return Err(User(
-                                    "a Between plane runs along the edge: it must cross it".into(),
-                                ));
-                            }
-                            Ok((pl.origin - a).dot(&n) / den)
-                        }
-                    }
-                };
-                let (s1, s2) = (along(r1)?, along(r2)?);
+                let (s1, s2) = (along(r1, "Between")?, along(r2, "Between")?);
                 let (lo, hi) = (s1.min(s2), s1.max(s2));
                 if lo < -1e-6 || hi > len + 1e-6 || hi - lo < 1e-6 {
                     return Err(User(format!(
@@ -5623,7 +5631,13 @@ pub(super) fn sheet_flange(
                 }
                 (lo.max(0.0), (len - hi).max(0.0))
             }
-            None => fl.spans(len).map_err(User)?,
+            None => {
+                let at = match &width_ref {
+                    Some(r) => Some(along(r, "Offset reference")?),
+                    None => None,
+                };
+                fl.spans_at(len, at).map_err(User)?
+            }
         };
         // Height To: from the virtual sharp (the edge on the face away from
         // the flange) along the flange to the reference.
