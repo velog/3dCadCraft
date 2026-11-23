@@ -658,6 +658,8 @@ pub enum Icon {
     RepVerify,
     RepLock,
     BeamColumn,
+    /// Saved calculations (a report sheet with a sum sign).
+    CalcReport,
     /// Shaft (stepped sections).
     Shaft,
     /// Spur Gears (two meshing gears).
@@ -4040,6 +4042,39 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, k: &Palette) {
             p.fill(&[(14.0, 8.0), (12.5, 11.0), (15.5, 11.0)], ink);
             p.line(&[(8.0, 0.5), (8.0, 5.0)], hot);
             p.head((8.0, 5.5), (0.0, 1.0), hot);
+        }
+        CalcReport => {
+            p.fill(
+                &[
+                    (3.0, 1.0),
+                    (11.0, 1.0),
+                    (13.5, 3.5),
+                    (13.5, 15.0),
+                    (3.0, 15.0),
+                ],
+                soft,
+            );
+            p.closed(
+                &[
+                    (3.0, 1.0),
+                    (11.0, 1.0),
+                    (13.5, 3.5),
+                    (13.5, 15.0),
+                    (3.0, 15.0),
+                ],
+                ink,
+            );
+            p.line(
+                &[
+                    (10.5, 4.0),
+                    (6.0, 4.0),
+                    (8.5, 7.0),
+                    (6.0, 10.0),
+                    (10.5, 10.0),
+                ],
+                acc,
+            );
+            p.line(&[(5.0, 12.5), (11.5, 12.5)], ink);
         }
         Shaft => {
             p.rect(1.0, 6.0, 5.0, 10.0, acc);
