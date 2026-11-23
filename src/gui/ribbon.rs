@@ -1424,6 +1424,7 @@ fn tab_panels(tab: Tab, st: &State) -> Vec<PanelDef> {
                 vec![c("fa.detail"), c("fa.diagram"), c("fa.animate")],
             ),
             panel("Display", vec![c("fa.color_bar")]),
+            panel("Publish", vec![c("fa.report")]),
             panel("Settings", vec![c("fa.settings")]),
             panel("Exit", vec![c("fa.finish").large()]),
         ],

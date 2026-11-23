@@ -94,6 +94,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         frames: Vec::new(),
         frame_links: Vec::new(),
         simulations: Vec::new(),
+        fa_settings: Default::default(),
         import: None,
         features: None,
         bolts: Vec::new(),

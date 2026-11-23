@@ -14,6 +14,7 @@ use super::tree::Linked;
 use crate::analysis::beam::{
     Beam, BeamMaterial, BeamSection, Dofs, Load, Mode, Model, RigidLink, Solution, Station, V3,
 };
+use crate::design::record::{Graph, ResultRow, Revision, Status};
 use crate::document::{AssemblyDocument, DocumentData, Project};
 use crate::kernel::{Point3, Real, Vector3};
 
@@ -1737,6 +1738,328 @@ impl SimResults {
     }
 }
 
+/// The safety factor to yield a report calls enough.
+const SAFE: Real = 1.5;
+
+/// A simulation's Report (spec 7.1a §3.8): its saved results as a
+/// calculation record's revision (`design::record`), kept in the document
+/// and shown by the calculations' report window: the model (beams, sections,
+/// materials, constraints, loads), the results (displacement, stresses,
+/// safety factor, reactions or the frequencies), the warnings and the
+/// diagrams along the beams. `diagrams` are the quantities drawn per beam
+/// besides displacement and the bending moments.
+pub fn report(name: &str, r: &SimResults, diagrams: &[Quantity]) -> Revision {
+    let sim = &r.inputs;
+    let inputs = serde_json::to_value(sim).unwrap_or_default();
+    let mut rev = Revision::new("Frame Analysis", inputs);
+    let modal = matches!(sim.kind, SimKind::Modal { .. });
+    rev.method = format!(
+        "{} analysis of the frame as straight Euler-Bernoulli beams on the members' centroid axes \
+         (six unknowns per node, releases condensed out of each beam, rigid links), solved {}. \
+         Stresses: Smax = N/A + |Mx|/Wx + |My|/Wy; shear as the mean over the shear area; \
+         torsion T = |Mz|/Wt.",
+        if modal { "Modal" } else { "Linear static" },
+        when_text(r.ran_at),
+    );
+    rev.note = format!("Simulation {name}");
+    let f = |v: Real| format!("{v:.4}");
+    rev.input("Simulation", "", if modal { "Modal" } else { "Static" }, "");
+    rev.input("Beam points", "", &sim.beam_points.to_string(), "");
+    rev.input(
+        "Rigid links within",
+        "",
+        &if sim.auto_links {
+            format!("{:.0}", sim.tolerance * 100.0)
+        } else {
+            "off".into()
+        },
+        "% of section size",
+    );
+    for b in &r.beams {
+        let l = b.line();
+        rev.input(
+            &format!("Beam {}", b.name),
+            "",
+            &format!(
+                "{} L {:.1} mm, A {:.1} mm², Ix {:.4e} mm⁴, Iy {:.4e} mm⁴, J {:.4e} mm⁴; {} E {:.0} MPa",
+                b.section_name,
+                l.length(),
+                b.section.area,
+                b.section.iu,
+                b.section.iv,
+                b.section.j,
+                b.material_name.as_deref().unwrap_or("material"),
+                b.material.e
+            ),
+            "",
+        );
+    }
+    let beam_name = |m: u32| {
+        r.beams
+            .iter()
+            .find(|b| b.member == m)
+            .map_or_else(|| format!("member {m}"), |b| b.name.clone())
+    };
+    let place = |a: &At| {
+        let len = r
+            .beams
+            .iter()
+            .find(|b| b.member == a.member)
+            .map_or(0.0, |b| b.line().length());
+        match a.rel {
+            Some(x) => format!("{} at {:.3} of its length", beam_name(a.member), x),
+            None => format!("{} at {:.1} mm", beam_name(a.member), a.along(len)),
+        }
+    };
+    for (i, c) in sim
+        .constraints
+        .iter()
+        .enumerate()
+        .filter(|c| !c.1.suppressed)
+    {
+        rev.input(
+            &format!("{}:{}", c.hold.label(), i + 1),
+            "",
+            &place(&c.at),
+            "",
+        );
+    }
+    for (i, l) in sim.loads.iter().enumerate().filter(|l| !l.1.suppressed) {
+        let what = match &l.kind {
+            FaLoadKind::Force { at, f: v, local } => match local {
+                Some(x) => format!(
+                    "{}: {:.1}, {:.1}, {:.1} N in the beam's axes",
+                    place(at),
+                    x[0],
+                    x[1],
+                    x[2]
+                ),
+                None => format!("{}: {:.1}, {:.1}, {:.1} N", place(at), v[0], v[1], v[2]),
+            },
+            FaLoadKind::Moment { at, m } => format!(
+                "{}: {:.1}, {:.1}, {:.1} N m",
+                place(at),
+                m[0] / 1000.0,
+                m[1] / 1000.0,
+                m[2] / 1000.0
+            ),
+            FaLoadKind::AxialMoment { at, m } => format!("{}: {:.1} N m", place(at), m / 1000.0),
+            FaLoadKind::BendingMoment { at, m, angle } => format!(
+                "{}: {:.1} N m at {:.1}°",
+                place(at),
+                m / 1000.0,
+                angle.to_degrees()
+            ),
+            FaLoadKind::Continuous {
+                member,
+                from,
+                to,
+                q,
+            } => {
+                let stretch = if *to >= Real::MAX / 2.0 {
+                    "the whole beam".to_owned()
+                } else {
+                    format!("{from:.1}..{to:.1} mm")
+                };
+                format!(
+                    "{} over {stretch}: {:.3}, {:.3}, {:.3} N/mm",
+                    beam_name(*member),
+                    q[0],
+                    q[1],
+                    q[2]
+                )
+            }
+            FaLoadKind::Gravity { g } => format!("{:.1}, {:.1}, {:.1} mm/s²", g[0], g[1], g[2]),
+        };
+        rev.input(&format!("{}:{}", l.kind.label(), i + 1), "", &what, "");
+    }
+    match r.restore() {
+        Outcome::Static(s) => {
+            let disp = largest(&s.members, |_, st| {
+                Quantity::Displacement.of(st, &st_section())
+            });
+            rev.result(ResultRow::new(
+                "Largest displacement",
+                format!("{} mm", f(disp)),
+            ));
+            let stress = largest(&s.members, |m, st| {
+                let c = s.model.lines[m.line].section;
+                st.s_max(&c).abs().max(st.s_min(&c).abs())
+            });
+            rev.result(
+                ResultRow::new("Largest normal stress", format!("{stress:.2} MPa"))
+                    .formula("Smax = N/A + |Mx|/Wx + |My|/Wy, largest over every station"),
+            );
+            // The safety factor of each beam to its own material's yield.
+            let mut worst: Option<(Real, String)> = None;
+            for m in &s.members {
+                let l = &s.model.lines[m.line];
+                let Some(y) = l.yield_strength else {
+                    continue;
+                };
+                let big = m
+                    .stations
+                    .iter()
+                    .map(|st| st.s_max(&l.section).abs().max(st.s_min(&l.section).abs()))
+                    .fold(0.0, Real::max);
+                if big > 0.0 && worst.as_ref().is_none_or(|w| y / big < w.0) {
+                    worst = Some((y / big, format!("{}: Re {y:.0} MPa / {big:.2} MPa", l.name)));
+                }
+            }
+            if let Some((n, how)) = worst {
+                let status = if n >= SAFE {
+                    Status::Ok
+                } else if n >= 1.0 {
+                    Status::Warning
+                } else {
+                    Status::Fail
+                };
+                rev.result(
+                    ResultRow::new("Safety factor to yield", format!("{n:.2} (≥ {SAFE})"))
+                        .formula(format!("n = Re / Smax = {how}"))
+                        .status(status),
+                );
+            }
+            for m in &s.members {
+                let l = &s.model.lines[m.line];
+                let big = |q: Quantity| {
+                    m.stations
+                        .iter()
+                        .map(|st| q.of(st, &l.section).abs())
+                        .fold(0.0, Real::max)
+                };
+                rev.result(ResultRow::new(
+                    format!("{}: Fz, Mx, My, Mz", l.name),
+                    format!(
+                        "{:.1} N, {:.2} N m, {:.2} N m, {:.2} N m",
+                        big(Quantity::Fz),
+                        big(Quantity::Mx),
+                        big(Quantity::My),
+                        big(Quantity::Mz)
+                    ),
+                ));
+            }
+            for ((k, _), v) in s.model.held.iter().zip(&s.solution.reactions) {
+                let label = sim.constraints.get(*k).map_or("", |c| c.hold.label());
+                rev.result(ResultRow::new(
+                    format!("Reaction {label}:{}", k + 1),
+                    format!(
+                        "F {:.1}, {:.1}, {:.1} N; M {:.2}, {:.2}, {:.2} N m",
+                        v[0],
+                        v[1],
+                        v[2],
+                        v[3] / 1000.0,
+                        v[4] / 1000.0,
+                        v[5] / 1000.0
+                    ),
+                ));
+            }
+            for (k, v) in s.model.held_skew.iter().zip(&s.solution.skew_reactions) {
+                rev.result(ResultRow::new(
+                    format!("Reaction Floating:{}", k + 1),
+                    format!("{v:.1} N along its beam axis"),
+                ));
+            }
+            // The diagrams along each beam, as pictures in the report.
+            let mut shown = vec![Quantity::Displacement, Quantity::Mx, Quantity::My];
+            for q in diagrams {
+                if !shown.contains(q) {
+                    shown.push(*q);
+                }
+            }
+            for m in s.members.iter().take(REPORT_BEAMS) {
+                let l = &s.model.lines[m.line];
+                let x: Vec<Real> = m.stations.iter().map(|st| st.s).collect();
+                for q in &shown {
+                    let y: Vec<Real> = m.stations.iter().map(|st| q.of(st, &l.section)).collect();
+                    rev.graphs.push(Graph::sampled(
+                        &format!("{}: {}", l.name, q.label()),
+                        "mm",
+                        q.unit(),
+                        &x,
+                        &y,
+                        1.0,
+                        200,
+                    ));
+                }
+            }
+            if s.members.len() > REPORT_BEAMS {
+                rev.message(
+                    format!(
+                        "Diagrams of the first {REPORT_BEAMS} of {} beams; Beam Detail shows any beam",
+                        s.members.len()
+                    ),
+                    Status::Info,
+                );
+            }
+        }
+        Outcome::Modal(m) => {
+            for (i, md) in m.modes.iter().enumerate() {
+                rev.result(ResultRow::new(
+                    format!("F{}", i + 1),
+                    format!("{:.3} Hz", md.hz),
+                ));
+            }
+            for (k, md) in m.modes.iter().enumerate().take(4) {
+                for p in m.model.pieces.iter().take(REPORT_BEAMS) {
+                    let Some(pts) = md.along.get(p.beam) else {
+                        continue;
+                    };
+                    let l = &m.model.lines[p.line];
+                    let x: Vec<Real> = pts.iter().map(|(s, _)| p.from + s).collect();
+                    let y: Vec<Real> = pts
+                        .iter()
+                        .map(|(_, d)| (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt())
+                        .collect();
+                    rev.graphs.push(Graph::sampled(
+                        &format!("F{} {:.2} Hz: {} (shape, largest 1)", k + 1, md.hz, l.name),
+                        "mm",
+                        "",
+                        &x,
+                        &y,
+                        1.0,
+                        200,
+                    ));
+                }
+            }
+        }
+    }
+    for w in &r.warnings {
+        rev.message(w.clone(), Status::Warning);
+    }
+    rev
+}
+
+/// Beams whose diagrams a report draws.
+const REPORT_BEAMS: usize = 12;
+
+/// A section of unit numbers (for the displacement, which reads none).
+fn st_section() -> BeamSection {
+    BeamSection {
+        area: 1.0,
+        iu: 1.0,
+        iv: 1.0,
+        j: 1.0,
+        wu: 1.0,
+        wv: 1.0,
+        wt: 1.0,
+        au: 1.0,
+        av: 1.0,
+    }
+}
+
+/// A time in seconds since 1970 as UTC text.
+fn when_text(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let rest = secs % 86_400;
+    format!(
+        "{} {:02}:{:02} UTC",
+        crate::document::iprops::date_of_days_pub(days),
+        rest / 3600,
+        rest % 3600 / 60
+    )
+}
+
 /// Seconds since 1970, for [`SimResults::ran_at`].
 pub fn now_seconds() -> u64 {
     std::time::SystemTime::now()
@@ -2206,6 +2529,41 @@ mod tests {
         }
         // The root carries the largest moment, 1000 N m.
         close(d[0].2.abs(), 1000.0, 1e-9, "root");
+    }
+
+    /// The Report holds the model, the results with the safety factor and
+    /// reactions, the diagrams as graphs, and the inputs it came from.
+    #[test]
+    fn a_report_of_the_saved_results() {
+        let (p, a, occ) = frame_of(&[((0.0, 0.0), (1000.0, 0.0))]);
+        let mut s = sim();
+        s.constraints.push(fixed(occ[0], 0.0));
+        s.loads.push(force(occ[0], 1000.0, [0.0, 0.0, -100.0]));
+        let r = run_static(&p, &Linked::new(), asm(&p, a), &s).unwrap();
+        let saved = SimResults::of_static(&s, &r, 1_700_000_000);
+        let rev = report("Simulation:1", &saved, &[Quantity::Fz]);
+        let row = |l: &str| rev.results.iter().find(|x| x.label.starts_with(l)).unwrap();
+        // Root stress 100 N · 1000 mm / W.
+        let w = r.model.lines[0].section.wu;
+        assert!(
+            row("Largest normal stress")
+                .value
+                .starts_with(&format!("{:.2}", 1e5 / w))
+        );
+        assert_eq!(row("Safety factor").status, Status::Ok);
+        assert!(row("Reaction Fixed:1").value.contains("100.0"));
+        // Displacement, Mx, My and the user's Fz along the one beam.
+        assert_eq!(rev.graphs.len(), 4);
+        assert!(rev.input_rows.iter().any(|i| i.label == "Force:1"));
+        assert_eq!(rev.inputs, serde_json::to_value(s.inputs()).unwrap());
+        assert!(rev.html("R").contains("Reaction Fixed:1"));
+    }
+
+    /// The reference cases' summary for the report.
+    #[test]
+    fn the_reference_summary_counts_the_cases() {
+        let t = crate::analysis::reference::summary().unwrap();
+        assert!(t.starts_with("Checked against: 15 of 15"), "{t}");
     }
 
     /// A simulation survives a save.

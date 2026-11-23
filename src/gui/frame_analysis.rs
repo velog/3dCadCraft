@@ -13,9 +13,10 @@ use crate::analysis::beam::{BeamSection, Station};
 use crate::assembly::frame_analysis::{
     At, BeamLine, BeamOverride, Converted, FaConstraint, FaLink, FaLoad, FaLoadKind, FaRelease,
     FaSettings, Hold, Outcome, Quantity, SimKind, SimResults, Simulation, Stale, StaticResult,
-    UserDiagram, convert, diagram_line, largest, modes_of, now_seconds, static_of,
+    UserDiagram, convert, diagram_line, largest, modes_of, now_seconds, report, static_of,
 };
 use crate::command::flow::{Flow, PickKind, colors};
+use crate::design::record;
 use crate::document::DocumentData;
 use crate::kernel::{Point3, Real, Vector3};
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Stroke};
@@ -73,6 +74,8 @@ pub enum FaCmd {
     Animate,
     /// Color Bar.
     ColorBar,
+    /// Report: the saved results as a calculation record.
+    Report,
     /// Finish Frame Analysis.
     Finish,
 }
@@ -768,6 +771,7 @@ impl CadCraftApp {
                 self.fa.animate = true;
                 return;
             }
+            FaCmd::Report => return self.fa_report(),
             FaCmd::ColorBar => {
                 self.fa.bar_open = true;
                 return;
@@ -2452,6 +2456,95 @@ impl CadCraftApp {
                 }
             });
         self.fa_results_tree(ui, sim, act);
+        self.fa_reports_tree(ui, sim, act);
+    }
+
+    /// Reports: the simulation's saved reports (calculation records).
+    fn fa_reports_tree(&mut self, ui: &mut egui::Ui, sim: &Simulation, act: &mut Option<TreeAct>) {
+        let owner = report_owner(&sim.name);
+        let doc = self.frame_doc();
+        let rows: Vec<(u32, String, String, usize)> = self
+            .calcs(doc)
+            .map(|c| {
+                c.records
+                    .iter()
+                    .filter(|r| {
+                        r.kind == record::FRAME_ANALYSIS
+                            && r.owners
+                                .iter()
+                                .any(|o| o.item.as_deref() == Some(owner.as_str()))
+                    })
+                    .map(|r| {
+                        (
+                            r.id,
+                            r.name.clone(),
+                            r.current().map(|v| v.date.clone()).unwrap_or_default(),
+                            r.revisions.len(),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let h = egui::CollapsingHeader::new(format!("Reports ({})", rows.len()))
+            .id_salt("fa_reports")
+            .default_open(true)
+            .show(ui, |ui| {
+                if rows.is_empty() {
+                    ui.weak("Publish › Report keeps the results as a report");
+                }
+                for (id, name, date, revs) in &rows {
+                    ui.horizontal(|ui| {
+                        super::panels::tree_icon(ui, Icon::FaReport);
+                        let r = ui.selectable_label(false, name).on_hover_text(format!(
+                            "{date}, {revs} revision(s). Click: the report"
+                        ));
+                        if r.clicked() {
+                            *act = Some(TreeAct::OpenReport(*id));
+                        }
+                    });
+                }
+            });
+        h.header_response.context_menu(|ui| {
+            if ui.button("Report").clicked() {
+                *act = Some(TreeAct::NewReport);
+                ui.close();
+            }
+        });
+    }
+
+    /// Report: the active simulation's saved results as a calculation
+    /// record of the frame's document (a new revision of its report when
+    /// there is one), in the same Undo step, and the report opens.
+    fn fa_report(&mut self) {
+        let Some(sim) = self.fa_sim().cloned() else {
+            return;
+        };
+        let Some(results) = sim.results.as_deref() else {
+            self.file_status = Some(Err("Report: Simulate first, then make the report".into()));
+            return;
+        };
+        let quantities: Vec<Quantity> = sim.diagrams.iter().map(|d| d.quantity).collect();
+        let mut rev = report(&sim.name, results, &quantities);
+        if !self.fa.stale.is_current() {
+            rev.message(
+                "The results are out of date: the assembly or the simulation changed after they were solved",
+                record::Status::Warning,
+            );
+        }
+        let rec =
+            record::CalcRecord::new(record::FRAME_ANALYSIS, &format!("{} Report", sim.name), rev)
+                .owned_by(record::Owner::item(report_owner(&sim.name)));
+        let doc = self.frame_doc();
+        self.checkpoint("Report");
+        let id = self.calc_save(doc, rec);
+        self.history.break_coalescing();
+        if let Some(id) = id {
+            self.calc_open(doc, id);
+            self.file_status = Some(Ok(format!(
+                "Report: kept in the browser's Reports of {}",
+                sim.name
+            )));
+        }
     }
 
     /// Results and Diagrams: what the saved results show.
@@ -2688,6 +2781,11 @@ impl CadCraftApp {
                     s.diagrams.remove(k);
                 }
             }),
+            TreeAct::NewReport => self.fa_report(),
+            TreeAct::OpenReport(id) => {
+                let doc = self.frame_doc();
+                self.calc_open(doc, id);
+            }
             TreeAct::Scales => {
                 self.fa.scales = self
                     .fa_sim()
@@ -3179,6 +3277,13 @@ enum TreeAct {
     DeleteLoad(usize),
     DeleteDiagram(usize),
     Scales,
+    NewReport,
+    OpenReport(u32),
+}
+
+/// The owner item of a simulation's reports.
+pub(super) fn report_owner(name: &str) -> String {
+    format!("simulation:{name}")
 }
 
 /// The model's size: its longest beam.

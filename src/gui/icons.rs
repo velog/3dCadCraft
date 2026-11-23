@@ -579,6 +579,8 @@ pub enum Icon {
     FaColorBar,
     /// Out of date (a lightning bolt).
     FaStale,
+    /// Report (a page with a diagram).
+    FaReport,
     /// Stress Analysis (a beam with a load).
     StressAnalysis,
     /// Shape Generator (an optimised bracket).
@@ -3551,6 +3553,11 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, k: &Palette) {
             p.fill(&[(5.0, 5.5), (11.0, 5.5), (11.0, 10.0), (5.0, 10.0)], ok);
             p.fill(&[(5.0, 10.0), (11.0, 10.0), (11.0, 14.5), (5.0, 14.5)], acc);
             p.rect(5.0, 1.5, 11.0, 14.5, ink);
+        }
+        FaReport => {
+            p.rect(3.0, 1.5, 13.0, 14.5, ink);
+            p.line(&[(5.0, 4.5), (11.0, 4.5)], ink);
+            p.line(&[(5.0, 11.5), (7.0, 8.0), (9.0, 10.0), (11.0, 6.5)], acc);
         }
         FaStale => {
             p.fill(&[(10.0, 1.0), (3.5, 9.0), (8.5, 9.0)], warn);

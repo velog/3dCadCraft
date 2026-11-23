@@ -171,6 +171,9 @@ pub(super) fn revision_from_inputs(
             inputs.clone(),
         ));
     }
+    if kind == record::FRAME_ANALYSIS {
+        return Err("Simulate the simulation again, then Publish › Report adds a revision".into());
+    }
     let Some(p) = planned_of(kind) else {
         return Err(format!(
             "this build cannot calculate a {} again",
@@ -287,6 +290,19 @@ impl CadCraftApp {
         rec: &CalcRecord,
     ) -> Option<serde_json::Value> {
         let stored = || rec.current().map(|r| r.inputs.clone());
+        // A Frame Analysis report reads its simulation's inputs now.
+        if rec.kind == record::FRAME_ANALYSIS {
+            let item = rec.owners.iter().find_map(|o| o.item.clone())?;
+            let a = match self.project.document(doc).map(|d| &d.data) {
+                Some(crate::document::DocumentData::Assembly(a)) => a,
+                _ => return stored(),
+            };
+            let sim = a
+                .simulations
+                .iter()
+                .find(|s| super::frame_analysis::report_owner(&s.name) == item)?;
+            return serde_json::to_value(sim.inputs()).ok();
+        }
         if doc != self.part_id {
             return stored();
         }
@@ -309,6 +325,15 @@ impl CadCraftApp {
             }
         }
         stored()
+    }
+
+    /// Opens the report window on record `id` of `doc` (its last revision).
+    pub(super) fn calc_open(&mut self, doc: DocumentId, id: u32) {
+        let n = self
+            .calcs(doc)
+            .and_then(|c| c.get(id))
+            .map_or(0, |r| r.revisions.len().saturating_sub(1));
+        self.calc.report = Some((doc, id, n));
     }
 
     /// Record `rec`'s state now.
@@ -1237,6 +1262,10 @@ impl CadCraftApp {
 /// "Checked against: …" of a calculator kind (its reference cases run once
 /// per session).
 fn checked_against(kind: &str) -> Option<String> {
+    if kind == record::FRAME_ANALYSIS {
+        static FA: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+        return FA.get_or_init(crate::analysis::reference::summary).clone();
+    }
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
     static CACHE: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();

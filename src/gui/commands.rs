@@ -624,6 +624,7 @@ const FA_RESULT: &[Place] = &[Place::Ribbon("Frame Analysis", "Result")];
 const FA_EXIT: &[Place] = &[Place::Ribbon("Frame Analysis", "Exit")];
 const FA_SETTINGS: &[Place] = &[Place::Ribbon("Frame Analysis", "Settings")];
 const FA_DISPLAY: &[Place] = &[Place::Ribbon("Frame Analysis", "Display")];
+const FA_PUBLISH: &[Place] = &[Place::Ribbon("Frame Analysis", "Publish")];
 
 /// A sketch tool: name = `Tool::label`, valid in a sketch.
 const fn t(
@@ -2671,6 +2672,8 @@ pub static COMMANDS: &[Command] = &[
         .alias(&["FDG"]),
     fa("fa.color_bar", "Color Bar", "Цветова скала", Icon::FaColorBar, FaCmd::ColorBar, FA_DISPLAY).tip("The range, steps and place of the result colours")
         .alias(&["FCB"]),
+    fa("fa.report", "Report", "Отчет", Icon::FaReport, FaCmd::Report, FA_PUBLISH).tip("Keeps the simulation's results as a report in the browser (HTML / PDF export)")
+        .alias(&["FRT"]),
     fa("fa.beam", "Beam Properties", "Свойства на гредата", Icon::FaBeam, FaCmd::Beam, FA_BEAMS).tip("Overrides the section's numbers of a beam in this simulation")
         .alias(&["FBP"]),
     fa("fa.node", "Custom Node", "Възел", Icon::FaNode, FaCmd::Node, FA_BEAMS).tip("Adds a node at a place on a beam")

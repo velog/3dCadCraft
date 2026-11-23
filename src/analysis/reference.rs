@@ -321,6 +321,36 @@ pub fn passing() -> &'static [String] {
     })
 }
 
+/// "Checked against: …" for a Frame Analysis report: how many reference
+/// cases pass and where their values come from.
+pub fn summary() -> Option<String> {
+    let all = cases().ok()?;
+    let pass = passing();
+    let mut sources: Vec<&str> = Vec::new();
+    for c in all.iter().filter(|c| pass.contains(&c.id)) {
+        let s = if c.source.starts_with("CalculiX") {
+            "CalculiX runs of the same frames"
+        } else if c.source.starts_with("Inventor") {
+            "Inventor's results for the same model"
+        } else {
+            "closed-form beam theory"
+        };
+        if !sources.contains(&s) {
+            sources.push(s);
+        }
+    }
+    let mut t = format!(
+        "Checked against: {} of {} reference cases pass ({})",
+        pass.len(),
+        all.len(),
+        sources.join("; ")
+    );
+    if !all.iter().any(|c| c.source.starts_with("Inventor")) {
+        t.push_str("; Inventor's results for the same models pending");
+    }
+    Some(t)
+}
+
 /// Result stations per beam of a static case.
 const POINTS: usize = 21;
 

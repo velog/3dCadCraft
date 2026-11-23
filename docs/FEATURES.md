@@ -1362,7 +1362,7 @@ Parting line and parting surface, cores and cavities, runner system, cooling, ch
 
 **Specification:** [spec/7.1a-frame-analysis.md](spec/7.1a-frame-analysis.md)
 
-Environments › Frame Analysis: the frames' straight members as beams, Static and Modal simulations; constraints, forces, continuous loads, moments, gravity, releases and rigid links; displacement, section forces and stresses in colour on the deformed frame, reactions, safety factor, Beam Detail diagrams, natural frequencies.
+Environments › Frame Analysis: the frames' straight members as beams, Static and Modal simulations; constraints, forces, continuous loads, moments, gravity, releases and rigid links; displacement, section forces and stresses in colour on the deformed frame, reactions, safety factor, Beam Detail diagrams, natural frequencies. 2026-11-23: results saved with each simulation and marked out of date, Frame Analysis Settings, Edit / Copy / Delete simulation with a positional representation each, Beam Properties / Materials with Customize and their folders, Exclude, Edit of loads and constraints, forces and Floating Pinned in the beam's axes, relative offsets, the place's grip, user Diagrams with Diagram Scales, Color Bar, Animate, mode shapes along the beams, the Report as a saved calculation record, reference cases (closed forms, CalculiX runs; Inventor's pending).
 
 ## 7.2 Dynamic simulation — 🟡 · L
 
