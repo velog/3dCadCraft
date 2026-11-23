@@ -630,6 +630,30 @@ impl AsmPlanned {
                         Note("No relationships are made; the copies follow their places"),
                     ],
                 ),
+                Page(
+                    "Path",
+                    &[
+                        Sel(
+                            "components",
+                            "Components",
+                            "select the components to pattern",
+                            COMPONENTS,
+                        ),
+                        Sel(
+                            "path",
+                            "Path",
+                            "select the edge the copies follow (any curve)",
+                            EDGE,
+                        ),
+                        Check("Flip", false),
+                        Num("Count", 3.0, ""),
+                        Num("Spacing", 50.0, " mm"),
+                        Radio("Orientation", &["Identical", "Follow Path"], 0),
+                        Note(
+                            "Copies at equal lengths along the edge from its start; Follow Path turns them with it",
+                        ),
+                    ],
+                ),
             ],
             Mirror => &[
                 Page(
@@ -2074,8 +2098,10 @@ impl CadCraftApp {
             if let Some(next) = defs.get(1) {
                 d.active = Some(next.0);
             }
-        } else if kind == AsmPlanned::Pattern
-            && self.asm.sel.is_empty()
+        } else if matches!(
+            kind,
+            AsmPlanned::Pattern | AsmPlanned::Copy | AsmPlanned::Mirror
+        ) && self.asm.sel.is_empty()
             && let Some(first) = defs.first()
         {
             // Members of a frame subassembly selected: they are the sources.
@@ -2146,11 +2172,12 @@ impl CadCraftApp {
         if kinds.contains(&PickKind::Body) {
             // Pattern Component: a member of a frame subassembly is picked
             // itself, not the frame (spec 6.1 §3.14).
-            if self
-                .part_planned
-                .as_ref()
-                .is_some_and(|d| d.kind == Planned::Asm(AsmPlanned::Pattern))
-                && let Some(w) = member.and_then(|(m, _)| self.pattern_member_label(m))
+            if self.part_planned.as_ref().is_some_and(|d| {
+                matches!(
+                    d.kind,
+                    Planned::Asm(AsmPlanned::Pattern | AsmPlanned::Copy | AsmPlanned::Mirror)
+                )
+            }) && let Some(w) = member.and_then(|(m, _)| self.pattern_member_label(m))
             {
                 if let Some(d) = self.part_planned.as_mut() {
                     d.pick(w);

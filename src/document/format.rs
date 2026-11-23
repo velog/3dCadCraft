@@ -209,7 +209,9 @@ pub const FORMAT_VERSION: u32 = 1;
 ///   Texture, Feature Control Frame, Datum Identifier) (2026-11-19).
 /// - 77: drawing Overlay View (`ViewKind::Overlay`: another positional
 ///   representation over an assembly view) (2026-11-19).
-pub const FORMAT_REVISION: u32 = 77;
+/// - 78: Component Pattern along a path (`pattern::Layout::Path`: copies at
+///   equal lengths along an edge, moved or turned with it) (2026-11-23).
+pub const FORMAT_REVISION: u32 = 78;
 
 const FORMAT_MAGIC: &str = "3dcadcraft";
 const MIMETYPE: &str = "application/vnd.3dcadcraft.project+zip";

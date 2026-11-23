@@ -409,11 +409,75 @@ pub fn follow(project: &mut Project, linked: &Linked, top: DocumentId) -> Result
     };
     for (_, doc) in docs {
         merge(frame::solve(project, linked, doc)?);
+        let moved = place_patterns(project, linked, doc)?;
+        merge(Solved {
+            moved,
+            ..Default::default()
+        });
     }
     if flat {
         merge(frame::solve(project, linked, top)?);
     }
     Ok(out)
+}
+
+/// Places the copies of the Pattern Components of frame assembly `doc`
+/// again from their sources (spec 6.1 §3.14): a pattern of members made from
+/// the parent follows the skeleton without the frame being solved as the
+/// active assembly. Geometry and paths are read from the parts (feature patterns
+/// are not followed here); a pattern that cannot be placed keeps its copies.
+/// Returns how many copies moved.
+pub fn place_patterns(
+    project: &mut Project,
+    linked: &Linked,
+    doc: DocumentId,
+) -> Result<usize, String> {
+    let a = asm_of(project, doc)?;
+    if a.patterns.is_empty() {
+        return Ok(0);
+    }
+    let mut placed = a.clone();
+    {
+        let snapshot = &*project;
+        let local = |r: &GeomRef| match r {
+            GeomRef::Origin {
+                occurrence: ASSEMBLY,
+                item,
+                ..
+            } => Ok(item.geom()),
+            _ => super::relation::resolve_with(snapshot, linked, a, r),
+        };
+        let path = |r: &GeomRef| {
+            let n = tree::nested(snapshot, linked, a, r.occurrence(), r.sub())?;
+            let part = tree::part_of(snapshot, linked, n.component)
+                .ok_or_else(|| format!("{} shows no part", n.name))?;
+            let pts = super::relation::path_in(part, r)?;
+            Ok(if r.sub().is_empty() {
+                pts
+            } else {
+                pts.into_iter().map(|q| n.at * q).collect()
+            })
+        };
+        let look = super::pattern::Lookup {
+            local: &local,
+            feature: &|_, _| Err("feature patterns are not followed here".into()),
+            path: &path,
+        };
+        let _ = super::pattern::place_report(&mut placed, &look);
+    }
+    let moved = placed
+        .occurrences
+        .iter()
+        .filter(|o| a.find(o.id).is_none_or(|old| old.transform != o.transform))
+        .count()
+        + a.occurrences
+            .iter()
+            .filter(|o| placed.find(o.id).is_none())
+            .count();
+    if moved > 0 {
+        *asm_mut(project, doc)? = placed;
+    }
+    Ok(moved)
 }
 
 /// A frame assembly left without members goes: its occurrence, its links and
@@ -1105,5 +1169,21 @@ mod tests {
             (copies[0] - 50.0).abs() < 1e-6 && (copies[1] - 100.0).abs() < 1e-6,
             "{copies:?}"
         );
+        // The skeleton moves in the parent: the copies follow without the
+        // frame being solved as the active assembly.
+        let copy = a.patterns[0].elements[0].occurrences[0];
+        *asm_mut(&mut p, t.doc).unwrap() = a;
+        let before = world_of(&p, t, copy);
+        let d = Vector3::new(0.0, 0.0, 40.0);
+        asm_mut(&mut p, top).unwrap().occurrences[0].transform =
+            Transform3::from_parts(d.into(), Default::default());
+        follow(&mut p, &linked, top).unwrap();
+        assert!(
+            (world_of(&p, t, copy) - (before + d)).norm() < 1e-6,
+            "{:?} -> {:?}",
+            before,
+            world_of(&p, t, copy)
+        );
+        assert_eq!(follow(&mut p, &linked, top).unwrap().moved, 0);
     }
 }

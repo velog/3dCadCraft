@@ -22,6 +22,7 @@ const ASSOCIATIVE: usize = 0;
 const RECTANGULAR: usize = 1;
 const CIRCULAR: usize = 2;
 const PLACEMENTS: usize = 3;
+const PATH: usize = 4;
 
 /// The tag of a frame member's pick in the Components selector (a member
 /// of a frame subassembly, patterned inside it: spec 6.1 §3.14).
@@ -63,6 +64,27 @@ impl CadCraftApp {
         })
     }
 
+    /// An edge's points in its occurrence's coordinates (a pattern along a
+    /// path), looked up in assembly `a` as [`Self::asm_local_in`].
+    pub(super) fn asm_path_in(
+        &self,
+        a: &AssemblyDocument,
+        r: &GeomRef,
+    ) -> Result<Vec<crate::kernel::Point3>, String> {
+        let linked = self.linked();
+        let n = crate::assembly::tree::nested(&self.project, &linked, a, r.occurrence(), r.sub())?;
+        let name = &n.name;
+        let pts = self
+            .with_part(n.component, |p| relation::path_in(p, r))
+            .ok_or_else(|| format!("{name}: its part file was not found"))?
+            .map_err(|e| format!("{name}: {e}"))?;
+        Ok(if r.sub().is_empty() {
+            pts
+        } else {
+            pts.into_iter().map(|q| n.at * q).collect()
+        })
+    }
+
     /// The feature pattern `id` of occurrence `occ`'s part (Associative).
     fn feature_instances_in(
         &self,
@@ -85,11 +107,13 @@ impl CadCraftApp {
         let snapshot = a.clone();
         let local = |r: &GeomRef| self.asm_local_in(&snapshot, r);
         let feature = |o: u32, id: &str| self.feature_instances_in(&snapshot, o, id);
+        let path = |r: &GeomRef| self.asm_path_in(&snapshot, r);
         let report = pattern::place_report(
             a,
             &Lookup {
                 local: &local,
                 feature: &feature,
+                path: &path,
             },
         );
         // The active assembly's patterns: their health for the browser.
@@ -157,7 +181,7 @@ impl CadCraftApp {
 
     /// The frame members the Components selector holds (ids of the frame
     /// assembly; empty unless the frame is a subassembly here).
-    fn pattern_members(&self, d: &PartDialog) -> Vec<u32> {
+    pub(super) fn pattern_members(&self, d: &PartDialog) -> Vec<u32> {
         if self.frame_occ().is_none() {
             return Vec::new();
         }
@@ -498,6 +522,17 @@ impl CadCraftApp {
                 angle: d.num(CIRCULAR, "Angle").unwrap_or(0.0).to_radians(),
             },
             PLACEMENTS => self.placements_of(d)?,
+            PATH => Layout::Path {
+                path: r("path").ok_or("select the path edge")?,
+                flip: d.check(PATH, "Flip"),
+                count: count(d.num(PATH, "Count")),
+                spacing: d.num(PATH, "Spacing").unwrap_or(0.0),
+                orient: if d.index(PATH, "Orientation") == 1 {
+                    pattern::PathOrient::Follow
+                } else {
+                    pattern::PathOrient::Identical
+                },
+            },
             _ => return Err("no such tab".into()),
         };
         if !matches!(layout, Layout::Feature { .. }) && layout.count() < 2 {
@@ -543,9 +578,11 @@ impl CadCraftApp {
         let snapshot = a.clone();
         let local = |r: &GeomRef| self.asm_local_in(&snapshot, r);
         let feature = |o: u32, id: &str| self.feature_instances_in(&snapshot, o, id);
+        let path = |r: &GeomRef| self.asm_path_in(&snapshot, r);
         let local = Lookup {
             local: &local,
             feature: &feature,
+            path: &path,
         };
         let done = match d.edit {
             Some(id) => match a.patterns.iter_mut().find(|p| p.id == id) {
@@ -599,9 +636,11 @@ impl CadCraftApp {
         let snapshot = a.clone();
         let local = |r: &GeomRef| self.asm_local_in(&snapshot, r);
         let feature = |o: u32, id: &str| self.feature_instances_in(&snapshot, o, id);
+        let path = |r: &GeomRef| self.asm_path_in(&snapshot, r);
         let look = Lookup {
             local: &local,
             feature: &feature,
+            path: &path,
         };
         let id = a.add_pattern(sources, down, &look)?;
         let (name, n) = a
@@ -645,9 +684,11 @@ impl CadCraftApp {
         let at = |id: u32| a.find(id).map(|o| o.transform);
         let local = |r: &GeomRef| self.asm_local_in(a, r);
         let feature = |o: u32, id: &str| self.feature_instances_in(a, o, id);
+        let path = |r: &GeomRef| self.asm_path_in(a, r);
         let look = Lookup {
             local: &local,
             feature: &feature,
+            path: &path,
         };
         let found = match &layout {
             Layout::Placements { reference, places } => {
@@ -838,6 +879,24 @@ impl CadCraftApp {
                     d.picks.entry("places").or_default().push(w);
                     d.refs.entry("places").or_default().push(g);
                 }
+            }
+            Layout::Path {
+                path,
+                flip,
+                count,
+                spacing,
+                orient,
+            } => {
+                d.set_tab(PATH);
+                take(&mut d, "path", path);
+                d.set_check(PATH, "Flip", *flip);
+                d.set_num(PATH, "Count", f64::from(*count));
+                d.set_num(PATH, "Spacing", *spacing);
+                d.set_index(
+                    PATH,
+                    "Orientation",
+                    usize::from(*orient == pattern::PathOrient::Follow),
+                );
             }
             Layout::Circular {
                 axis,

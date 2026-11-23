@@ -984,6 +984,10 @@ fn layout_fields(l: &Layout) -> Vec<(&'static str, &'static str, Unit, Real)> {
             ("count", "Count", Unit::Ul, *count as Real),
             ("angle", "Angle", Unit::Deg, *angle),
         ],
+        Layout::Path { count, spacing, .. } => vec![
+            ("count", "Count", Unit::Ul, *count as Real),
+            ("spacing", "Spacing", Unit::Mm, *spacing),
+        ],
         Layout::Feature { .. } | Layout::Placements { .. } => Vec::new(),
     }
 }
@@ -1006,6 +1010,8 @@ fn set_layout_field(l: &mut Layout, field: &str, v: Real) -> Result<(), String> 
         (Layout::Rectangular { row_spacing, .. }, "row_spacing") => *row_spacing = v,
         (Layout::Circular { count: c, .. }, "count") => *c = count()?,
         (Layout::Circular { angle, .. }, "angle") => *angle = v,
+        (Layout::Path { count: c, .. }, "count") => *c = count()?,
+        (Layout::Path { spacing, .. }, "spacing") => *spacing = v,
         _ => return Err(format!("the pattern has no {field}")),
     }
     Ok(())

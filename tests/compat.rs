@@ -4012,6 +4012,91 @@ fn pattern_placements_r75_reads() {
     assert!((c - Point3::new(0.0, 60.0, 5.0)).norm() < 1e-9, "{c}");
 }
 
+/// Revision 78: a Component Pattern along a path (spec 6.1 §3.14): a block
+/// copied twice along the plate's front top edge, turned with it.
+fn pattern_path_r78() -> Project {
+    use cadcraft3d::assembly::pattern::{Layout, Lookup, PathOrient};
+    use cadcraft3d::assembly::relation::{self, GeomRef};
+    use cadcraft3d::document::{AssemblyDocument, DocRef};
+    use cadcraft3d::kernel::Transform3;
+    let mut p = Project::new("PatternPathR78");
+    let plate_part = PartDocument::with_box("Box1", [40.0, 40.0, 5.0]).unwrap();
+    let plate = p.add_document("Plate", DocumentData::Part(plate_part.clone()));
+    let block = p.add_document(
+        "Block",
+        DocumentData::Part(PartDocument::with_box("Box1", [5.0, 5.0, 10.0]).unwrap()),
+    );
+    let mut a = AssemblyDocument::default();
+    let plate_occ = a.place(DocRef::local(plate), "Plate", Transform3::identity(), true);
+    let b = a.place(
+        DocRef::local(block),
+        "Block",
+        Transform3::translation(0.0, 0.0, 5.0),
+        false,
+    );
+    let edge = GeomRef::Edge {
+        occurrence: plate_occ,
+        sub: Vec::new(),
+        edge: EdgeRef {
+            faces: ["Box1:Front".into(), "Box1:Top".into()],
+            hint: [20.0, 0.0, 5.0],
+        },
+    };
+    let layout = Layout::Path {
+        path: edge,
+        flip: false,
+        count: 3,
+        spacing: 15.0,
+        orient: PathOrient::Follow,
+    };
+    let local = |r: &GeomRef| relation::resolve_in(&plate_part, r);
+    let path = |r: &GeomRef| relation::path_in(&plate_part, r);
+    let look = Lookup {
+        local: &local,
+        feature: &|_, _| Err("none".to_owned()),
+        path: &path,
+    };
+    a.add_pattern(vec![b], layout, &look).unwrap();
+    p.add_document("Assembly1", DocumentData::Assembly(a));
+    p
+}
+
+/// The revision 78 pattern reads back with its path and copies.
+#[test]
+fn pattern_path_r78_reads() {
+    use cadcraft3d::assembly::pattern::{Layout, PathOrient};
+    let f = root().join("r78/pattern_path_r78.3dcadcraft");
+    if !f.exists() {
+        return; // written by CADCRAFT_WRITE_COMPAT=1 with the others
+    }
+    let project = Project::load(&f).unwrap();
+    let a = project
+        .documents()
+        .iter()
+        .find_map(|d| match &d.data {
+            DocumentData::Assembly(a) => Some(a.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(a.patterns.len(), 1);
+    let p = &a.patterns[0];
+    assert!(matches!(
+        &p.layout,
+        Layout::Path {
+            count: 3,
+            orient: PathOrient::Follow,
+            ..
+        }
+    ));
+    assert_eq!(p.elements.len(), 2);
+    let source = a.find(p.sources[0]).unwrap().transform * Point3::origin();
+    let far = a.find(p.elements[1].occurrences[0]).unwrap().transform * Point3::origin();
+    assert!(
+        ((far - source).norm() - 30.0).abs() < 1e-6,
+        "{far} {source}"
+    );
+}
+
 /// Revision 76: the three symbols of machined part drawings.
 fn drawing_r76_project() -> Project {
     use cadcraft3d::drawing::AnnotationKind;
@@ -4856,6 +4941,11 @@ fn old_files_still_open() {
         if !f.exists() {
             std::fs::create_dir_all(f.parent().unwrap()).unwrap();
             drawing_r77_project().save(&f).unwrap();
+        }
+        let f = root().join("r78/pattern_path_r78.3dcadcraft");
+        if !f.exists() {
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            pattern_path_r78().save(&f).unwrap();
         }
         let f = root().join("r74/simplify_r74.3dcadcraft");
         if !f.exists() {

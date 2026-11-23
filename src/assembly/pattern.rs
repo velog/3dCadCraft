@@ -94,6 +94,26 @@ pub enum Layout {
         /// Angle between neighbouring elements (radians).
         angle: Real,
     },
+    /// Copies along a curve (our extension, spec 6.1 §3.14; Inventor's part
+    /// patterns follow a path, its assembly pattern does not): element k + 1
+    /// stands `k · spacing` further along the edge, measured along it from
+    /// its start (its end when flipped), moved as the curve's point moves and,
+    /// with [`PathOrient::Follow`], turned as its tangent turns (the sources'
+    /// offset from the curve kept in the moving frame).
+    Path {
+        /// The edge the copies follow (any curve).
+        path: GeomRef,
+        /// Walks the edge from its end.
+        #[serde(default)]
+        flip: bool,
+        /// Elements including the sources (≥ 1).
+        count: u32,
+        /// Distance between neighbouring elements along the curve (mm).
+        spacing: Real,
+        /// Moved only, or turned with the curve.
+        #[serde(default)]
+        orient: PathOrient,
+    },
     /// Copies at picked places (our extension, spec 3.7a): element k + 2
     /// stands on `places[k]` as the sources stand on `reference`.
     Placements {
@@ -102,6 +122,16 @@ pub enum Layout {
         /// The new places, in the order picked.
         places: Vec<Anchor>,
     },
+}
+
+/// How the copies of a [`Layout::Path`] stand.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PathOrient {
+    /// Moved along the curve, turned not at all.
+    #[default]
+    Identical,
+    /// Turned as the curve's tangent turns (Inventor's Direction to Path).
+    Follow,
 }
 
 /// A place a pattern copies components to (spec 3.7a §2): a plane, a point
@@ -337,7 +367,7 @@ impl Layout {
                 row,
                 ..
             } => column_count.max(&1) * if row.is_some() { *row_count.max(&1) } else { 1 },
-            Layout::Circular { count, .. } => *count.max(&1),
+            Layout::Circular { count, .. } | Layout::Path { count, .. } => *count.max(&1),
             Layout::Placements { places, .. } => places.len() as u32 + 1,
             // Known only from the part.
             Layout::Feature { .. } => 0,
@@ -351,6 +381,7 @@ impl Layout {
                 std::iter::once(column).chain(row.as_ref()).collect()
             }
             Layout::Circular { axis, .. } => vec![axis],
+            Layout::Path { path, .. } => vec![path],
             Layout::Placements { reference, places } => reference
                 .refs()
                 .into_iter()
@@ -368,6 +399,7 @@ impl Layout {
                 std::iter::once(column).chain(row.as_mut()).collect()
             }
             Layout::Circular { axis, .. } => vec![axis],
+            Layout::Path { path, .. } => vec![path],
             Layout::Placements { reference, places } => reference
                 .refs_mut()
                 .into_iter()
@@ -388,20 +420,114 @@ pub struct Lookup<'a> {
     /// The instances (element index from 2, motion in part coordinates)
     /// of feature pattern `id` in the part of occurrence `occurrence`.
     pub feature: &'a dyn Fn(u32, &str) -> Instances,
+    /// An edge's points from its start to its end, in its part (a
+    /// [`Layout::Path`]).
+    pub path: &'a dyn Fn(&GeomRef) -> Result<Vec<Point3>, String>,
 }
 
 fn no_features(_: u32, _: &str) -> Result<Vec<(u32, Transform3)>, String> {
     Err("feature patterns cannot be read here".into())
 }
 
+fn no_paths(_: &GeomRef) -> Result<Vec<Point3>, String> {
+    Err("paths cannot be read here".into())
+}
+
 impl<'a> Lookup<'a> {
-    /// Geometry only (no feature patterns).
+    /// Geometry only (no feature patterns, no paths).
     pub fn geometry(local: &'a dyn Fn(&GeomRef) -> Result<Geom, String>) -> Self {
         Self {
             local,
             feature: &no_features,
+            path: &no_paths,
         }
     }
+}
+
+/// The motions of a path layout's elements 2..: `pts` the curve in assembly
+/// coordinates from its start, copy k at `k · spacing` along it.
+pub fn path_motions(
+    pts: &[Point3],
+    count: u32,
+    spacing: Real,
+    orient: PathOrient,
+) -> Result<Vec<(u32, Transform3)>, String> {
+    // Arc lengths at the points; repeated points left out.
+    let mut p: Vec<Point3> = Vec::with_capacity(pts.len());
+    for q in pts {
+        if p.last().is_none_or(|l: &Point3| (q - l).norm() > 1e-9) {
+            p.push(*q);
+        }
+    }
+    if p.len() < 2 {
+        return Err("the path has no length".into());
+    }
+    let mut s = vec![0.0];
+    for w in p.windows(2) {
+        let last = s.last().copied().unwrap_or(0.0);
+        s.push(last + (w[1] - w[0]).norm());
+    }
+    let total = s.last().copied().unwrap_or(0.0);
+    if spacing <= 0.0 {
+        return Err("the spacing must be more than 0".into());
+    }
+    let need = spacing * (count.max(1) - 1) as Real;
+    if need > total * (1.0 + 1e-9) + 1e-9 {
+        return Err(format!(
+            "{} elements {spacing:.2} mm apart need {need:.2} mm; the path is {total:.2} mm long",
+            count.max(1)
+        ));
+    }
+    // Each segment's direction, and the turn taking the first segment's
+    // direction to each later one's (parallel transport: the turns between
+    // neighbouring segments chained, so the curve does not twist the copies).
+    let dirs: Vec<Vector3> = p.windows(2).map(|w| (w[1] - w[0]).normalize()).collect();
+    let mut turns = vec![na_identity()];
+    for w in dirs.windows(2) {
+        let step = nalgebra::UnitQuaternion::rotation_between(&w[0], &w[1]).unwrap_or_else(|| {
+            nalgebra::UnitQuaternion::from_scaled_axis(any_normal(&w[0]) * std::f64::consts::PI)
+        });
+        let last = turns.last().copied().unwrap_or_else(na_identity);
+        turns.push(step * last);
+    }
+    let at = |d: Real| -> (Point3, usize) {
+        let k = s.partition_point(|&x| x <= d).clamp(1, p.len() - 1) - 1;
+        let len = s[k + 1] - s[k];
+        let t = if len > 0.0 { (d - s[k]) / len } else { 0.0 };
+        (p[k] + (p[k + 1] - p[k]) * t.clamp(0.0, 1.0), k)
+    };
+    let start = p[0];
+    let mut out = Vec::new();
+    for k in 1..count.max(1) {
+        let (q, seg) = at(k as Real * spacing);
+        let m = match orient {
+            PathOrient::Identical => {
+                Transform3::translation(q.x - start.x, q.y - start.y, q.z - start.z)
+            }
+            PathOrient::Follow => {
+                let r = turns[seg.min(turns.len() - 1)];
+                Transform3::translation(q.x, q.y, q.z)
+                    * Transform3::from_parts(nalgebra::Translation3::identity(), r)
+                    * Transform3::translation(-start.x, -start.y, -start.z)
+            }
+        };
+        out.push((k + 1, m));
+    }
+    Ok(out)
+}
+
+fn na_identity() -> nalgebra::UnitQuaternion<Real> {
+    nalgebra::UnitQuaternion::identity()
+}
+
+/// A unit vector square to `d`.
+fn any_normal(d: &Vector3) -> Vector3 {
+    let a = if d.x.abs() < 0.9 {
+        Vector3::x()
+    } else {
+        Vector3::y()
+    };
+    d.cross(&a).normalize()
 }
 
 /// A reference in assembly coordinates: `local` gives it in its part, `at`
@@ -523,6 +649,26 @@ pub fn motions(
                     out.push((index, Transform3::translation(v.x, v.y, v.z)));
                 }
             }
+        }
+        Layout::Path {
+            path,
+            flip,
+            count,
+            spacing,
+            orient,
+        } => {
+            let mut pts = (look.path)(path)?;
+            if path.occurrence() != ASSEMBLY {
+                let t =
+                    at(path.occurrence()).ok_or("the component of the path no longer exists")?;
+                for q in &mut pts {
+                    *q = t * *q;
+                }
+            }
+            if *flip {
+                pts.reverse();
+            }
+            out = path_motions(&pts, *count, *spacing, *orient)?;
         }
         Layout::Circular {
             axis,
@@ -847,6 +993,58 @@ pub fn place_report(asm: &mut AssemblyDocument, look: &Lookup) -> Vec<(u32, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Spec 6.1 §3.14: copies along a curve at equal arc lengths; Identical
+    /// moves them only, Follow turns them with the tangent (the offset from
+    /// the curve kept in the moving frame).
+    #[test]
+    fn path_copies_stand_at_equal_lengths_and_follow_the_tangent() {
+        // A quarter circle of radius 100 about the origin in XY, from (100, 0).
+        let n = 90;
+        let pts: Vec<Point3> = (0..=n)
+            .map(|k| {
+                let a = std::f64::consts::FRAC_PI_2 * k as Real / n as Real;
+                Point3::new(100.0 * a.cos(), 100.0 * a.sin(), 0.0)
+            })
+            .collect();
+        let length: Real = pts.windows(2).map(|w| (w[1] - w[0]).norm()).sum();
+        let spacing = length / 2.0;
+        let m = path_motions(&pts, 3, spacing, PathOrient::Identical).unwrap();
+        assert_eq!(m.iter().map(|x| x.0).collect::<Vec<_>>(), vec![2, 3]);
+        // The last copy at the curve's end, not turned.
+        let end = m[1].1 * Point3::new(100.0, 0.0, 0.0);
+        assert!(
+            (end - Point3::new(0.0, 100.0, 0.0)).norm() < 1e-6,
+            "{end:?}"
+        );
+        assert!(m[1].1.rotation.angle() < 1e-12);
+        // Follow: turned by 90° about Z at the end; a point 10 mm outside the
+        // curve stays 10 mm outside.
+        let f = path_motions(&pts, 3, spacing, PathOrient::Follow).unwrap();
+        let out = f[1].1 * Point3::new(110.0, 0.0, 0.0);
+        assert!((out - Point3::new(0.0, 110.0, 0.0)).norm() < 0.2, "{out:?}");
+        let half = f[0].1 * Point3::new(110.0, 0.0, 0.0);
+        let r = half.coords.norm();
+        assert!((r - 110.0).abs() < 0.2, "{half:?}");
+        // Too many copies for the curve: refused.
+        assert!(path_motions(&pts, 4, spacing, PathOrient::Identical).is_err());
+        assert!(path_motions(&pts, 2, 0.0, PathOrient::Identical).is_err());
+        // Saved and read back.
+        let l = Layout::Path {
+            path: GeomRef::Origin {
+                occurrence: ASSEMBLY,
+                sub: Vec::new(),
+                item: OriginItem::XAxis,
+            },
+            flip: true,
+            count: 3,
+            spacing: 12.5,
+            orient: PathOrient::Follow,
+        };
+        let back: Layout = serde_json::from_str(&serde_json::to_string(&l).unwrap()).unwrap();
+        assert_eq!(back, l);
+        assert_eq!(l.count(), 3);
+    }
     use crate::assembly::relation::OriginItem;
     use crate::document::{DocRef, DocumentId};
     use std::sync::OnceLock;
@@ -990,6 +1188,7 @@ mod tests {
         let look = Lookup {
             local: &local,
             feature: &feature,
+            path: &no_paths,
         };
         let layout = Layout::Feature {
             occurrence: plate,

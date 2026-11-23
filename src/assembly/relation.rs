@@ -737,6 +737,23 @@ pub fn resolve_in(part: &crate::part::PartDocument, r: &GeomRef) -> Result<Geom,
     }
 }
 
+/// The points of edge `r` of `part` from its start to its end (part
+/// coordinates), for a pattern along a path; other references are refused.
+pub fn path_in(part: &crate::part::PartDocument, r: &GeomRef) -> Result<Vec<Point3>, String> {
+    let GeomRef::Edge { edge, .. } = r else {
+        return Err("the path must be an edge".into());
+    };
+    let body = &part.body;
+    let e = crate::part::draft::edge_of(body, edge).ok_or_else(|| {
+        format!(
+            "the edge between {} and {} no longer exists",
+            edge.faces[0], edge.faces[1]
+        )
+    })?;
+    body.sample_edge(e, &crate::kernel::TessellationOptions::default())
+        .map_err(|e| e.to_string())
+}
+
 /// The geometry `r` names in `body` (part coordinates; faces and edges).
 pub fn resolve_local(body: &BRep, r: &GeomRef) -> Result<Geom, String> {
     match r {

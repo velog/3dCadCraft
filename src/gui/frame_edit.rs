@@ -24,6 +24,10 @@ pub(super) enum FrameCmd {
     Retype(u32, usize, frame::CornerType),
     EditMembers(Vec<u32>),
     Orient(Vec<u32>, OrientEdit),
+    /// Selects every occurrence of a pattern in the frame (sources and copies).
+    SelectPattern(Vec<u32>),
+    /// Deletes a pattern of the frame assembly with its copies.
+    DeletePattern(u32),
 }
 
 /// A change of members' placement from their Position menu (spec 6.1 §3.9).
@@ -97,7 +101,66 @@ impl CadCraftApp {
             .flat_map(|f| &f.caps)
             .filter_map(|c| a.find(c.occurrence).map(|o| (c.occurrence, o.name.clone())))
             .collect();
+        // The frame's own Pattern Components, listed in the parent too
+        // (spec 6.1 §3.14): name, every occurrence, element count.
+        let patterns: Vec<(u32, String, Vec<u32>, usize)> = if self.frame_occ().is_some() {
+            a.patterns
+                .iter()
+                .map(|p| {
+                    let ids = p
+                        .sources
+                        .iter()
+                        .chain(p.elements.iter().flat_map(|e| e.occurrences.iter()))
+                        .copied()
+                        .collect();
+                    (p.id, p.name.clone(), ids, p.elements.len() + 1)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        // Copies and mirrors of members made from the parent (spec 6.1
+        // §3.14): occurrences of the frame that are no member, cap, skeleton
+        // reference or pattern copy.
+        let others: Vec<(u32, String)> = if self.frame_occ().is_some() {
+            let taken: Vec<u32> = a
+                .frames
+                .iter()
+                .flat_map(|f| {
+                    f.members
+                        .iter()
+                        .map(|m| m.occurrence)
+                        .chain(f.caps.iter().map(|c| c.occurrence))
+                })
+                .collect();
+            a.occurrences
+                .iter()
+                .filter(|o| {
+                    o.visible || o.bom != Some(crate::document::iprops::BomStructure::Reference)
+                })
+                .filter(|o| !taken.contains(&o.id) && !a.is_element(o.id))
+                .map(|o| (o.id, o.name.clone()))
+                .collect()
+        } else {
+            Vec::new()
+        };
         let selected = self.frame_selected();
+        let sub_selected: Vec<u32> = match self.frame_occ() {
+            Some(f) => self
+                .asm
+                .sub
+                .iter()
+                .filter_map(|s| match s {
+                    super::asm_select::AsmSub::Part { occurrence, sub }
+                        if *occurrence == f && sub.len() == 1 =>
+                    {
+                        Some(sub[0])
+                    }
+                    _ => None,
+                })
+                .collect(),
+            None => Vec::new(),
+        };
         let holder = self
             .frame_occ()
             .and_then(|f| self.assembly()?.find(f).map(|o| o.name.clone()));
@@ -252,6 +315,39 @@ impl CadCraftApp {
                             }
                         });
                     }
+                    for (id, name) in &others {
+                        ui.horizontal(|ui| {
+                            super::panels::tree_icon(ui, Icon::Part);
+                            let r = ui
+                                .selectable_label(sub_selected.contains(id), name)
+                                .on_hover_text("A copy in the frame assembly (not a member)");
+                            if r.clicked() {
+                                cmds.push(FrameCmd::SelectPattern(vec![*id]));
+                            }
+                            if r.hovered() {
+                                self.frame_tree_hover(*id);
+                            }
+                        });
+                    }
+                    for (pid, pname, ids, n) in &patterns {
+                        ui.horizontal(|ui| {
+                            super::panels::tree_icon(ui, Icon::AsmPattern);
+                            let on =
+                                !ids.is_empty() && ids.iter().all(|i| sub_selected.contains(i));
+                            let r = ui
+                                .selectable_label(on, pname)
+                                .on_hover_text(format!("{n} elements of frame members"));
+                            if r.clicked() {
+                                cmds.push(FrameCmd::SelectPattern(ids.clone()));
+                            }
+                            r.context_menu(|ui| {
+                                if ui.button("Delete").clicked() {
+                                    cmds.push(FrameCmd::DeletePattern(*pid));
+                                    ui.close();
+                                }
+                            });
+                        });
+                    }
                     let own: Vec<&(u32, usize, String, Vec<u32>)> =
                         rows.iter().filter(|r| r.0 == fid).collect();
                     if own.is_empty() {
@@ -359,6 +455,28 @@ impl CadCraftApp {
             FrameCmd::EditCap(c) => self.edit_cap_start(c),
             FrameCmd::EditMembers(ids) => self.edit_members_start(&ids),
             FrameCmd::Orient(ids, e) => self.frame_orient(&ids, e),
+            FrameCmd::SelectPattern(ids) => {
+                self.frame_set_selected(ids);
+                self.cons.selected = None;
+            }
+            FrameCmd::DeletePattern(id) => {
+                let doc = self.frame_doc();
+                let mut trial = self.project.clone();
+                let gone = match trial.document_mut(doc).map(|d| &mut d.data) {
+                    Some(DocumentData::Assembly(a)) => a.remove_pattern(id),
+                    _ => None,
+                };
+                match gone {
+                    Some(p) => {
+                        self.frame_commit("Delete Component Pattern", trial);
+                        self.asm.sub.clear();
+                        self.file_status = Some(Ok(format!("{}: deleted with its copies", p.name)));
+                    }
+                    None => {
+                        self.file_status = Some(Err("Delete: the pattern no longer exists".into()))
+                    }
+                }
+            }
             FrameCmd::Retype(f, i, k) => {
                 let linked = self.frame_linked();
                 let mut trial = self.project.clone();

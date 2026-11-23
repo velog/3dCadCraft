@@ -133,6 +133,7 @@ impl CadCraftApp {
         };
         d.picks_of("components")
             .iter()
+            .filter(|w| !w.ends_with(super::asm_pattern::MEMBER_TAG))
             .filter_map(|w| {
                 let name = w.split(" · ").next().unwrap_or(w);
                 a.occurrences.iter().find(|o| o.name == name).map(|o| o.id)
@@ -147,9 +148,52 @@ impl CadCraftApp {
             self.file_status = Some(Ok("Copy: every component is excluded".into()));
             return true;
         };
+        let members = self.pattern_members(d);
+        if !members.is_empty() {
+            return self.copy_members_run("Copy", &ids, move |p, doc| {
+                crate::assembly::copy::copy_components(p, doc, &members, &o)
+            });
+        }
         self.copy_run("Copy", d, move |p, asm| {
             crate::assembly::copy::copy_components(p, asm, &ids, &o)
         })
+    }
+
+    /// Copy / Mirror of frame members picked in the parent (spec 6.1
+    /// §3.14): the copies are made in the frame assembly, one Undo step;
+    /// nothing changes on an error.
+    fn copy_members_run(
+        &mut self,
+        label: &str,
+        others: &[u32],
+        f: impl FnOnce(
+            &mut crate::document::Project,
+            crate::document::DocumentId,
+        ) -> Result<crate::assembly::copy::CopyResult, String>,
+    ) -> bool {
+        if !others.is_empty() {
+            self.file_status = Some(Err(format!(
+                "{label}: frame members are copied apart from other components"
+            )));
+            return false;
+        }
+        let mut trial = self.project.clone();
+        match f(&mut trial, self.frame_doc()) {
+            Ok(r) => {
+                self.frame_commit(label, trial);
+                self.frame_set_selected(r.occurrences.iter().map(|x| x.1).collect());
+                let n = r.occurrences.len();
+                self.file_status = Some(Ok(format!(
+                    "{label}: {n} {} of frame members placed in the frame",
+                    if n == 1 { "copy" } else { "copies" }
+                )));
+                true
+            }
+            Err(e) => {
+                self.file_status = Some(Err(format!("{label}: {e}")));
+                false
+            }
+        }
     }
 
     /// Mirror Components' OK. Returns whether the panel can close.
@@ -166,6 +210,18 @@ impl CadCraftApp {
             self.file_status = Some(Ok("Mirror: every component is excluded".into()));
             return true;
         };
+        let members = self.pattern_members(d);
+        if !members.is_empty() {
+            // The plane in the frame assembly's coordinates.
+            let inv = self.frame_place().inverse();
+            let plane = crate::assembly::copy::MirrorPlane {
+                point: inv * plane.point,
+                normal: inv * plane.normal,
+            };
+            return self.copy_members_run("Mirror", &ids, move |p, doc| {
+                crate::assembly::copy::mirror_components(p, doc, &members, plane, &o)
+            });
+        }
         self.copy_run("Mirror", d, move |p, asm| {
             crate::assembly::copy::mirror_components(p, asm, &ids, plane, &o)
         })

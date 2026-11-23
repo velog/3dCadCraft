@@ -578,6 +578,15 @@ impl CadCraftApp {
         };
         let mut frame_id = existing;
         let mut occs = Vec::new();
+        // The status names every set's section (spec 6.1 §3.14).
+        let mut sizes: Vec<(String, usize)> = Vec::new();
+        for (lines, _, opts) in &sets {
+            let s = format!("{} {}", opts.family, opts.size);
+            match sizes.iter_mut().find(|x| x.0 == s) {
+                Some(x) => x.1 += lines.len(),
+                None => sizes.push((s, lines.len())),
+            }
+        }
         // Several sets, or members joining a frame: the corners once all
         // are in (between the new members and the frame's).
         let many = sets.len() > 1 || existing.is_some();
@@ -606,12 +615,20 @@ impl CadCraftApp {
         } else {
             String::new()
         };
-        let msg = format!(
-            "Insert Frame: {} member(s) of {} {}{overlaps}",
-            occs.len(),
-            o.family,
-            o.size
-        );
+        let msg = if sizes.len() == 1 {
+            format!(
+                "Insert Frame: {} member(s) of {}{overlaps}",
+                occs.len(),
+                sizes[0].0
+            )
+        } else {
+            let parts: Vec<String> = sizes.iter().map(|(s, n)| format!("{n} of {s}")).collect();
+            format!(
+                "Insert Frame: {} member(s): {}{overlaps}",
+                occs.len(),
+                parts.join(", ")
+            )
+        };
         // File Naming Defaults (Application Options › Assembly).
         let rows = match trial.document(doc).map(|x| &x.data) {
             Some(crate::document::DocumentData::Assembly(a)) => {

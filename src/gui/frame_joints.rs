@@ -333,6 +333,9 @@ impl CadCraftApp {
         {
             self.project = *b;
             self.scene_dirty = true;
+            // The title's `*` caught the preview: look again at once (the
+            // history did not change, so the dirty check would wait 30 s).
+            self.dirty_cache.0 = f64::NEG_INFINITY;
         }
     }
 
@@ -379,6 +382,7 @@ impl CadCraftApp {
             if let Some(b) = e.before {
                 self.project = *b;
                 self.scene_dirty = true;
+                self.dirty_cache.0 = f64::NEG_INFINITY;
             }
             return;
         }

@@ -2932,6 +2932,9 @@ impl PartDialog {
             {
                 super::gear_key::bearing_list_ui(self, ui);
             }
+            // Edit Frame Members changes placed members: no sets there.
+            Button("+ Add Set") if !self.members.list.is_empty() => {}
+            Note(t) if t.starts_with("+ Add Set") && !self.members.list.is_empty() => {}
             Note(t) => {
                 plabel(ui, "");
                 ui.label(RichText::new(t).weak().italics());

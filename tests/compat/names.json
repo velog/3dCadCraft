@@ -2023,5 +2023,13 @@
     "Face1:Flange1.4:top",
     "Face1:base:bottom",
     "Face1:base:top"
+  ],
+  "r78/pattern_path_r78.3dcadcraft": [
+    "Box1:Back",
+    "Box1:Bottom",
+    "Box1:Front",
+    "Box1:Left",
+    "Box1:Right",
+    "Box1:Top"
   ]
 }
