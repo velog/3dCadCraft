@@ -2506,10 +2506,11 @@ impl CadCraftApp {
         };
         if self.asm.drag.is_none() {
             let pre = self.select.prehighlight;
-            // Smart Drop lights what it would land on, never a whole component (rule 19).
-            let hover = hit
-                .map(|(h, _)| h.occurrence)
-                .filter(|_| pre && !sub_mode && self.asm.tool != Some(AsmTool::SmartDrop));
+            // Smart Drop lights what it would land on, never a whole component (rule 19);
+            // nor does Constrain (it takes faces, edges and points: `constrain_view`).
+            let hover = hit.map(|(h, _)| h.occurrence).filter(|_| {
+                pre && !sub_mode && !constraining && self.asm.tool != Some(AsmTool::SmartDrop)
+            });
             self.asm.hover = self.frame_hover(hover);
             self.asm.sub_hover = sub_hit.clone().filter(|s| pre && self.frame_sub_takes(s));
         }

@@ -180,6 +180,7 @@ mod work_panel;
 use eframe::egui::{self, Color32, Key, PointerButton, RichText, Sense};
 
 use crate::command::History;
+use crate::command::depth;
 use crate::document::{DocumentData, DocumentId, Project, SaveOptions};
 use crate::kernel::{Point3, Real, TessellationOptions};
 use crate::part::PartSketch;
@@ -394,6 +395,91 @@ struct SelectOther {
     items: Vec<select::SelItem>,
     /// The current one.
     index: usize,
+}
+
+/// The Select Other control at `at` ("2 / 3  Face ...", arrows either side of it) and
+/// its keys (Left / Right, Up / Down, Shift + wheel): the step it asks for and whether its
+/// name was clicked (take the candidate). Shared by parts and assemblies.
+pub(super) fn select_other_chip(
+    ctx: &egui::Context,
+    rect: egui::Rect,
+    at: egui::Pos2,
+    index: usize,
+    n: usize,
+    label: &str,
+) -> (i32, bool) {
+    let pos = egui::pos2(
+        (at.x + 14.0).min(rect.right() - 260.0),
+        (at.y - 40.0).max(rect.top() + 4.0),
+    );
+    let mut step = 0i32;
+    let mut accept = false;
+    egui::Area::new(egui::Id::new("select_other"))
+        .fixed_pos(pos)
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style())
+                .inner_margin(3.0)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        if theme::glyph(ui, theme::Glyph::Left)
+                            .on_hover_text("Previous (Left)")
+                            .clicked()
+                        {
+                            step = -1;
+                        }
+                        if theme::glyph(ui, theme::Glyph::Right)
+                            .on_hover_text("Next (Right)")
+                            .clicked()
+                        {
+                            step = 1;
+                        }
+                        if ui
+                            .selectable_label(true, format!("{} / {n}  {label}", index + 1))
+                            .on_hover_text("Click to select it")
+                            .clicked()
+                        {
+                            accept = true;
+                        }
+                    });
+                });
+        });
+    let keys = select_other_keys(ctx);
+    if keys != 0 {
+        step = keys;
+    }
+    (step, accept)
+}
+
+/// The step Select Other's keys ask for this frame: Left / Up back, Right / Down on,
+/// Shift + wheel either way (egui turns it into a sideways scroll); 0 while a text field
+/// takes the keys (a focused button does not: a click on a panel's option leaves it focused).
+pub(super) fn select_other_keys(ctx: &egui::Context) -> i32 {
+    if ctx.text_edit_focused() {
+        return 0;
+    }
+    ctx.input(|i| {
+        let back = i.key_pressed(Key::ArrowLeft) || i.key_pressed(Key::ArrowUp);
+        let on = i.key_pressed(Key::ArrowRight) || i.key_pressed(Key::ArrowDown);
+        let d: egui::Vec2 = i
+            .events
+            .iter()
+            .filter_map(|e| match e {
+                egui::Event::MouseWheel { delta, .. } => Some(*delta),
+                _ => None,
+            })
+            .fold(egui::Vec2::ZERO, |a, b| a + b);
+        let wheel = if d.y != 0.0 { d.y } else { d.x };
+        if back {
+            -1
+        } else if on {
+            1
+        } else if i.modifiers.shift && wheel != 0.0 {
+            if wheel > 0.0 { -1 } else { 1 }
+        } else {
+            0
+        }
+    })
 }
 
 /// Picking data of the body, built once per body (a part after Booleans
@@ -1224,6 +1310,8 @@ struct CadCraftApp {
     /// A click the next frame sees (Select Other's name in a command).
     inject_click: Option<egui::Pos2>,
     rest: Option<(egui::Pos2, f64)>,
+    /// A click was made where the cursor rests: Select Other waits until it moves.
+    rest_clicked: bool,
     /// The model edge selected in the view and where the click was.
     edge_sel: Option<(crate::kernel::EdgeId, egui::Pos2)>,
     /// Select Priority, the user filter, box mode and prehighlight (Quick
@@ -1609,6 +1697,7 @@ impl CadCraftApp {
             inject_click: None,
             select_other: None,
             rest: None,
+            rest_clicked: false,
             edge_cache: std::cell::RefCell::new(None),
             edge_hover_memo: std::cell::RefCell::new(None),
             visible_memo: Default::default(),
@@ -3398,69 +3487,7 @@ impl CadCraftApp {
         };
         let n = so.items.len();
         let label = self.item_label(&so.items[so.index]);
-        let pos = egui::pos2(
-            (so.at.x + 14.0).min(rect.right() - 260.0),
-            (so.at.y - 40.0).max(rect.top() + 4.0),
-        );
-        let mut step = 0i32;
-        let mut accept = false;
-        egui::Area::new(egui::Id::new("select_other"))
-            .fixed_pos(pos)
-            .order(egui::Order::Foreground)
-            .show(ui.ctx(), |ui| {
-                egui::Frame::popup(ui.style())
-                    .inner_margin(3.0)
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            if theme::glyph(ui, theme::Glyph::Left)
-                                .on_hover_text("Previous (Left)")
-                                .clicked()
-                            {
-                                step = -1;
-                            }
-                            if theme::glyph(ui, theme::Glyph::Right)
-                                .on_hover_text("Next (Right)")
-                                .clicked()
-                            {
-                                step = 1;
-                            }
-                            if ui
-                                .selectable_label(true, format!("{} / {n}  {label}", so.index + 1))
-                                .on_hover_text("Click to select it")
-                                .clicked()
-                            {
-                                accept = true;
-                            }
-                        });
-                    });
-            });
-        let (left, right) = ui.input(|i| {
-            (
-                i.key_pressed(Key::ArrowLeft) || i.key_pressed(Key::ArrowUp),
-                i.key_pressed(Key::ArrowRight) || i.key_pressed(Key::ArrowDown),
-            )
-        });
-        if left {
-            step = -1;
-        }
-        if right {
-            step = 1;
-        }
-        // Shift + wheel cycles too (egui turns it into a sideways scroll).
-        let (shift, wheel) = ui.input(|i| {
-            let d: egui::Vec2 = i
-                .events
-                .iter()
-                .filter_map(|e| match e {
-                    egui::Event::MouseWheel { delta, .. } => Some(*delta),
-                    _ => None,
-                })
-                .fold(egui::Vec2::ZERO, |a, b| a + b);
-            (i.modifiers.shift, if d.y != 0.0 { d.y } else { d.x })
-        });
-        if shift && wheel != 0.0 {
-            step = if wheel > 0.0 { -1 } else { 1 };
-        }
+        let (step, accept) = select_other_chip(ui.ctx(), rect, so.at, so.index, n, &label);
         if step != 0
             && let Some(so) = &mut self.select_other
         {
@@ -6248,7 +6275,10 @@ impl CadCraftApp {
     fn build_overlay(&self) -> SceneGeometry {
         if self.is_assembly() && !self.is_drawing() {
             let _t = frame_trace::span("assembly overlay");
-            return self.asm_hover_overlay();
+            let mut g = self.asm_hover_overlay();
+            // Constrain's picks and hover, depth-tested.
+            self.add_cons_faces(&mut g);
+            return g;
         }
         let mut g = SceneGeometry::default();
         if self.is_drawing() || self.sm.flat {
@@ -6831,15 +6861,21 @@ impl CadCraftApp {
         // its candidates are what the active selector takes.
         let in_command = !idle && !picking && self.select_other_serves_command();
         if std::mem::take(&mut self.other_clear) {
+            // The rest stays: the click was made there (`rest_clicked`).
             self.select_other = None;
-            self.rest = None;
         }
         self.other_in_command = in_command;
+        // A menu or popup open over the view: the control would cover its rows.
+        let popup = egui::Popup::is_any_open(ui.ctx()) || self.sel_menu.is_some();
+        if popup {
+            self.select_other = None;
+        }
         if idle || in_command {
             match (pointer, self.rest) {
-                (Some(p), Some((at, _))) if p.distance(at) <= 3.0 => {}
+                (Some(p), Some((at, _))) if p.distance(at) <= depth::REST_PX => {}
                 (Some(p), _) => {
                     self.rest = Some((p, now));
+                    self.rest_clicked = false;
                     // Leaving the control's neighbourhood closes it.
                     if self
                         .select_other
@@ -6864,11 +6900,18 @@ impl CadCraftApp {
                     }
                 }
             }
+            // It opens after a still rest (not where a click was just made), or at
+            // once on an arrow key (what lies behind, without waiting).
+            let key = if pointer.is_some() && !popup && self.select_other.is_none() {
+                select_other_keys(ui.ctx())
+            } else {
+                0
+            };
             if self.select_other.is_none()
-                && self.sel_menu.is_none()
+                && !popup
                 && let (Some(p), Some((at, since))) = (pointer, self.rest)
-                && p.distance(at) <= 3.0
-                && now - since > 0.7
+                && p.distance(at) <= depth::REST_PX
+                && (key != 0 || depth::may_open(now - since, self.rest_clicked, popup))
                 && self.dragging.is_none()
             {
                 let items = if in_command {
@@ -6877,11 +6920,15 @@ impl CadCraftApp {
                     self.sel_candidates(p, rect)
                 };
                 if items.len() > 1 {
+                    // The key's own step is taken by the control this frame.
                     self.select_other = Some(SelectOther {
                         at: p,
                         items,
                         index: 0,
                     });
+                } else {
+                    // Nothing behind: do not ask again until the cursor moves.
+                    self.rest_clicked = true;
                 }
             }
             if self.select_other.is_some() {
@@ -6906,10 +6953,17 @@ impl CadCraftApp {
                         self.idle_select(Some(cur), at, false, false);
                     }
                 }
-            } else if pointer.is_some() && self.rest.is_some_and(|(_, s)| now - s < 0.8) {
+            } else if pointer.is_some()
+                && !self.rest_clicked
+                && self
+                    .rest
+                    .is_some_and(|(_, s)| now - s < depth::REST_SECONDS + 0.1)
+            {
                 // Wake up once the rest time has passed.
                 ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_millis(750));
+                    .request_repaint_after(std::time::Duration::from_secs_f64(
+                        depth::REST_SECONDS + 0.05,
+                    ));
             }
         } else {
             self.select_other = None;
@@ -6923,6 +6977,8 @@ impl CadCraftApp {
             } else {
                 self.select_other = None;
             }
+            // The click took what it showed: no Select Other under the still cursor.
+            self.rest_clicked = true;
             if self.prim_draft.is_some() {
                 self.primitive_click(p, rect);
             } else if self.target_pick.is_some() {

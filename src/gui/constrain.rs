@@ -161,6 +161,26 @@ pub(super) struct ConstrainUi {
     snap_dots: Vec<Pos2>,
     /// Relationship glyphs and free motions in the view.
     pub glyphs: super::asm_relations::RelGlyphs,
+    /// Select Other while Constrain is open: what lies behind the nearest
+    /// item under the resting cursor.
+    other: Option<AsmOther>,
+    /// Where and since when the cursor rests.
+    rest: Option<(Pos2, f64)>,
+    /// A pick was made where the cursor rests (Select Other waits until it moves).
+    rest_clicked: bool,
+    /// The faces the scene's overlay lights for the open Constrain (picks and
+    /// hover, with their colours), to see when it must be built again.
+    scene_faces: Vec<(GeomRef, [u8; 3], bool)>,
+}
+
+/// Select Other of an assembly pick: where the cursor rested, the candidates
+/// (the default pick, then the faces along the ray nearest first, then the
+/// edges near the cursor, hidden ones too), the current one.
+#[derive(Clone, Debug)]
+struct AsmOther {
+    at: Pos2,
+    items: Vec<GeomRef>,
+    index: usize,
 }
 
 /// `a` as Assemble solves it: the target stays and the moving component is free to go,
@@ -187,6 +207,63 @@ pub(super) struct PickPart {
     pub sub: Vec<u32>,
     pub component: DocRef,
     pub place: Transform3,
+}
+
+/// The nearest face under the cursor, for the edge tests (`command::depth`).
+#[derive(Clone, Debug)]
+struct Front {
+    top: u32,
+    sub: Vec<u32>,
+    name: Option<String>,
+    t: Real,
+}
+
+/// Whether two picks name the same item (a face by its name, whatever point it was hit at).
+fn same_item(a: &GeomRef, b: &GeomRef) -> bool {
+    match (a, b) {
+        (
+            GeomRef::Face {
+                occurrence: o1,
+                sub: s1,
+                name: n1,
+                ..
+            },
+            GeomRef::Face {
+                occurrence: o2,
+                sub: s2,
+                name: n2,
+                ..
+            },
+        ) => o1 == o2 && s1 == s2 && n1 == n2,
+        _ => a == b,
+    }
+}
+
+/// The colours of Constrain's first and second selections.
+const CONS_FIRST: Color32 = Color32::from_rgb(80, 160, 255);
+const CONS_SECOND: Color32 = Color32::from_rgb(200, 110, 255);
+
+/// Pixels of depth an edge may lie behind another component's face and still show.
+const FRONT_SLACK_PX: Real = 2.0;
+
+/// Whether an edge (or its vertex) of `part` with faces `faces`, at distance `t` along the
+/// eye ray, shows past the face under the cursor.
+fn front_shows(
+    front: &Option<Front>,
+    part: &PickPart,
+    faces: &[String; 2],
+    t: Real,
+    world_per_px: Real,
+    size: Real,
+) -> bool {
+    use crate::command::depth;
+    let hit = front.as_ref().map(|f| depth::FrontHit {
+        t: f.t,
+        bounds: f.top == part.top
+            && f.sub == part.sub
+            && f.name.as_ref().is_some_and(|n| faces.contains(n)),
+    });
+    depth::shows_past(t, hit, depth::slack(world_per_px, FRONT_SLACK_PX, size))
 }
 
 impl CadCraftApp {
@@ -691,6 +768,8 @@ impl CadCraftApp {
         let face = self.part_hit_in(&parts, pos, rect);
         let (o, dir) = self.camera.ray(pos, rect)?;
         let dir = dir.try_normalize(1e-12)?;
+        let front = self.front_of(&face);
+        let px = self.world_per_px(pos, rect);
         let mut best: Option<(f32, GeomRef)> = None;
         for part in &parts {
             let Some(edges) = self.asm_edges(part.component) else {
@@ -713,14 +792,13 @@ impl CadCraftApp {
                     }
                     // Hidden behind a face nearer the eye? The edge's point
                     // nearest the eye ray (the screen parameter mapped onto
-                    // the segment is millimetres off under perspective), and
-                    // a depth margin that grows with the distance: a face
-                    // the edge bounds is hit a few pixels away from it.
+                    // the segment is millimetres off under perspective). The
+                    // face the edge bounds never hides it (a few pixels off
+                    // the edge it is hit in front of it); any other face does
+                    // past a pixel or two (`command::depth`).
                     let at = super::closest_on_segment_pub(&p, &q, &o, &dir);
                     let t_edge = (at - o).dot(&dir);
-                    let size = (q - p).norm().max(1.0);
-                    let margin = (1e-3 * size.max(10.0)).max(0.02 * t_edge.abs());
-                    if face.as_ref().is_some_and(|h| h.2 + margin < t_edge) {
+                    if !front_shows(&front, part, &r.faces, t_edge, px(t_edge), (q - p).norm()) {
                         continue;
                     }
                     best = Some((
@@ -759,6 +837,8 @@ impl CadCraftApp {
         let face = self.part_hit_in(&parts, pos, rect);
         let (o, dir) = self.camera.ray(pos, rect)?;
         let dir = dir.try_normalize(1e-12)?;
+        let front = self.front_of(&face);
+        let px = self.world_per_px(pos, rect);
         let mut best: Option<(f32, &PickPart, EdgeRef, bool, Point3)> = None;
         let lists: Vec<_> = parts
             .iter()
@@ -780,7 +860,8 @@ impl CadCraftApp {
                         continue;
                     }
                     let t = (w - o).dot(&dir);
-                    if face.as_ref().is_some_and(|h| h.2 + 0.02 * t.abs() < t) {
+                    let size = (p1 - p0).norm();
+                    if !front_shows(&front, part, &r.faces, t, px(t), size) {
                         continue;
                     }
                     best = Some((d, *part, r.clone(), end, q));
@@ -801,6 +882,34 @@ impl CadCraftApp {
             };
             self.asm_local_geom(&g).is_ok().then_some(g)
         })
+    }
+
+    /// The nearest face under the cursor as the edge tests see it: its
+    /// component (top occurrence, path), its name and its distance.
+    fn front_of(&self, face: &Option<(PickPart, crate::kernel::FaceId, Real)>) -> Option<Front> {
+        let (part, f, t) = face.as_ref()?;
+        Some(Front {
+            top: part.top,
+            sub: part.sub.clone(),
+            name: self.face_name(part, *f),
+            t: *t,
+        })
+    }
+
+    /// Millimetres a pixel at distance `t` along the eye ray through `pos`.
+    pub(super) fn world_per_px(&self, pos: Pos2, rect: Rect) -> impl Fn(Real) -> Real {
+        let a = self.camera.ray(pos, rect);
+        let b = self.camera.ray(pos + egui::vec2(1.0, 0.0), rect);
+        move |t: Real| match (a, b) {
+            (Some((o1, d1)), Some((o2, d2))) => {
+                let (Some(d1), Some(d2)) = (d1.try_normalize(1e-12), d2.try_normalize(1e-12))
+                else {
+                    return 0.0;
+                };
+                ((o2 + d2 * t) - (o1 + d1 * t)).norm()
+            }
+            _ => 0.0,
+        }
     }
 
     /// Every part faces and edges can be picked on: the shown, pickable
@@ -1078,6 +1187,19 @@ impl CadCraftApp {
                 .or_else(|| self.asm_work_under(p, rect, true)),
             None => None,
         };
+        // Rule 19: what the selection does not take is never lit (Insert: a
+        // circular edge near the cursor, not the face under it).
+        if let (Some(p), Some(h)) = (pointer, self.cons.hover.clone())
+            && !joint
+            && !self.cons_takes(&h)
+        {
+            self.cons.hover = self
+                .geom_under_with(p, rect, &|pts| pts.len() > 2, false)
+                .filter(|g| self.cons_takes(g));
+        }
+        // Select Other: a still rest (or an arrow key) offers what lies behind.
+        let picked = self.cons_select_other(painter.ctx(), rect, pointer, joint);
+        let clicked = clicked || picked;
         // The face held by Shift, and the snaps offered on it.
         if let Some((part, f)) = self.cons.locked.clone()
             && let Some(name) = self.face_name(&part, f)
@@ -1095,25 +1217,281 @@ impl CadCraftApp {
         }
         if clicked && let Some(g) = self.cons.hover.clone() {
             self.constrain_pick(g);
+            self.cons.other = None;
+            self.cons.rest_clicked = true;
         }
         let (a, b) = match &self.cons.draft {
             Some(d) => (d.a.clone(), d.b.clone()),
             None => (None, None),
         };
         let joint = self.cons.draft.as_ref().is_some_and(|d| d.kind.is_joint());
+        // Faces are lit in the scene's overlay, depth-tested: drawn flat over the
+        // view, a face of a plate below showed through the plates above it.
+        let faces = self.cons_scene_faces();
+        if faces != self.cons.scene_faces {
+            self.cons.scene_faces = faces;
+            self.overlay_dirty = true;
+            painter.ctx().request_repaint();
+        }
         for (g, col) in [
-            (a, Color32::from_rgb(80, 160, 255)),
-            (b, Color32::from_rgb(200, 110, 255)),
+            (a, CONS_FIRST),
+            (b, CONS_SECOND),
             (self.cons.hover.clone(), crate::gui::theme::hover_edge()),
         ] {
             if let Some(g) = g {
-                self.draw_geom(painter, rect, &g, col);
+                if !matches!(g, GeomRef::Face { .. }) {
+                    self.draw_geom(painter, rect, &g, col);
+                }
                 if joint {
                     self.draw_joint_origin(painter, rect, &g);
                 }
             }
         }
         clicked
+    }
+
+    /// The faces the open Constrain lights: its two selections (seen through
+    /// what lies in front of them) and the hover (seen through too when Select
+    /// Other stepped behind the nearest item).
+    fn cons_scene_faces(&self) -> Vec<(GeomRef, [u8; 3], bool)> {
+        let Some(d) = &self.cons.draft else {
+            return Vec::new();
+        };
+        let rgb = |c: Color32| [c.r(), c.g(), c.b()];
+        let behind = self.cons.other.as_ref().is_some_and(|o| o.index > 0);
+        [
+            // The selections show where they are hidden too.
+            (d.a.clone(), rgb(CONS_FIRST), true),
+            (d.b.clone(), rgb(CONS_SECOND), true),
+            // The prehighlight in the face colour the part's view uses.
+            (
+                self.cons.hover.clone(),
+                rgb(crate::gui::theme::canvas().hover_face),
+                behind,
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(g, c, t)| Some((g.filter(|g| matches!(g, GeomRef::Face { .. }))?, c, t)))
+        .collect()
+    }
+
+    /// Adds the faces [`Self::cons_scene_faces`] lists to the view's overlay,
+    /// just outside the model, so the depth test hides what lies behind
+    /// another face.
+    pub(super) fn add_cons_faces(&self, g: &mut super::renderer::SceneGeometry) {
+        let opts = crate::kernel::TessellationOptions::default();
+        for (geom, [r, gr, b], through) in &self.cons.scene_faces {
+            let GeomRef::Face { name, .. } = geom else {
+                continue;
+            };
+            let Some((component, t)) = self.geom_part(geom) else {
+                continue;
+            };
+            let eps = self
+                .asm_mesh(component)
+                .and_then(|m| m.bbox)
+                .map_or(1e-3, |(lo, hi)| ((hi - lo).norm() * 2e-4).max(1e-4));
+            let color = super::theme::scene_rgb(Color32::from_rgb(*r, *gr, *b));
+            self.with_part(component, |p| {
+                for (f, face) in p.body.faces() {
+                    if face.name.as_deref() != Some(name.as_str()) {
+                        continue;
+                    }
+                    let Ok(m) = p.body.face_mesh(f, &opts) else {
+                        continue;
+                    };
+                    let normals: Vec<_> = m.normals.iter().map(|n| t * n).collect();
+                    let pos: Vec<Point3> = m
+                        .positions
+                        .iter()
+                        .zip(&normals)
+                        .map(|(q, n)| t * q + n * eps)
+                        .collect();
+                    g.add_mesh(&pos, &normals, &m.triangles, color);
+                    // A selection, or a face behind the nearest one: seen through
+                    // what is in front of it, from either side (its back is not the
+                    // red of a fault).
+                    if *through {
+                        let [x, y, z] = color;
+                        g.add_mesh_through(&pos, &normals, &m.triangles, [x, y, z, 0.45]);
+                        let back: Vec<Point3> = m
+                            .positions
+                            .iter()
+                            .zip(&normals)
+                            .map(|(q, n)| t * q - n * eps)
+                            .collect();
+                        let flipped: Vec<_> = normals.iter().map(|n| -n).collect();
+                        let tris: Vec<[u32; 3]> =
+                            m.triangles.iter().map(|k| [k[0], k[2], k[1]]).collect();
+                        g.add_mesh(&back, &flipped, &tris, color);
+                    }
+                }
+            });
+        }
+    }
+
+    /// Whether the open Constrain's active selection takes `g` (rule 19).
+    fn cons_takes(&self, g: &GeomRef) -> bool {
+        let Some(d) = &self.cons.draft else {
+            return false;
+        };
+        // Assemble's first pick decides the type; joints take origins.
+        if d.kind.is_joint() || (d.assemble && d.active == 0) {
+            return true;
+        }
+        let Ok(x) = self.asm_local_geom(g) else {
+            return false;
+        };
+        if d.active == 2 {
+            return matches!(x, Geom::Plane { .. });
+        }
+        relation::accepts(d.kind, &x)
+    }
+
+    /// Select Other while Constrain is open (as in a part, `command::depth`):
+    /// after a still rest of the cursor, or at once on an arrow key, the
+    /// control steps through the default pick, the faces behind it along the
+    /// ray and the edges near the cursor; the current one is the hover. Never
+    /// over an open menu, never again under the cursor that just picked.
+    /// Returns whether the control's name was clicked (pick the candidate).
+    fn cons_select_other(
+        &mut self,
+        ctx: &egui::Context,
+        rect: Rect,
+        pointer: Option<Pos2>,
+        joint: bool,
+    ) -> bool {
+        use crate::command::depth;
+        let now = ctx.input(|i| i.time);
+        let popup = egui::Popup::is_any_open(ctx);
+        if popup || joint || self.view_moving {
+            self.cons.other = None;
+            return false;
+        }
+        if let Some(p) = pointer {
+            match self.cons.rest {
+                Some((at, _)) if p.distance(at) <= depth::REST_PX => {}
+                _ => {
+                    self.cons.rest = Some((p, now));
+                    self.cons.rest_clicked = false;
+                    if self
+                        .cons
+                        .other
+                        .as_ref()
+                        .is_some_and(|o| o.at.distance(p) > 60.0)
+                    {
+                        self.cons.other = None;
+                    }
+                }
+            }
+        }
+        if self.cons.other.is_none()
+            && let (Some(p), Some((at, since))) = (pointer, self.cons.rest)
+            && p.distance(at) <= depth::REST_PX
+        {
+            let key = super::select_other_keys(ctx);
+            if key != 0 || depth::may_open(now - since, self.cons.rest_clicked, popup) {
+                let items = self.cons_candidates(p, rect);
+                if items.len() > 1 {
+                    self.cons.other = Some(AsmOther {
+                        at: p,
+                        items,
+                        index: 0,
+                    });
+                } else {
+                    // Nothing behind: not asked again until the cursor moves.
+                    self.cons.rest_clicked = true;
+                }
+            } else if !self.cons.rest_clicked && now - since < depth::REST_SECONDS + 0.1 {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(
+                    depth::REST_SECONDS + 0.05,
+                ));
+            }
+        }
+        let Some(o) = self.cons.other.clone() else {
+            return false;
+        };
+        let n = o.items.len();
+        let label = self.geom_label(&o.items[o.index]);
+        let (step, accept) = super::select_other_chip(ctx, rect, o.at, o.index, n, &label);
+        let index = depth::stepped(o.index, n, step);
+        if let Some(x) = self.cons.other.as_mut() {
+            x.index = index;
+        }
+        self.cons.hover = o.items.get(index).cloned();
+        accept
+    }
+
+    /// What Select Other offers at `pos` while Constrain is open, the
+    /// default pick first: the faces along the eye ray nearest first, then
+    /// the edges within the pick radius (nearest on the screen first, hidden
+    /// ones too); only what the active selection takes, each once.
+    fn cons_candidates(&self, pos: Pos2, rect: Rect) -> Vec<GeomRef> {
+        let mut all: Vec<GeomRef> = self.cons.hover.iter().cloned().collect();
+        let Some((o, dir)) = self.camera.ray(pos, rect) else {
+            return all;
+        };
+        let Some(dir) = dir.try_normalize(1e-12) else {
+            return all;
+        };
+        let parts = self.pick_parts();
+        let mut hits: Vec<((usize, String), Real)> = Vec::new();
+        for (k, part) in parts.iter().enumerate() {
+            let Some(mesh) = self.asm_mesh(part.component) else {
+                continue;
+            };
+            let inv = part.place.inverse();
+            for (f, t) in mesh.hits(&(inv * o), &(inv * dir)) {
+                if let Some(name) = self.face_name(part, f) {
+                    hits.push(((k, name), t));
+                }
+            }
+        }
+        for ((k, name), t) in crate::command::depth::along_ray(hits) {
+            let part = &parts[k];
+            let local = part.place.inverse() * (o + dir * t);
+            all.push(GeomRef::Face {
+                sub: part.sub.clone(),
+                occurrence: part.top,
+                name,
+                hint: [local.x, local.y, local.z],
+            });
+        }
+        let mut edges: Vec<(f32, GeomRef)> = Vec::new();
+        for part in &parts {
+            let Some(list) = self.asm_edges(part.component) else {
+                continue;
+            };
+            for (r, pts) in list.iter() {
+                let d = pts
+                    .windows(2)
+                    .filter_map(|w| {
+                        let sp = self.camera.project(&(part.place * w[0]), rect)?;
+                        let sq = self.camera.project(&(part.place * w[1]), rect)?;
+                        Some(seg_dist(pos, sp, sq).0)
+                    })
+                    .fold(f32::INFINITY, f32::min);
+                if d <= PICK_PX {
+                    edges.push((
+                        d,
+                        GeomRef::Edge {
+                            sub: part.sub.clone(),
+                            occurrence: part.top,
+                            edge: r.clone(),
+                        },
+                    ));
+                }
+            }
+        }
+        edges.sort_by(|a, b| a.0.total_cmp(&b.0));
+        all.extend(edges.into_iter().map(|(_, g)| g));
+        let mut out: Vec<GeomRef> = Vec::new();
+        for g in all {
+            if !out.iter().any(|x| same_item(x, &g)) && self.cons_takes(&g) {
+                out.push(g);
+            }
+        }
+        out
     }
 
     /// The persistent name of face `f` of a part.

@@ -267,14 +267,32 @@ impl PickMesh {
 
     /// The nearest face the ray `o + t·d` (t > 0, part coordinates) hits.
     pub fn hit(&self, o: &Point3, d: &Vector3) -> Option<(FaceId, Real)> {
+        let mut best: Option<(FaceId, Real)> = None;
+        self.each_hit(o, d, |f, t| {
+            if best.is_none_or(|b| t < b.1) {
+                best = Some((f, t));
+            }
+        });
+        best
+    }
+
+    /// Every face the ray `o + t·d` (t > 0) passes through, with each crossing's `t`
+    /// (unsorted, a face once per triangle it crosses): what lies behind the nearest
+    /// face, for Select Other.
+    pub fn hits(&self, o: &Point3, d: &Vector3) -> Vec<(FaceId, Real)> {
+        let mut out = Vec::new();
+        self.each_hit(o, d, |f, t| out.push((f, t)));
+        out
+    }
+
+    fn each_hit(&self, o: &Point3, d: &Vector3, mut found: impl FnMut(FaceId, Real)) {
         // A ray that misses the box misses every triangle: a hover over a board of 625
         // parts tested all 250 000 triangles every frame (spec 0.20 §3.6).
         if let Some((lo, hi)) = self.bbox
             && !ray_meets_box(o, d, &lo, &hi)
         {
-            return None;
+            return;
         }
-        let mut best: Option<(FaceId, Real)> = None;
         for (f, [a, b, c]) in &self.tris {
             // Möller–Trumbore.
             let (e1, e2) = (b - a, c - a);
@@ -295,11 +313,10 @@ impl PickMesh {
                 continue;
             }
             let t = e2.dot(&q) * inv;
-            if t > 0.0 && best.is_none_or(|b| t < b.1) {
-                best = Some((*f, t));
+            if t > 0.0 {
+                found(*f, t);
             }
         }
-        best
     }
 }
 
@@ -472,6 +489,28 @@ mod tests {
         let m = PickMesh::of(&PartDocument::with_box("Box1", [20.0, 10.0, 5.0]).unwrap());
         assert!(m.hit(&Point3::new(5.0, 5.0, 50.0), &down).is_some());
         assert!(m.hit(&Point3::new(25.0, 5.0, 50.0), &down).is_none());
+    }
+
+    #[test]
+    fn every_face_along_the_ray_in_depth_order() {
+        // A box seen from above: the top first, then the bottom behind it (Select Other).
+        let part = PartDocument::with_box("Box1", [20.0, 10.0, 5.0]).unwrap();
+        let m = PickMesh::of(&part);
+        let down = Vector3::new(0.0, 0.0, -1.0);
+        let o = Point3::new(5.0, 3.0, 50.0);
+        let name = |f: FaceId| part.body.face(f).and_then(|x| x.name.clone());
+        let hits = m
+            .hits(&o, &down)
+            .into_iter()
+            .filter_map(|(f, t)| Some((name(f)?, t)));
+        let order = crate::command::depth::along_ray(hits);
+        let names: Vec<_> = order.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["Box1:Top", "Box1:Bottom"], "{order:?}");
+        assert!((order[0].1 - 45.0).abs() < 1e-9 && (order[1].1 - 50.0).abs() < 1e-9);
+        // The nearest hit is the first of them.
+        let (f, t) = m.hit(&o, &down).unwrap();
+        assert_eq!(name(f).as_deref(), Some("Box1:Top"));
+        assert!((t - 45.0).abs() < 1e-9);
     }
 
     fn project() -> (Project, DocumentId, DocumentId) {

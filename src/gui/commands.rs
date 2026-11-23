@@ -1780,7 +1780,7 @@ pub static COMMANDS: &[Command] = &[
         .todo("0.6"),
     c("tools.customize", "Customize", "Персонализиране", Icon::Customize)
         .run(Action::App(AppCmd::Customize))
-        .alias(&["CUS"])
+        .alias(&["TCS"])
         .at(&[T_OPTIONS])
         .tip("Your own aliases and shortcuts for every command (Keyboard)")
         .spec("0.15-context-menus-shortcuts.md"),
@@ -1908,7 +1908,7 @@ pub static COMMANDS: &[Command] = &[
         .tip("Show or hide the UCS triads and their planes")
         .spec("2.10-work-features.md"),
     c("view.cog", "Center of Gravity", "Център на тежестта", Icon::CenterOfGravity)
-        .alias(&["COG"])
+        .alias(&["GRV"])
         .run(Action::Material(MatCmd::CenterOfGravity))
         .at(&[V_VIS])
         .env(Envs::MODELS)
@@ -2011,14 +2011,14 @@ pub static COMMANDS: &[Command] = &[
     c("asm.contact_solver", "Contact Solver", "Контактен решател", Icon::ContactSolver)
         .inv("Activate Contact Solver")
         .run(Action::App(AppCmd::ContactSolver))
-        .alias(&["CSO"])
+        .alias(&["SOC"])
         .at(&[A_MOTION])
         .env(ASSEMBLY)
         .tip("On: components in contact stop each other when dragged or driven")
         .spec("3.1b-motion-contact.md"),
     c("asm.contact_sets", "Contact Sets", "Контактни групи", Icon::ContactSets)
         .run(Action::App(AppCmd::Motion(super::motion::MotionTab::Contact)))
-        .alias(&["CST"])
+        .alias(&["STC"])
         .at(&[A_MOTION])
         .env(ASSEMBLY)
         .tip("Which components stop each other: sets of the selected components, or all")
@@ -2382,7 +2382,7 @@ pub static COMMANDS: &[Command] = &[
         .alias(&["PFL"])
         .at(&[A_COMPONENT]),
     ap("asm.change_size", "Change Size", "Смяна на размера", Icon::ChangeSize, Ap::ChangeSize)
-        .alias(&["CSZ"])
+        .alias(&["SZ"])
         .at(&[A_COMPONENT]),
     ap("asm.place_imported", "Place Imported CAD Files", "Поставяне на чужд CAD файл", Icon::PlaceImported, Ap::PlaceImported)
         .short("Imported CAD")
@@ -2392,7 +2392,7 @@ pub static COMMANDS: &[Command] = &[
         .at(&[A_COMPONENT]),
     ap("asm.create", "Create", "Създаване на компонент", Icon::AsmCreate, Ap::Create)
         .inv("Create In-Place Component")
-        .alias(&["CRC"])
+        .alias(&["NC"])
         .at(&[A_COMPONENT]),
     ap("asm.replace", "Replace", "Замяна на компонент", Icon::AsmReplace, Ap::Replace)
         .inv("Replace Component")
@@ -2409,7 +2409,7 @@ pub static COMMANDS: &[Command] = &[
         .at(&[A_PATTERN]),
     ap("asm.copy", "Copy", "Копиране на компоненти", Icon::AsmCopy, Ap::Copy)
         .inv("Copy Components")
-        .alias(&["CPC"])
+        .alias(&["DPC"])
         .at(&[A_PATTERN]),
     c("asm.assemble", "Assemble", "Сглобяване", Icon::AsmAssemble)
         .run(Action::AsmAssemble)
@@ -2505,7 +2505,7 @@ pub static COMMANDS: &[Command] = &[
         .at(&[A_PRODUCTIVITY]),
     ap("asm.substitutes", "Create Derived Substitutes", "Производни заместители", Icon::Substitutes, Ap::DerivedSubstitutes)
         .short("Substitutes")
-        .alias(&["CDS"])
+        .alias(&["DSU"])
         .at(&[A_PRODUCTIVITY]),
     ap("asm.simplify", "Simplify", "Опростяване", Icon::Simplify, Ap::Simplify)
         .alias(&["SIM"])
@@ -2516,7 +2516,7 @@ pub static COMMANDS: &[Command] = &[
         .at(&[I_INTERFERENCE]),
     ap("manage.create_iassembly", "Create Assembly Family", "Създаване на фамилия сборки", Icon::CreateAssemblyFamily, Ap::CreateAssemblyFamily)
         .inv("Create iAssembly")
-        .alias(&["CAF"])
+        .alias(&["AFC"])
         .at(&[G_AUTHOR]),
     c("view.dof", "Degrees of Freedom", "Степени на свобода", Icon::DofGlyph)
         .short("DOF")
@@ -2532,7 +2532,7 @@ pub static COMMANDS: &[Command] = &[
         .alias(&["BC"])
         .at(&[X_FASTEN]),
     ap("design.clevis_pin", "Clevis Pin", "Щифт с глава", Icon::ClevisPin, Ap::ClevisPin)
-        .alias(&["CVP"])
+        .alias(&["PCV"])
         .at(&[X_FASTEN]),
     ap("design.secure_pin", "Secure Pin", "Шплинт", Icon::SecurePin, Ap::SecurePin)
         .alias(&["SCP"])
@@ -2622,7 +2622,7 @@ pub static COMMANDS: &[Command] = &[
         .alias(&["LCM"])
         .at(&[X_POWER]),
     ap("design.cyl_cam", "Cylindrical Cam", "Цилиндрична гърбица", Icon::CylCam, Ap::CylindricalCam)
-        .alias(&["CCM"])
+        .alias(&["YCM"])
         .at(&[X_POWER]),
     ap("design.involute_splines", "Involute Splines", "Еволвентни шлицове", Icon::InvSpline, Ap::InvoluteSplines)
         .alias(&["ISP"])
@@ -2635,7 +2635,7 @@ pub static COMMANDS: &[Command] = &[
         .at(&[X_POWER]),
     ap("design.compression_spring", "Compression Spring", "Натискова пружина", Icon::CompSpring, Ap::CompressionSpring)
         .short("Compression")
-        .alias(&["CSP"])
+        .alias(&["SPC"])
         .at(&[X_SPRING]),
     ap("design.extension_spring", "Extension Spring", "Опънна пружина", Icon::ExtSpring, Ap::ExtensionSpring)
         .short("Extension")
@@ -2702,7 +2702,7 @@ pub static COMMANDS: &[Command] = &[
         .env(ASSEMBLY)
         .todo("6.5"),
     c("env.cable_harness", "Cable & Harness", "Кабели и снопове", Icon::CableHarness)
-        .alias(&["CAH"])
+        .alias(&["HRN"])
         .at(&[A_ENV])
         .env(ASSEMBLY)
         .todo("6.6"),
@@ -3601,6 +3601,8 @@ mod tests {
             ("D", Env::Sketch),
             ("O", Env::Sketch),
             ("X", Env::Sketch),
+            // Constrain, as in Inventor (the sketch's C is Circle).
+            ("C", Env::Assembly),
         ] {
             let m = alias_match(letter, env);
             assert!(m.exact.is_some(), "{letter} in {env:?}");
