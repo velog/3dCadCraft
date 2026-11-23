@@ -2207,7 +2207,12 @@ impl CadCraftApp {
             .any(|k| matches!(k, PickKind::Edge | PickKind::StraightEdge));
         // An axis selector also takes a round face (its axis).
         let axis = kinds.contains(&PickKind::Axis);
-        let g = match self.geom_under_pub(p, rect) {
+        // Rule 19: what the selector does not take is never picked — no
+        // faces for an edge / axis selector (a cylinder stands for its axis),
+        // only straight edges for one that takes no curves.
+        let (faces_too, straight_only) = geom_filter(kinds);
+        let straight = |pts: &[crate::kernel::Point3]| !straight_only || pts.len() == 2;
+        let g = match self.geom_under_with(p, rect, &straight, faces_too) {
             Some(g @ GeomRef::Face { .. }) if face => g,
             Some(g @ GeomRef::Face { .. })
                 if axis
@@ -2219,6 +2224,8 @@ impl CadCraftApp {
                 g
             }
             Some(g @ GeomRef::Edge { .. }) if edge => g,
+            // A planar face under an axis selector: not taken, no message.
+            Some(GeomRef::Face { .. }) if axis && !face => return,
             other => {
                 if let (Some(d), Some(s)) = (&self.part_planned, other) {
                     let what = self.geom_label(&s);
@@ -2354,9 +2361,30 @@ impl CadCraftApp {
     }
 }
 
+/// What a planned selector's view click looks for (rule 19): whether faces
+/// are taken at all (a face selector, or an axis selector's round face), and
+/// whether only straight edges are.
+pub(super) fn geom_filter(kinds: &[PickKind]) -> (bool, bool) {
+    let faces = kinds
+        .iter()
+        .any(|k| matches!(k, PickKind::Face | PickKind::PlanarFace | PickKind::Axis));
+    let straight_only = kinds.contains(&PickKind::StraightEdge) && !kinds.contains(&PickKind::Edge);
+    (faces, straight_only)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Rule 19: a direction selector (straight edges, axes) takes no planar
+    /// face and no curve; a face selector takes faces; an edge selector curves.
+    #[test]
+    fn view_clicks_look_only_for_what_the_selector_takes() {
+        assert_eq!(geom_filter(LINE), (true, true));
+        assert_eq!(geom_filter(&[PickKind::StraightEdge]), (false, true));
+        assert_eq!(geom_filter(EDGE), (false, false));
+        assert_eq!(geom_filter(PLANE), (true, false));
+    }
     use crate::gui::commands::COMMANDS;
     use crate::gui::ribbon::Action;
 

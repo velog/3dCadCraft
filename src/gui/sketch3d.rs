@@ -526,6 +526,9 @@ impl CadCraftApp {
         if let Some(e) = self.sketch3d.as_mut() {
             e.uv = [0.0; 2];
         }
+        // The next number typed is the next point's dU again.
+        self.cursor_value_close();
+        self.cv.current = 0;
     }
 
     /// Precise Input's Add Point: the typed coordinates (relative to the

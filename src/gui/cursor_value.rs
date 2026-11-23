@@ -99,6 +99,15 @@ pub(super) fn starts_value(text: &str) -> bool {
 }
 
 /// The next field index after `k` of `n`, or `None` past either end.
+/// The value the label next to the cursor shows after Tab (`by` = ±1) with
+/// no editor open: round the list.
+pub(super) fn next_label(k: usize, n: usize, by: i32) -> usize {
+    if n == 0 {
+        return 0;
+    }
+    (k as i64 + i64::from(by)).rem_euclid(n as i64) as usize
+}
+
 pub(super) fn stepped(k: usize, n: usize, by: i32) -> Option<usize> {
     let to = k as i64 + i64::from(by);
     (to >= 0 && to < n as i64).then_some(to as usize)
@@ -200,6 +209,9 @@ impl CadCraftApp {
             && let Some(to) = stepped(k, list.len(), tab)
         {
             self.cursor_value_open(ctx, to, Some(rect));
+        } else if tab != 0 && self.cv.step.is_none() {
+            // Tab with no editor open: the label goes on to the next value.
+            self.cv.current = next_label(self.cv.current, list.len(), tab);
         }
         match self.cv.step {
             Some(k) => {
@@ -352,6 +364,16 @@ fn value_label(painter: &egui::Painter, rect: Rect, pos: Pos2, f: &PanelField) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Tab with no editor open moves the label round the values (it used to
+    /// reach an assembly's Demote instead).
+    #[test]
+    fn tab_walks_the_label_round_the_values() {
+        assert_eq!(next_label(0, 3, 1), 1);
+        assert_eq!(next_label(2, 3, 1), 0);
+        assert_eq!(next_label(0, 3, -1), 2);
+        assert_eq!(next_label(4, 0, 1), 0);
+    }
 
     /// Letters stay the aliases' (E, F, H…); a value starts with a digit,
     /// a point or a sign.

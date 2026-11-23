@@ -9179,9 +9179,34 @@ impl eframe::App for CadCraftApp {
                 });
             }
         }
+        // Tab over the view with a command's values next to the cursor: the next value (the
+        // label shows it, the first digit opens it), never Demote / Promote.
+        let values_here = self.cv.step.is_none()
+            && self.cv.in_view
+            && !ctx.egui_wants_keyboard_input()
+            && self.cursor_value_on(ctx);
+        if values_here {
+            raw_input.events.retain(|e| match e {
+                egui::Event::Key {
+                    key: Key::Tab,
+                    pressed,
+                    modifiers,
+                    ..
+                } if !modifiers.command => {
+                    if *pressed {
+                        self.cv.tab += if modifiers.shift { -1 } else { 1 };
+                    }
+                    false
+                }
+                _ => true,
+            });
+        }
         // Tab / Shift+Tab in an assembly: Demote / Promote. Taken before egui, which would move
-        // the keyboard focus to the File menu (the next Enter would open it).
+        // the keyboard focus to the File menu (the next Enter would open it). Not while a
+        // command is open: Tab belongs to its values then (a scripted Tab over the Pattern
+        // panel's view ran Demote).
         if self.cv.step.is_none()
+            && !self.open_state().command_open()
             && self.is_assembly()
             && !ctx.egui_wants_keyboard_input()
             && !self.home.shown
