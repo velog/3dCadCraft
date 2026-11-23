@@ -185,6 +185,51 @@ fn three_sections_are_smooth() {
     }
 }
 
+/// Squares and circles taking turns, smooth through all of them: the skin interpolates the
+/// sections' rational control points, and the squares' lines (weight 1) against the circles'
+/// quarters (weight 0.71) threw the control net far off until both got the same weights
+/// (SMLib's check refused it: "Control Net doubles back on itself"). Some five-section
+/// lofts with a square at both ends are still refused (a 12 square and a Ø10 circle 8 apart, a
+/// 20 square and a Ø18 circle 20 apart): the cubic through them overshoots and the net folds.
+#[test]
+fn squares_and_circles_taking_turns_loft_smoothly() {
+    for (n, w, r, dz) in [
+        (4, 20.0, 9.0, 15.0),
+        (3, 20.0, 9.0, 15.0),
+        (4, 30.0, 20.0, 10.0),
+        (4, 10.0, 7.0, 30.0),
+        (6, 16.0, 6.0, 12.0),
+        (5, 20.0, 10.0, 15.0),
+        (6, 20.0, 10.0, 20.0),
+    ] {
+        let mut p = PartDocument::default();
+        let ks: Vec<usize> = (0..n)
+            .map(|k| {
+                at_height(&mut p, dz * k as Real, |s| {
+                    if k % 2 == 0 {
+                        square(s, w);
+                    } else {
+                        s.add_circle(Point2::new(0.0, 0.0), r).unwrap();
+                    }
+                })
+            })
+            .collect();
+        loft_of(&mut p, &ks, |_| {}).unwrap_or_else(|e| panic!("{n} sections: {e}"));
+        healthy(&p);
+        let (a0, a1) = (w * w, std::f64::consts::PI * r * r);
+        let h = dz * (n - 1) as Real;
+        let v = volume(&p);
+        let (lo, hi) = (a0.min(a1) * h, a0.max(a1) * h);
+        assert!(v > lo && v < hi, "{n} sections: {v} not in {lo}..{hi}");
+        let sides = p
+            .body
+            .faces()
+            .filter(|(_, f)| f.name.as_deref().is_some_and(|n| n.contains(":Side:")))
+            .count();
+        assert_eq!(sides, 4, "{n} sections");
+    }
+}
+
 #[test]
 fn loft_to_a_point_is_a_pyramid() {
     for (w, h) in [

@@ -24,8 +24,11 @@ Additions of this branch:
 | `solidcraft-kernel/src/offset_backend.rs` `thicken_halved`, `middle_plane` | a thicken whose wall has a spline face of more control points than `solidcraft_geom` evaluates (2^18) is made again from the sheet with each spline face split by the plane of its middle iso curve (a flat section), the history composed back onto the sheet | the tube thickened outward came back as one 864 × 415 net: its export refused it ("a spline surface of 864 × 415 points") |
 | `solidcraft-kernel/src/surfaces.rs` `offset_faces`, `offset_by_thicken` | where SMLib's offset of a face on its own fails, the offset is taken out of the thicken of the faces: the wall's moved faces, each turned to its face's normal, the side checked by a point of each against its face's normal | a whole revolved spline egg: SMLib's check called each full-turn face's offset self-intersecting and the poles fold ("the largest wall that works is 0"), while the shell of the same sheet passes (`offset_surface_of_the_egg`) |
 | `solidcraft-smlib/src/core/offset.rs` `reseat_seams` | before a shell, a cylinder held in one face of more than half a turn whose boundary lies on or near its seam gets its parameters turned so the seam stands in the arc the face leaves open | an inner wall running past the seam is no interval of the closed curve, so its trim fails and the offset leaves a gap (SolidCraft #1494: a cylinder centred on a box edge, status 1001) |
-| `solidcore` (`[patch]` in `Cargo.toml`: our fork `velog/solidcore`, branch `solidcore-update2`, rev `835a354` on solidcore main `4edd24b` (2026-11-19); before: `058758e` on `3e338c2`, `5cc433f72` on `513e6fc`) | our fixes rebased (10 of 21 kept; all 10 again at `4edd24b`, which has none of them): a B-rep snapshot shares every arena copy-on-write; the Boolean's imprint skips the coincident-vertex solves of proto vertices that have proto edges, and a split face keeps each edge definition's UV point (behind `memoize_curve_caches`); removing a face use relinks only its neighbours; `CreateFacesWithCurves` checks the HANG-29 coordinate bound once; a linear sweep's caps are one face per outer loop, each loop started at its closing edge (`linear_sweep_caps_one_face`); a shell merge moves its face uses as one list and relinks only the appended ones; a shell's wire walk keeps visited sets instead of a fresh `Marks`. The 11 dropped ones and why: the table below this one. | a plate with 1024 holes: 119 s → 32 s with the first three (the check 92 s → 6 s), 27.3 s → 20.7 s with the fourth (measured at different times, each against the run before it); the two imprint fixes 11.3 s → 9.6 s for the Boolean of 1024 holes, 4.31 s → 3.88 s for 512 (side by side on a quiet machine); the extrude of a plate with 1024 holes 36 s → 3.9 s and of 5041 holes 60 s → 31.8 s with the sweep fixes (profiled on a loaded machine; the rest is the body check, 17 s, and the stitch's closure test, 5.9 s); to be proposed upstream, then drop the patch |
+| `solidcraft-smlib/src/core/offset.rs` `shell_brep_full` | the shell goes through solidcore's `offset::thin_features::shell_brep` instead of `shell_brep_simple` (SolidCraft `f962718`, #19072) | an inward shell of a closed body with a pin or boss narrower than twice the wall was refused; now the feature is taken off, the rest shelled and the feature joined back solid. Drop with the SolidCraft pin move |
+| `solidcraft-smlib/src/core/convert.rs` `classify_edge_curve`, `circle_test_finds` | a circle edge whose NURBS SMLib's own circle test cannot find (an arc under ~1e-6 of its radius) is written as its NURBS (SolidCraft `1a649f8`, #19254) | the import refused such an edge, so the feature after a cut a hair across a torus's seam failed. Drop with the SolidCraft pin move |
+| `solidcore` (`[patch]` in `Cargo.toml`: our fork `velog/solidcore`, branch `solidcore-update3`, rev `8d3797f` = our 10 fixes on solidcore main `45b62d3` (2026-11-20); on main: our fork `velog/solidcore`, branch `solidcore-update2`, rev `835a354` on `4edd24b`; before: `058758e` on `3e338c2`, `5cc433f72` on `513e6fc`) | our fixes rebased (10 of 21 kept; all 10 again at `4edd24b` and `45b62d3`, which have none of them): a B-rep snapshot shares every arena copy-on-write; the Boolean's imprint skips the coincident-vertex solves of proto vertices that have proto edges, and a split face keeps each edge definition's UV point (behind `memoize_curve_caches`); removing a face use relinks only its neighbours; `CreateFacesWithCurves` checks the HANG-29 coordinate bound once; a linear sweep's caps are one face per outer loop, each loop started at its closing edge (`linear_sweep_caps_one_face`); a shell merge moves its face uses as one list and relinks only the appended ones; a shell's wire walk keeps visited sets instead of a fresh `Marks`. The 11 dropped ones and why: the table below this one. | a plate with 1024 holes: 119 s → 32 s with the first three (the check 92 s → 6 s), 27.3 s → 20.7 s with the fourth (measured at different times, each against the run before it); the two imprint fixes 11.3 s → 9.6 s for the Boolean of 1024 holes, 4.31 s → 3.88 s for 512 (side by side on a quiet machine); the extrude of a plate with 1024 holes 36 s → 3.9 s and of 5041 holes 60 s → 31.8 s with the sweep fixes (profiled on a loaded machine; the rest is the body check, 17 s, and the stitch's closure test, 5.9 s); to be proposed upstream, then drop the patch |
 | `solidcraft-kernel/src/build.rs` `loft_smooth`; `smlib_sweeps.rs` `loft_through` (columns keep `joins_previous`), `joined` → `simple_knots` | a loft whose sections' pieces are free-form of one degree and meet tangentially in every section lofts each run as one wall (runs of at most a quarter of a loop's pieces); a run of polynomial Béziers smooth to C^(d-1) goes to SMLib on simple knots | the walls of a surface loft through oval splines when `loft_sheet`'s stitch is refused (the bottle); the 8-point circle shells that hung build on such walls, a 16-point ellipse's still does not |
+| `solidcraft-kernel/src/smlib_sweeps.rs` `loft` → `same_weights_across`, `rational_span` | a smooth loft (3+ sections) whose column pairs lines with arcs gives every curve of that column as one rational quadratic span with the same middle weight (each arc exactly, each line the same segment with the arcs' mean weight) | the skin interpolates the sections' homogeneous control points, so a square's lines (weight 1) against a circle's quarters (0.71) gave a middle weight near zero between them and a control net thrown far off: SMLib's check refused the loft square, circle, square, circle ("Control Net doubles back on itself"; perf `loft through 4 sections (smooth)`, failing since the solidcore probe, also at `c178a38b`) |
 | `solidcraft-kernel/src/surfaces.rs` `nearest_face` | a face is found by the distance to its triangles, not to their corners and centres | a ruled side of a square-to-circle loft (few large triangles at this mesh) resolved to the bottom face: Thicken, Copy Object and every pick by a point took the wrong face |
 
 Our solidcore fixes at the move to `3e338c2` (2026-11-16), one row per commit of the old branch
@@ -66,11 +69,48 @@ status on with `?` instead of `ignore_or_pass_on`; `UpstreamFixes` fields are on
 retired most others (39 left), so `solidcraft-smlib`'s `fixes()` is `UpstreamFixes::all()`, as SolidCraft's
 own is now.
 
+At the move on to `45b62d3` (2026-11-20, 80 upstream commits, 59 in `crates/solidcore/src`: fillets and
+blends, Booleans of bodies touching along circles and of cones lying on a face, the offset of a revolved
+body with a filleted boss, region split, STEP import, the tapered rounded-rectangle extrude) the 10 commits
+went over again (`solidcore-update3`), none covered upstream. Two conflicts of neighbouring code: upstream's
+new `TrimCoverRaises` field of `Brep` next to our `Shared` arenas (both kept: the raises are cloned, the
+attributes shared), and upstream's new `stitch_open` for a sweep without caps next to our `sweep_cap`. Our
+face-use removal no longer adds a phrase error site (upstream pins their count): a neighbour of a listed face
+use always exists. solidcore's lib tests (release, Windows): 5668 pass, 7 fail: the two below, failing on
+`4edd24b` too, and five new `topology::brep::p2` tests that read `upstream/TestFiles/pt_TestFiles`, files
+not in the repository (our commits do not touch `p2.rs`).
+
+Known on main and still at `45b62d3`: `part::loft::tests::guided::rails_loft_then_fillet_and_pattern` hangs
+(> 6 h) in the fillet of the bottle's bottom rim (one edge, r 1). It passes at `513e6fc` (52 s) and hangs from
+the move to `3e338c2` on (checked at both commits of our repository); ignored with that reason. Bisected on plain
+upstream (2026-11-23, every fix flag on but the held-back one): good at `2dc5ecd` (16-73 s), hangs (> 300 s) from
+`90f7f96` "a twisted side round is its walls' round between sections" (#13984): a round by its definition rolls on
+the support's extension, and the definition path (G^n certificate enclosures) does not finish on the bottle's
+lofted wall. `tests/surface_goals.rs` `the_owners_surface_part_builds_exact` and the two trims of that part fail
+on main as well ("Fillet2: the fillet body is not built"; the test is in the heavy tier and had not run on main).
+Bisected the same way: good at `2dbf779`, fails from `9e91f89` "a chain round whose rail lies wholly on the tangent
+face beyond rolls fully onto it" (#16149). Fillet2 is a loop of 12 edges round the stitched surface part, four of them
+on Fillet1's rounds; with the chain rollover a corner fails ("Fillet Corner Error: Corner Edge Computation
+Failure", `calculate_corner_edges`). Not fixed yet.
+
 solidcore's lib tests on the branch (release, Windows): 5463 pass, 2 fail, both failing on plain upstream
 `4edd24b` too: `blend::fillet_section::section::tests::equal_area_thumbweights_are_the_fork_s` (16 ULP off
 in a closed-form weight, as before) and `boolean::topology_intersector::curved_strip::tests::the_strip_drop_keeps_the_curve_when_a_check_refuses`
 (the union of its fixture fails in `make_faceuse`, status 1001, on Windows). At `3e338c2`: 4835 pass, 2 fail
 (the weight, and a source path with `/` that upstream has since fixed).
+
+Pending (local `G:/bs/score`, branch `solidcore-update3`, commit `985a4a3` on `8d3797f`, not pushed to the fork yet,
+so `Cargo.toml` still pins `8d3797f`): `offset_geometry_creation.rs` `keeps_old_edge` skips the proof on both
+extended surfaces when the old edge is the candidate's own circle (`same_circle`). Why: Face Draft of a cylinder wall
+(matrix "draft 5° of a cylinder wall r15", budget 300 ms) took 115 ms at `c178a38b` (fork `5cc433f` on `513e6fc`)
+and 1.62 s on main / kernel-update3. Bisected: 90 ms at upstream `8ee5955`, 1.3 s from the certified local-operation
+reach (#3005, `82e6545`), 0.55 s after "local reach bounds each edge once" (`8e5608a`), 1.6 s again from
+`keeps_old_edge` (#16443, `6c636a1`: `curve_on_surfaces` over the extended surfaces' B-spline nets, 8128 segments,
+0.3 s per rim use). With the commit 1.98 s → 0.96 s side by side on a loaded machine; solidcore's `offset::`,
+`local_operation` and `blend::fillet_executive` lib tests (488) pass, the feature matrix keeps every volume. The rest
+is the reach's interval maxima tightening each rim's bound to 1e-5 through all 16384 pieces: a tightening budget of
+1024 made it 20x faster but `reach::tests` hold the reach to the tolerance, so it is not in. One rim use (a B-spline
+copy of the circle) still takes the proof (0.35 s).
 
 Not rebuilt yet: `thicken_with_tolerance` ignores the tolerance, `chamfer_loops` is plain `chamfer`.
 `docs/ROADMAP.md`, "solidcore probe", lists the open failures.
