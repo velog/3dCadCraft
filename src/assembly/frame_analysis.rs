@@ -14,6 +14,7 @@ use super::tree::Linked;
 use crate::analysis::beam::{
     Beam, BeamMaterial, BeamSection, Dofs, Load, Mode, Model, RigidLink, Solution, Station, V3,
 };
+use crate::design::record::{Graph, ResultRow, Revision, Status};
 use crate::document::{AssemblyDocument, DocumentData, Project};
 use crate::kernel::{Point3, Real, Vector3};
 
@@ -35,8 +36,32 @@ pub enum SimKind {
 pub struct At {
     /// The member (its occurrence).
     pub member: u32,
-    /// Distance from the beam's start, mm (clamped to its length).
+    /// Distance from the beam's start, mm (clamped to its length). With
+    /// `rel` it is the distance when the place was given, so an older build
+    /// still finds it.
     pub s: Real,
+    /// A relative offset: the fraction of the beam's length (0 start, 1 end)
+    /// that follows the beam when it gets longer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rel: Option<Real>,
+}
+
+impl At {
+    /// An absolute place.
+    pub fn new(member: u32, s: Real) -> Self {
+        Self {
+            member,
+            s,
+            rel: None,
+        }
+    }
+
+    /// Its distance from the start of a beam `length` long.
+    pub fn along(&self, length: Real) -> Real {
+        self.rel
+            .map_or(self.s, |r| r.clamp(0.0, 1.0) * length)
+            .clamp(0.0, length)
+    }
 }
 
 /// What a constraint holds.
@@ -46,10 +71,15 @@ pub enum Hold {
     Fixed,
     /// The three displacements.
     Pinned,
-    /// Displacement along one assembly axis (0 X, 1 Y, 2 Z).
+    /// Displacement along one direction: an assembly axis (0 X, 1 Y, 2 Z),
+    /// or with `beam` one of the beam's axes (0 X and 1 Y of the section, 2
+    /// Z along the beam).
     Floating {
         /// The axis.
         axis: u8,
+        /// In the beam's axes.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        beam: bool,
     },
     /// Chosen ones (X Y Z displacements, X Y Z rotations).
     Custom {
@@ -64,9 +94,11 @@ impl Hold {
         match self {
             Hold::Fixed => [true; 6],
             Hold::Pinned => [true, true, true, false, false, false],
-            Hold::Floating { axis } => {
+            Hold::Floating { axis, beam } => {
                 let mut d = [false; 6];
-                d[usize::from(axis.min(2))] = true;
+                if !beam {
+                    d[usize::from(axis.min(2))] = true;
+                }
                 d
             }
             Hold::Custom { dofs } => dofs,
@@ -99,12 +131,17 @@ pub struct FaConstraint {
 /// A load.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum FaLoadKind {
-    /// Force, N (assembly axes).
+    /// Force, N.
     Force {
         /// Where.
         at: At,
-        /// Components.
+        /// Components in the assembly's axes (with `local`, as they were
+        /// when the force was given).
         f: [Real; 3],
+        /// Components in the beam's axes (X, Y of the section, Z along the
+        /// beam): they turn with the beam.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        local: Option<[Real; 3]>,
     },
     /// Moment, N·mm (assembly axes).
     Moment {
@@ -193,7 +230,7 @@ pub struct FaLink {
 }
 
 /// Numbers a simulation overrides for one member.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct BeamOverride {
     /// The member.
     pub member: u32,
@@ -218,6 +255,27 @@ pub struct BeamOverride {
     /// Torsion constant, mm⁴.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub j: Option<Real>,
+    /// Beam Material › Customize: a material of the library in place of the
+    /// part's (E, density and yield strength from it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<String>,
+}
+
+impl BeamOverride {
+    /// Overrides a section number.
+    pub fn has_section(&self) -> bool {
+        self.area.is_some() || self.ix.is_some() || self.iy.is_some() || self.j.is_some()
+    }
+
+    /// Overrides the material.
+    pub fn has_material(&self) -> bool {
+        self.material.is_some() || self.e.is_some() || self.g.is_some() || self.rho.is_some()
+    }
+
+    /// Overrides nothing.
+    pub fn is_empty(&self) -> bool {
+        !self.has_section() && !self.has_material()
+    }
 }
 
 fn default_tolerance() -> Real {
@@ -263,6 +321,28 @@ pub struct Simulation {
     /// Members left out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub excluded: Vec<u32>,
+    /// Beam Model › Create Rigid Links: beams near each other (within the
+    /// tolerance) are joined by rigid links.
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    pub auto_links: bool,
+    /// The positional representation the frame is analysed in (`None` = the
+    /// assembly as it stands).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<u32>,
+    /// User diagrams on the beams in the view.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub diagrams: Vec<UserDiagram>,
+    /// The last run's results, with the inputs they came from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub results: Option<Box<SimResults>>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn is_yes(v: &bool) -> bool {
+    *v
 }
 
 impl Simulation {
@@ -280,8 +360,306 @@ impl Simulation {
             links: Vec::new(),
             overrides: Vec::new(),
             excluded: Vec::new(),
+            auto_links: true,
+            position: None,
+            diagrams: Vec::new(),
+            results: None,
         }
     }
+
+    /// A new simulation with the document's defaults.
+    pub fn with_settings(name: impl Into<String>, kind: SimKind, d: &FaSettings) -> Self {
+        let mut s = Self::new(name, kind);
+        s.tolerance = d.tolerance;
+        s.beam_points = d.beam_points;
+        s.auto_links = d.auto_links;
+        s
+    }
+
+    /// What a run reads: the simulation without its name, its diagrams and
+    /// its results (a rename or a new diagram leaves the results current).
+    pub fn inputs(&self) -> Simulation {
+        Simulation {
+            name: String::new(),
+            kind: self.kind,
+            tolerance: self.tolerance,
+            beam_points: self.beam_points,
+            constraints: self.constraints.clone(),
+            loads: self.loads.clone(),
+            nodes: self.nodes.clone(),
+            releases: self.releases.clone(),
+            links: self.links.clone(),
+            overrides: self.overrides.clone(),
+            excluded: self.excluded.clone(),
+            auto_links: self.auto_links,
+            position: self.position,
+            diagrams: Vec::new(),
+            results: None,
+        }
+    }
+
+    /// Its results, when they came from these inputs.
+    pub fn current_results(&self) -> Option<&SimResults> {
+        self.results
+            .as_deref()
+            .filter(|r| r.inputs == self.inputs())
+    }
+
+    /// What the simulation names on members that are not beams of `c` (they
+    /// were excluded, suppressed or deleted).
+    pub fn lost_places(&self, c: &Converted) -> Vec<String> {
+        let mut out = Vec::new();
+        let gone = |m: u32| c.line_of(m).is_none();
+        for (i, k) in self.constraints.iter().enumerate() {
+            if !k.suppressed && gone(k.at.member) {
+                out.push(format!(
+                    "{}:{} is on no beam of the model",
+                    k.hold.label(),
+                    i + 1
+                ));
+            }
+        }
+        for (i, l) in self.loads.iter().enumerate() {
+            let m = match &l.kind {
+                FaLoadKind::Force { at, .. }
+                | FaLoadKind::Moment { at, .. }
+                | FaLoadKind::AxialMoment { at, .. }
+                | FaLoadKind::BendingMoment { at, .. } => Some(at.member),
+                FaLoadKind::Continuous { member, .. } => Some(*member),
+                FaLoadKind::Gravity { .. } => None,
+            };
+            if !l.suppressed && m.is_some_and(gone) {
+                out.push(format!(
+                    "{}:{} is on no beam of the model",
+                    l.kind.label(),
+                    i + 1
+                ));
+            }
+        }
+        out
+    }
+}
+
+/// Frame Analysis Settings: the document's defaults for new simulations
+/// (each simulation keeps its own copy, changed in Edit Simulation).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FaSettings {
+    /// Solver › Beam Points.
+    #[serde(default = "default_points")]
+    pub beam_points: u32,
+    /// Beam Model › Tolerance (section sizes).
+    #[serde(default = "default_tolerance")]
+    pub tolerance: Real,
+    /// Beam Model › Create Rigid Links.
+    #[serde(default = "yes")]
+    pub auto_links: bool,
+    /// Diagrams › Positive and Negative Values: Differentiated (two colours).
+    #[serde(default = "yes")]
+    pub differentiated: bool,
+    /// Diagrams › Filling: Filled (else Fence).
+    #[serde(default)]
+    pub filled: bool,
+}
+
+impl Default for FaSettings {
+    fn default() -> Self {
+        Self {
+            beam_points: default_points(),
+            tolerance: default_tolerance(),
+            auto_links: true,
+            differentiated: true,
+            filled: false,
+        }
+    }
+}
+
+impl FaSettings {
+    /// The defaults: nothing to save.
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// What a result shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Quantity {
+    /// Displacement magnitude, mm.
+    Displacement,
+    /// Shear along the section's X, N.
+    Fx,
+    /// Shear along the section's Y, N.
+    Fy,
+    /// Axial force, N.
+    Fz,
+    /// Moment about the section's X, N·m.
+    Mx,
+    /// Moment about its Y, N·m.
+    My,
+    /// Torque, N·m.
+    Mz,
+    /// Largest normal stress, MPa.
+    Smax,
+    /// Smallest normal stress.
+    Smin,
+    /// Largest stress of Mx.
+    SmaxMx,
+    /// Smallest stress of Mx.
+    SminMx,
+    /// Largest stress of My.
+    SmaxMy,
+    /// Smallest stress of My.
+    SminMy,
+    /// Axial stress.
+    Saxial,
+    /// Shear stress along X.
+    Tx,
+    /// Shear stress along Y.
+    Ty,
+    /// Torsional stress.
+    T,
+}
+
+impl Quantity {
+    /// Section forces.
+    pub const LOADS: [(Quantity, &'static str); 3] = [
+        (Quantity::Fx, "Fx"),
+        (Quantity::Fy, "Fy"),
+        (Quantity::Fz, "Fz"),
+    ];
+    /// Section moments.
+    pub const MOMENTS: [(Quantity, &'static str); 3] = [
+        (Quantity::Mx, "Mx"),
+        (Quantity::My, "My"),
+        (Quantity::Mz, "Mz"),
+    ];
+    /// Normal stresses.
+    pub const NORMAL: [(Quantity, &'static str); 7] = [
+        (Quantity::Smax, "Smax"),
+        (Quantity::Smin, "Smin"),
+        (Quantity::SmaxMx, "Smax(Mx)"),
+        (Quantity::SminMx, "Smin(Mx)"),
+        (Quantity::SmaxMy, "Smax(My)"),
+        (Quantity::SminMy, "Smin(My)"),
+        (Quantity::Saxial, "Saxial"),
+    ];
+    /// Shear stresses.
+    pub const SHEAR: [(Quantity, &'static str); 2] = [(Quantity::Tx, "Tx"), (Quantity::Ty, "Ty")];
+
+    /// Every quantity, in the browser's order.
+    pub fn all() -> Vec<Quantity> {
+        let mut v = vec![Quantity::Displacement];
+        for (q, _) in Self::LOADS
+            .iter()
+            .chain(&Self::MOMENTS)
+            .chain(&Self::NORMAL)
+            .chain(&Self::SHEAR)
+        {
+            v.push(*q);
+        }
+        v.push(Quantity::T);
+        v
+    }
+
+    /// Its name.
+    pub fn label(self) -> &'static str {
+        for (s, l) in Self::LOADS
+            .iter()
+            .chain(&Self::MOMENTS)
+            .chain(&Self::NORMAL)
+            .chain(&Self::SHEAR)
+        {
+            if *s == self {
+                return l;
+            }
+        }
+        match self {
+            Quantity::T => "T",
+            _ => "Displacement",
+        }
+    }
+
+    /// The value at a station.
+    pub fn of(self, s: &Station, c: &BeamSection) -> Real {
+        match self {
+            Quantity::Displacement => {
+                let d = s.displacement;
+                (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+            }
+            Quantity::Fx => s.fu,
+            Quantity::Fy => s.fv,
+            Quantity::Fz => s.n,
+            Quantity::Mx => s.mu / 1000.0,
+            Quantity::My => s.mv / 1000.0,
+            Quantity::Mz => s.t / 1000.0,
+            Quantity::Smax => s.s_max(c),
+            Quantity::Smin => s.s_min(c),
+            Quantity::SmaxMx => s.s_mu(c),
+            Quantity::SminMx => -s.s_mu(c),
+            Quantity::SmaxMy => s.s_mv(c),
+            Quantity::SminMy => -s.s_mv(c),
+            Quantity::Saxial => s.s_axial(c),
+            Quantity::Tx => s.t_u(c),
+            Quantity::Ty => s.t_v(c),
+            Quantity::T => s.t_t(c),
+        }
+    }
+
+    /// Its unit.
+    pub fn unit(self) -> &'static str {
+        match self {
+            Quantity::Displacement => "mm",
+            Quantity::Fx | Quantity::Fy | Quantity::Fz => "N",
+            Quantity::Mx | Quantity::My | Quantity::Mz => "N m",
+            _ => "MPa",
+        }
+    }
+
+    /// The beam axis a diagram of it is drawn along: 0 the section's X, 1
+    /// its Y (the plane the value acts in).
+    pub fn diagram_axis(self) -> usize {
+        match self {
+            Quantity::Fx | Quantity::My | Quantity::SmaxMy | Quantity::SminMy | Quantity::Tx => 0,
+            _ => 1,
+        }
+    }
+}
+
+/// A user diagram: one quantity drawn along beams in the view.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UserDiagram {
+    /// What it shows.
+    pub quantity: Quantity,
+    /// On which members (empty = every beam).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<u32>,
+    /// Diagram Scales: 1 draws the largest value a tenth of the model's
+    /// size away from the beam.
+    #[serde(default = "one")]
+    pub scale: Real,
+}
+
+fn one() -> Real {
+    1.0
+}
+
+/// A diagram along a beam: (the point on the beam, the diagram's point, the
+/// value), the value `scale` mm per unit away along the quantity's axis.
+pub fn diagram_line(
+    line: &BeamLine,
+    stations: &[Station],
+    q: Quantity,
+    scale: Real,
+) -> Vec<(Point3, Point3, Real)> {
+    let [x, y, _] = line.axes();
+    let dir = if q.diagram_axis() == 0 { x } else { y };
+    stations
+        .iter()
+        .map(|st| {
+            let v = q.of(st, &line.section);
+            let p = line.at(st.s);
+            (p, p + dir * (v * scale), v)
+        })
+        .collect()
 }
 
 /// A member as a beam of the analysis.
@@ -305,6 +683,10 @@ pub struct BeamLine {
     pub reach: Real,
     /// Yield strength, MPa, when the material knows it.
     pub yield_strength: Option<Real>,
+    /// The material's name.
+    pub material_name: Option<String>,
+    /// The section's name (family and size).
+    pub section_name: String,
 }
 
 impl BeamLine {
@@ -316,6 +698,23 @@ impl BeamLine {
     /// The point at distance `s` from its start.
     pub fn at(&self, s: Real) -> Point3 {
         self.start + (self.end - self.start) * (s.clamp(0.0, self.length()) / self.length())
+    }
+
+    /// The point of a place on it.
+    pub fn point(&self, a: &At) -> Point3 {
+        self.at(a.along(self.length()))
+    }
+
+    /// Its axes: the section's X and Y, Z along it.
+    pub fn axes(&self) -> [Vector3; 3] {
+        let z = (self.end - self.start).normalize();
+        [self.u, z.cross(&self.u), z]
+    }
+
+    /// A vector given in its axes, in the assembly's.
+    pub fn to_global(&self, v: &[Real; 3]) -> Vector3 {
+        let [x, y, z] = self.axes();
+        x * v[0] + y * v[1] + z * v[2]
     }
 }
 
@@ -386,11 +785,13 @@ fn beam_of(
         Some(DocumentData::Part(x)) if o.component.library.is_none() => Some(x),
         _ => None,
     };
-    let name = part.and_then(|p| p.material.clone());
+    let over = sim.overrides.iter().find(|b| b.member == m.occurrence);
+    let name = over
+        .and_then(|b| b.material.clone())
+        .or_else(|| part.and_then(|p| p.material.clone()));
     let mat = name
         .as_deref()
         .and_then(|n| crate::materials::with_user().material(n).cloned());
-    let over = sim.overrides.iter().find(|b| b.member == m.occurrence);
     let e = over.and_then(|b| b.e).or_else(|| {
         mat.as_ref()
             .and_then(|x| x.youngs_modulus)
@@ -432,7 +833,14 @@ fn beam_of(
         material: BeamMaterial { e, g, rho },
         reach: w.max(h) / 2.0,
         yield_strength: mat.and_then(|x| x.yield_strength),
+        material_name: name,
+        section_name: section_name(source),
     }))
+}
+
+/// A member's section as the browser names it.
+fn section_name(m: &FrameMember) -> String {
+    format!("{} {}", m.family, m.size).trim().to_owned()
 }
 
 /// Poisson's ratio used for the shear modulus (the library has no column for it).
@@ -486,6 +894,11 @@ pub struct Converted {
     pub pieces: Vec<Piece>,
     /// The constraints applied: index in the simulation, node.
     pub held: Vec<(usize, usize)>,
+    /// The constraints held along a beam's axis, in the order of
+    /// `model.skew`: index in the simulation.
+    pub held_skew: Vec<usize>,
+    /// What the conversion could not take (shown in the Status folder).
+    pub warnings: Vec<String>,
 }
 
 impl Converted {
@@ -544,6 +957,15 @@ pub fn convert(
     asm: &AssemblyDocument,
     sim: &Simulation,
 ) -> Result<Converted, String> {
+    // The frame as it stands in the simulation's positional representation.
+    let composed;
+    let asm = match sim.position {
+        Some(p) => {
+            composed = asm.reps.composed(asm, None, Some(p), None);
+            &composed
+        }
+        None => asm,
+    };
     let (lines, skipped) = beam_lines(project, linked, asm, sim)?;
     if lines.is_empty() {
         return Err(match skipped.first() {
@@ -567,7 +989,11 @@ pub fn convert(
             let Some((s, t, d)) = closest(&a.start, &a.end, &b.start, &b.end) else {
                 continue;
             };
-            let limit = sim.tolerance * (a.reach + b.reach);
+            let limit = if sim.auto_links {
+                sim.tolerance * (a.reach + b.reach)
+            } else {
+                0.0
+            };
             if d > limit.max(SAME_POINT) {
                 continue;
             }
@@ -583,10 +1009,12 @@ pub fn convert(
     let line_of = |m: u32| lines.iter().position(|l| l.member == m);
     let mut place = |at: &At| -> Option<usize> {
         let i = line_of(at.member)?;
-        Some(n.node(&lines, i, at.s))
+        Some(n.node(&lines, i, at.along(lines[i].length())))
     };
     let mut held = Vec::new();
     let mut held_dofs = Vec::new();
+    let mut held_skew = Vec::new();
+    let mut skew = Vec::new();
     for (k, c) in sim.constraints.iter().enumerate() {
         if c.suppressed {
             continue;
@@ -594,6 +1022,14 @@ pub fn convert(
         let Some(node) = place(&c.at) else {
             continue;
         };
+        if let Hold::Floating { axis, beam: true } = c.hold {
+            let Some(i) = line_of(c.at.member) else {
+                continue;
+            };
+            held_skew.push(k);
+            skew.push((node, lines[i].axes()[usize::from(axis.min(2))]));
+            continue;
+        }
         held.push((k, node));
         held_dofs.push((node, c.hold.dofs()));
     }
@@ -623,7 +1059,7 @@ pub fn convert(
                 // A load exactly at a station uses that node.
                 let i = line_of(at.member)?;
                 n.stations[i]
-                    .get(&key(at.s.clamp(0.0, lines[i].length())))
+                    .get(&key(at.along(lines[i].length())))
                     .copied()
             }
             _ => None,
@@ -700,8 +1136,15 @@ pub fn convert(
         skipped,
         pieces,
         held,
+        held_skew,
         ..Default::default()
     };
+    c.warnings = c
+        .skipped
+        .iter()
+        .map(|s| format!("{}: {}", member_name(asm, s.member), s.why))
+        .collect();
+    c.warnings.extend(sim.lost_places(&c));
     let v3 = |a: &[Real; 3]| V3::new(a[0], a[1], a[2]);
     let mut loads = Vec::new();
     for (l, on_node) in sim.loads.iter().zip(&node_loads) {
@@ -716,7 +1159,7 @@ pub fn convert(
                     moment,
                 });
             } else if let Some(line) = c.line_of(at.member)
-                && let Some((beam, s)) = c.piece_at(line, at.s)
+                && let Some((beam, s)) = c.piece_at(line, at.along(c.lines[line].length()))
             {
                 loads.push(Load::Point {
                     beam,
@@ -733,7 +1176,13 @@ pub fn convert(
             Some((x, u, x.cross(&u)))
         };
         match &l.kind {
-            FaLoadKind::Force { at, f } => pt(at, v3(f), V3::zeros(), &c, &mut loads),
+            FaLoadKind::Force { at, f, local } => {
+                let f = match (local, c.line_of(at.member)) {
+                    (Some(v), Some(i)) => c.lines[i].to_global(v),
+                    _ => v3(f),
+                };
+                pt(at, f, V3::zeros(), &c, &mut loads)
+            }
             FaLoadKind::Moment { at, m } => pt(at, V3::zeros(), v3(m), &c, &mut loads),
             FaLoadKind::AxialMoment { at, m } => {
                 if let Some((x, ..)) = frame(at, &c) {
@@ -778,8 +1227,15 @@ pub fn convert(
         held: held_dofs,
         links: rigid,
         loads,
+        skew,
     };
     Ok(c)
+}
+
+/// A member's name in the browser.
+fn member_name(asm: &AssemblyDocument, member: u32) -> String {
+    asm.find(member)
+        .map_or_else(|| format!("Member {member}"), |o| o.name.clone())
 }
 
 /// One member's static results.
@@ -818,7 +1274,7 @@ pub fn run_static(
 /// The static run of a model already converted (needs no document, so it
 /// can run on a worker thread).
 pub fn static_of(model: Converted, sim: &Simulation) -> Result<StaticResult, String> {
-    if model.model.held.is_empty() {
+    if model.model.held.is_empty() && model.model.skew.is_empty() {
         return Err("add a constraint first".into());
     }
     if model.model.loads.is_empty() {
@@ -878,6 +1334,737 @@ pub fn run_modes(
 pub fn modes_of(model: Converted, count: usize) -> Result<ModalResult, String> {
     let modes = model.model.solve_modes(count, MODAL_PIECES)?;
     Ok(ModalResult { model, modes })
+}
+
+/// The outcome of a run.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Outcome {
+    /// Static.
+    Static(Box<StaticResult>),
+    /// Modal.
+    Modal(Box<ModalResult>),
+}
+
+impl Outcome {
+    /// The converted model it was solved on.
+    pub fn model(&self) -> &Converted {
+        match self {
+            Outcome::Static(r) => &r.model,
+            Outcome::Modal(r) => &r.model,
+        }
+    }
+}
+
+/// A beam as it was when the results were made.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedBeam {
+    /// The member.
+    pub member: u32,
+    /// Its name then.
+    pub name: String,
+    /// Start of its axis.
+    pub start: [Real; 3],
+    /// End.
+    pub end: [Real; 3],
+    /// The section's X axis.
+    pub u: [Real; 3],
+    /// Section numbers.
+    pub section: BeamSection,
+    /// Material numbers.
+    pub material: BeamMaterial,
+    /// Half the section's larger side.
+    pub reach: Real,
+    /// Yield strength, MPa.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yield_strength: Option<Real>,
+    /// The material's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material_name: Option<String>,
+    /// The section's name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub section_name: String,
+}
+
+impl SavedBeam {
+    fn of(l: &BeamLine) -> Self {
+        let a = |p: &Vector3| [p.x, p.y, p.z];
+        Self {
+            member: l.member,
+            name: l.name.clone(),
+            start: a(&l.start.coords),
+            end: a(&l.end.coords),
+            u: a(&l.u),
+            section: l.section,
+            material: l.material,
+            reach: l.reach,
+            yield_strength: l.yield_strength,
+            material_name: l.material_name.clone(),
+            section_name: l.section_name.clone(),
+        }
+    }
+
+    fn line(&self) -> BeamLine {
+        let p = |a: &[Real; 3]| Point3::new(a[0], a[1], a[2]);
+        BeamLine {
+            member: self.member,
+            name: self.name.clone(),
+            start: p(&self.start),
+            end: p(&self.end),
+            u: Vector3::new(self.u[0], self.u[1], self.u[2]),
+            section: self.section,
+            material: self.material,
+            reach: self.reach,
+            yield_strength: self.yield_strength,
+            material_name: self.material_name.clone(),
+            section_name: self.section_name.clone(),
+        }
+    }
+
+    /// Does the beam `l` still stand where this one stood, with the same
+    /// numbers?
+    fn matches(&self, l: &BeamLine) -> bool {
+        let near = |a: &[Real; 3], b: &Point3| (Point3::new(a[0], a[1], a[2]) - b).norm() <= 1e-6;
+        let same = |a: Real, b: Real| (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1e-300);
+        let (c, d) = (&self.section, &l.section);
+        let (m, n) = (&self.material, &l.material);
+        near(&self.start, &l.start)
+            && near(&self.end, &l.end)
+            && [
+                (c.area, d.area),
+                (c.iu, d.iu),
+                (c.iv, d.iv),
+                (c.j, d.j),
+                (m.e, n.e),
+                (m.g, n.g),
+                (m.rho, n.rho),
+            ]
+            .iter()
+            .all(|(a, b)| same(*a, *b))
+    }
+}
+
+/// A beam of the solved model: a piece of a member between two nodes.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedPiece {
+    /// Index in [`SimResults::beams`].
+    pub line: usize,
+    /// Where it starts along the member.
+    pub from: Real,
+    /// Where it ends.
+    pub to: Real,
+    /// Its nodes.
+    pub nodes: [usize; 2],
+}
+
+/// The numbers a run found.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum SavedOutcome {
+    /// A static run.
+    Static {
+        /// Stations per beam, in the order of [`SimResults::beams`].
+        stations: Vec<Vec<Station>>,
+        /// Displacement and rotation per node.
+        displacements: Vec<[Real; 6]>,
+        /// Reaction per held constraint ([`SimResults::held`]).
+        reactions: Vec<[Real; 6]>,
+        /// Reaction along each beam-axis constraint ([`SimResults::held_skew`]).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        skew_reactions: Vec<Real>,
+    },
+    /// A modal run.
+    Modal {
+        /// The modes, lowest first.
+        modes: Vec<Mode>,
+    },
+}
+
+/// The last results of a simulation, saved with it so they can be reviewed
+/// later without solving again: the model they were solved on, the numbers,
+/// the solver's warnings and the inputs they came from.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SimResults {
+    /// The simulation as it was run ([`Simulation::inputs`]).
+    pub inputs: Simulation,
+    /// When, seconds since 1970 (UTC).
+    #[serde(default)]
+    pub ran_at: u64,
+    /// The beams.
+    pub beams: Vec<SavedBeam>,
+    /// Node positions.
+    pub nodes: Vec<[Real; 3]>,
+    /// The model's beams.
+    pub pieces: Vec<SavedPiece>,
+    /// Rigid links (parent, child).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<[usize; 2]>,
+    /// Held constraints: index in the simulation, node.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held: Vec<[usize; 2]>,
+    /// Constraints held along a beam's axis: index in the simulation, node.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held_skew: Vec<[usize; 2]>,
+    /// The numbers.
+    pub outcome: SavedOutcome,
+    /// What the conversion and the solver warned about.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+}
+
+/// What changed since results were made.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Stale {
+    /// The simulation's inputs changed.
+    pub inputs: bool,
+    /// Members whose beam moved, changed or left (or is new).
+    pub beams: Vec<u32>,
+    /// Nodes of the current model with no node of the results there.
+    pub nodes: Vec<usize>,
+}
+
+impl Stale {
+    /// Nothing changed.
+    pub fn is_current(&self) -> bool {
+        !self.inputs && self.beams.is_empty() && self.nodes.is_empty()
+    }
+}
+
+impl SimResults {
+    fn model_of(sim: &Simulation, c: &Converted, ran_at: u64) -> (Self, Vec<[usize; 2]>) {
+        let skew_nodes: Vec<[usize; 2]> = c
+            .held_skew
+            .iter()
+            .zip(&c.model.skew)
+            .map(|(k, (n, _))| [*k, *n])
+            .collect();
+        let me = Self {
+            inputs: sim.inputs(),
+            ran_at,
+            beams: c.lines.iter().map(SavedBeam::of).collect(),
+            nodes: c.model.nodes.iter().map(|p| [p.x, p.y, p.z]).collect(),
+            pieces: c
+                .pieces
+                .iter()
+                .map(|p| SavedPiece {
+                    line: p.line,
+                    from: p.from,
+                    to: p.to,
+                    nodes: [c.model.beams[p.beam].start, c.model.beams[p.beam].end],
+                })
+                .collect(),
+            links: c.model.links.iter().map(|l| [l.parent, l.child]).collect(),
+            held: c.held.iter().map(|(k, n)| [*k, *n]).collect(),
+            held_skew: Vec::new(),
+            outcome: SavedOutcome::Modal { modes: Vec::new() },
+            warnings: c.warnings.clone(),
+        };
+        (me, skew_nodes)
+    }
+
+    /// The results of a static run of `sim`.
+    pub fn of_static(sim: &Simulation, r: &StaticResult, ran_at: u64) -> Self {
+        let (mut me, skew) = Self::model_of(sim, &r.model, ran_at);
+        me.held_skew = skew;
+        let mut stations = vec![Vec::new(); r.model.lines.len()];
+        for m in &r.members {
+            stations[m.line] = m.stations.clone();
+            let l = &r.model.lines[m.line];
+            if let Some(y) = l.yield_strength {
+                let big = m
+                    .stations
+                    .iter()
+                    .map(|s| s.s_max(&l.section).abs().max(s.s_min(&l.section).abs()))
+                    .fold(0.0, Real::max);
+                if big > y {
+                    me.warnings.push(format!(
+                        "{}: stress {big:.1} MPa is above the yield strength {y:.0} MPa",
+                        l.name
+                    ));
+                }
+            }
+        }
+        me.outcome = SavedOutcome::Static {
+            stations,
+            displacements: r.solution.nodes.clone(),
+            reactions: r.solution.reactions.clone(),
+            skew_reactions: r.solution.skew_reactions.clone(),
+        };
+        me
+    }
+
+    /// The results of a modal run of `sim`.
+    pub fn of_modal(sim: &Simulation, r: &ModalResult, ran_at: u64) -> Self {
+        let (mut me, skew) = Self::model_of(sim, &r.model, ran_at);
+        me.held_skew = skew;
+        me.outcome = SavedOutcome::Modal {
+            modes: r.modes.clone(),
+        };
+        me
+    }
+
+    /// The results of a run.
+    pub fn of(sim: &Simulation, r: &Outcome, ran_at: u64) -> Self {
+        match r {
+            Outcome::Static(x) => Self::of_static(sim, x, ran_at),
+            Outcome::Modal(x) => Self::of_modal(sim, x, ran_at),
+        }
+    }
+
+    /// The run again, as the view and the report read it (nothing solved).
+    pub fn restore(&self) -> Outcome {
+        let lines: Vec<BeamLine> = self.beams.iter().map(SavedBeam::line).collect();
+        let mut model = Model {
+            nodes: self
+                .nodes
+                .iter()
+                .map(|p| V3::new(p[0], p[1], p[2]))
+                .collect(),
+            links: self
+                .links
+                .iter()
+                .map(|l| RigidLink {
+                    parent: l[0],
+                    child: l[1],
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let mut pieces = Vec::new();
+        for p in &self.pieces {
+            let Some(l) = lines.get(p.line) else {
+                continue;
+            };
+            pieces.push(Piece {
+                line: p.line,
+                beam: model.beams.len(),
+                from: p.from,
+                to: p.to,
+            });
+            model.beams.push(Beam {
+                start: p.nodes[0],
+                end: p.nodes[1],
+                u: l.u,
+                section: l.section,
+                material: l.material,
+                release_start: [false; 6],
+                release_end: [false; 6],
+            });
+        }
+        model.held = self
+            .held
+            .iter()
+            .filter_map(|[k, n]| Some((*n, self.inputs.constraints.get(*k)?.hold.dofs())))
+            .collect();
+        let c = Converted {
+            lines,
+            skipped: Vec::new(),
+            model,
+            pieces,
+            held: self.held.iter().map(|[k, n]| (*k, *n)).collect(),
+            held_skew: self.held_skew.iter().map(|[k, _]| *k).collect(),
+            warnings: self.warnings.clone(),
+        };
+        match &self.outcome {
+            SavedOutcome::Static {
+                stations,
+                displacements,
+                reactions,
+                skew_reactions,
+            } => {
+                let members = stations
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, st)| {
+                        Some(MemberResult {
+                            member: c.lines.get(i)?.member,
+                            line: i,
+                            stations: st.clone(),
+                        })
+                    })
+                    .collect();
+                Outcome::Static(Box::new(StaticResult {
+                    model: c,
+                    solution: Solution {
+                        nodes: displacements.clone(),
+                        beams: Vec::new(),
+                        reactions: reactions.clone(),
+                        skew_reactions: skew_reactions.clone(),
+                    },
+                    members,
+                }))
+            }
+            SavedOutcome::Modal { modes } => Outcome::Modal(Box::new(ModalResult {
+                model: c,
+                modes: modes.clone(),
+            })),
+        }
+    }
+
+    /// What changed since: the simulation `sim` now and the model `now` it
+    /// converts to (`None` when it does not convert any more).
+    pub fn stale(&self, sim: &Simulation, now: Option<&Converted>) -> Stale {
+        let mut out = Stale {
+            inputs: self.inputs != sim.inputs(),
+            ..Default::default()
+        };
+        let Some(now) = now else {
+            out.beams = self.beams.iter().map(|b| b.member).collect();
+            return out;
+        };
+        for b in &self.beams {
+            let ok = now
+                .lines
+                .iter()
+                .find(|l| l.member == b.member)
+                .is_some_and(|l| b.matches(l));
+            if !ok {
+                out.beams.push(b.member);
+            }
+        }
+        for l in &now.lines {
+            if !self.beams.iter().any(|b| b.member == l.member) {
+                out.beams.push(l.member);
+            }
+        }
+        for (i, p) in now.model.nodes.iter().enumerate() {
+            let seen = self
+                .nodes
+                .iter()
+                .any(|q| (V3::new(q[0], q[1], q[2]) - p).norm() <= SAME_POINT);
+            if !seen {
+                out.nodes.push(i);
+            }
+        }
+        out
+    }
+}
+
+/// The safety factor to yield a report calls enough.
+const SAFE: Real = 1.5;
+
+/// A simulation's Report (spec 7.1a §3.8): its saved results as a
+/// calculation record's revision (`design::record`), kept in the document
+/// and shown by the calculations' report window: the model (beams, sections,
+/// materials, constraints, loads), the results (displacement, stresses,
+/// safety factor, reactions or the frequencies), the warnings and the
+/// diagrams along the beams. `diagrams` are the quantities drawn per beam
+/// besides displacement and the bending moments.
+pub fn report(name: &str, r: &SimResults, diagrams: &[Quantity]) -> Revision {
+    let sim = &r.inputs;
+    let inputs = serde_json::to_value(sim).unwrap_or_default();
+    let mut rev = Revision::new("Frame Analysis", inputs);
+    let modal = matches!(sim.kind, SimKind::Modal { .. });
+    rev.method = format!(
+        "{} analysis of the frame as straight Euler-Bernoulli beams on the members' centroid axes \
+         (six unknowns per node, releases condensed out of each beam, rigid links), solved {}. \
+         Stresses: Smax = N/A + |Mx|/Wx + |My|/Wy; shear as the mean over the shear area; \
+         torsion T = |Mz|/Wt.",
+        if modal { "Modal" } else { "Linear static" },
+        when_text(r.ran_at),
+    );
+    rev.note = format!("Simulation {name}");
+    let f = |v: Real| format!("{v:.4}");
+    rev.input("Simulation", "", if modal { "Modal" } else { "Static" }, "");
+    rev.input("Beam points", "", &sim.beam_points.to_string(), "");
+    rev.input(
+        "Rigid links within",
+        "",
+        &if sim.auto_links {
+            format!("{:.0}", sim.tolerance * 100.0)
+        } else {
+            "off".into()
+        },
+        "% of section size",
+    );
+    for b in &r.beams {
+        let l = b.line();
+        rev.input(
+            &format!("Beam {}", b.name),
+            "",
+            &format!(
+                "{} L {:.1} mm, A {:.1} mm², Ix {:.4e} mm⁴, Iy {:.4e} mm⁴, J {:.4e} mm⁴; {} E {:.0} MPa",
+                b.section_name,
+                l.length(),
+                b.section.area,
+                b.section.iu,
+                b.section.iv,
+                b.section.j,
+                b.material_name.as_deref().unwrap_or("material"),
+                b.material.e
+            ),
+            "",
+        );
+    }
+    let beam_name = |m: u32| {
+        r.beams
+            .iter()
+            .find(|b| b.member == m)
+            .map_or_else(|| format!("member {m}"), |b| b.name.clone())
+    };
+    let place = |a: &At| {
+        let len = r
+            .beams
+            .iter()
+            .find(|b| b.member == a.member)
+            .map_or(0.0, |b| b.line().length());
+        match a.rel {
+            Some(x) => format!("{} at {:.3} of its length", beam_name(a.member), x),
+            None => format!("{} at {:.1} mm", beam_name(a.member), a.along(len)),
+        }
+    };
+    for (i, c) in sim
+        .constraints
+        .iter()
+        .enumerate()
+        .filter(|c| !c.1.suppressed)
+    {
+        rev.input(
+            &format!("{}:{}", c.hold.label(), i + 1),
+            "",
+            &place(&c.at),
+            "",
+        );
+    }
+    for (i, l) in sim.loads.iter().enumerate().filter(|l| !l.1.suppressed) {
+        let what = match &l.kind {
+            FaLoadKind::Force { at, f: v, local } => match local {
+                Some(x) => format!(
+                    "{}: {:.1}, {:.1}, {:.1} N in the beam's axes",
+                    place(at),
+                    x[0],
+                    x[1],
+                    x[2]
+                ),
+                None => format!("{}: {:.1}, {:.1}, {:.1} N", place(at), v[0], v[1], v[2]),
+            },
+            FaLoadKind::Moment { at, m } => format!(
+                "{}: {:.1}, {:.1}, {:.1} N m",
+                place(at),
+                m[0] / 1000.0,
+                m[1] / 1000.0,
+                m[2] / 1000.0
+            ),
+            FaLoadKind::AxialMoment { at, m } => format!("{}: {:.1} N m", place(at), m / 1000.0),
+            FaLoadKind::BendingMoment { at, m, angle } => format!(
+                "{}: {:.1} N m at {:.1}°",
+                place(at),
+                m / 1000.0,
+                angle.to_degrees()
+            ),
+            FaLoadKind::Continuous {
+                member,
+                from,
+                to,
+                q,
+            } => {
+                let stretch = if *to >= Real::MAX / 2.0 {
+                    "the whole beam".to_owned()
+                } else {
+                    format!("{from:.1}..{to:.1} mm")
+                };
+                format!(
+                    "{} over {stretch}: {:.3}, {:.3}, {:.3} N/mm",
+                    beam_name(*member),
+                    q[0],
+                    q[1],
+                    q[2]
+                )
+            }
+            FaLoadKind::Gravity { g } => format!("{:.1}, {:.1}, {:.1} mm/s²", g[0], g[1], g[2]),
+        };
+        rev.input(&format!("{}:{}", l.kind.label(), i + 1), "", &what, "");
+    }
+    match r.restore() {
+        Outcome::Static(s) => {
+            let disp = largest(&s.members, |_, st| {
+                Quantity::Displacement.of(st, &st_section())
+            });
+            rev.result(ResultRow::new(
+                "Largest displacement",
+                format!("{} mm", f(disp)),
+            ));
+            let stress = largest(&s.members, |m, st| {
+                let c = s.model.lines[m.line].section;
+                st.s_max(&c).abs().max(st.s_min(&c).abs())
+            });
+            rev.result(
+                ResultRow::new("Largest normal stress", format!("{stress:.2} MPa"))
+                    .formula("Smax = N/A + |Mx|/Wx + |My|/Wy, largest over every station"),
+            );
+            // The safety factor of each beam to its own material's yield.
+            let mut worst: Option<(Real, String)> = None;
+            for m in &s.members {
+                let l = &s.model.lines[m.line];
+                let Some(y) = l.yield_strength else {
+                    continue;
+                };
+                let big = m
+                    .stations
+                    .iter()
+                    .map(|st| st.s_max(&l.section).abs().max(st.s_min(&l.section).abs()))
+                    .fold(0.0, Real::max);
+                if big > 0.0 && worst.as_ref().is_none_or(|w| y / big < w.0) {
+                    worst = Some((y / big, format!("{}: Re {y:.0} MPa / {big:.2} MPa", l.name)));
+                }
+            }
+            if let Some((n, how)) = worst {
+                let status = if n >= SAFE {
+                    Status::Ok
+                } else if n >= 1.0 {
+                    Status::Warning
+                } else {
+                    Status::Fail
+                };
+                rev.result(
+                    ResultRow::new("Safety factor to yield", format!("{n:.2} (≥ {SAFE})"))
+                        .formula(format!("n = Re / Smax = {how}"))
+                        .status(status),
+                );
+            }
+            for m in &s.members {
+                let l = &s.model.lines[m.line];
+                let big = |q: Quantity| {
+                    m.stations
+                        .iter()
+                        .map(|st| q.of(st, &l.section).abs())
+                        .fold(0.0, Real::max)
+                };
+                rev.result(ResultRow::new(
+                    format!("{}: Fz, Mx, My, Mz", l.name),
+                    format!(
+                        "{:.1} N, {:.2} N m, {:.2} N m, {:.2} N m",
+                        big(Quantity::Fz),
+                        big(Quantity::Mx),
+                        big(Quantity::My),
+                        big(Quantity::Mz)
+                    ),
+                ));
+            }
+            for ((k, _), v) in s.model.held.iter().zip(&s.solution.reactions) {
+                let label = sim.constraints.get(*k).map_or("", |c| c.hold.label());
+                rev.result(ResultRow::new(
+                    format!("Reaction {label}:{}", k + 1),
+                    format!(
+                        "F {:.1}, {:.1}, {:.1} N; M {:.2}, {:.2}, {:.2} N m",
+                        v[0],
+                        v[1],
+                        v[2],
+                        v[3] / 1000.0,
+                        v[4] / 1000.0,
+                        v[5] / 1000.0
+                    ),
+                ));
+            }
+            for (k, v) in s.model.held_skew.iter().zip(&s.solution.skew_reactions) {
+                rev.result(ResultRow::new(
+                    format!("Reaction Floating:{}", k + 1),
+                    format!("{v:.1} N along its beam axis"),
+                ));
+            }
+            // The diagrams along each beam, as pictures in the report.
+            let mut shown = vec![Quantity::Displacement, Quantity::Mx, Quantity::My];
+            for q in diagrams {
+                if !shown.contains(q) {
+                    shown.push(*q);
+                }
+            }
+            for m in s.members.iter().take(REPORT_BEAMS) {
+                let l = &s.model.lines[m.line];
+                let x: Vec<Real> = m.stations.iter().map(|st| st.s).collect();
+                for q in &shown {
+                    let y: Vec<Real> = m.stations.iter().map(|st| q.of(st, &l.section)).collect();
+                    rev.graphs.push(Graph::sampled(
+                        &format!("{}: {}", l.name, q.label()),
+                        "mm",
+                        q.unit(),
+                        &x,
+                        &y,
+                        1.0,
+                        200,
+                    ));
+                }
+            }
+            if s.members.len() > REPORT_BEAMS {
+                rev.message(
+                    format!(
+                        "Diagrams of the first {REPORT_BEAMS} of {} beams; Beam Detail shows any beam",
+                        s.members.len()
+                    ),
+                    Status::Info,
+                );
+            }
+        }
+        Outcome::Modal(m) => {
+            for (i, md) in m.modes.iter().enumerate() {
+                rev.result(ResultRow::new(
+                    format!("F{}", i + 1),
+                    format!("{:.3} Hz", md.hz),
+                ));
+            }
+            for (k, md) in m.modes.iter().enumerate().take(4) {
+                for p in m.model.pieces.iter().take(REPORT_BEAMS) {
+                    let Some(pts) = md.along.get(p.beam) else {
+                        continue;
+                    };
+                    let l = &m.model.lines[p.line];
+                    let x: Vec<Real> = pts.iter().map(|(s, _)| p.from + s).collect();
+                    let y: Vec<Real> = pts
+                        .iter()
+                        .map(|(_, d)| (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt())
+                        .collect();
+                    rev.graphs.push(Graph::sampled(
+                        &format!("F{} {:.2} Hz: {} (shape, largest 1)", k + 1, md.hz, l.name),
+                        "mm",
+                        "",
+                        &x,
+                        &y,
+                        1.0,
+                        200,
+                    ));
+                }
+            }
+        }
+    }
+    for w in &r.warnings {
+        rev.message(w.clone(), Status::Warning);
+    }
+    rev
+}
+
+/// Beams whose diagrams a report draws.
+const REPORT_BEAMS: usize = 12;
+
+/// A section of unit numbers (for the displacement, which reads none).
+fn st_section() -> BeamSection {
+    BeamSection {
+        area: 1.0,
+        iu: 1.0,
+        iv: 1.0,
+        j: 1.0,
+        wu: 1.0,
+        wv: 1.0,
+        wt: 1.0,
+        au: 1.0,
+        av: 1.0,
+    }
+}
+
+/// A time in seconds since 1970 as UTC text.
+fn when_text(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let rest = secs % 86_400;
+    format!(
+        "{} {:02}:{:02} UTC",
+        crate::document::iprops::date_of_days_pub(days),
+        rest / 3600,
+        rest % 3600 / 60
+    )
+}
+
+/// Seconds since 1970, for [`SimResults::ran_at`].
+pub fn now_seconds() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// Elements per beam for the modal run.
@@ -982,7 +2169,7 @@ mod tests {
 
     fn fixed(member: u32, s: Real) -> FaConstraint {
         FaConstraint {
-            at: At { member, s },
+            at: At::new(member, s),
             hold: Hold::Fixed,
             suppressed: false,
         }
@@ -991,8 +2178,9 @@ mod tests {
     fn force(member: u32, s: Real, f: [Real; 3]) -> FaLoad {
         FaLoad {
             kind: FaLoadKind::Force {
-                at: At { member, s },
+                at: At::new(member, s),
                 f,
+                local: None,
             },
             suppressed: false,
         }
@@ -1080,20 +2268,14 @@ mod tests {
         let (p, a, occ) = frame_of(&[((0.0, 0.0), (1500.0, 0.0))]);
         let mut s = sim();
         s.constraints.push(FaConstraint {
-            at: At {
-                member: occ[0],
-                s: 0.0,
-            },
+            at: At::new(occ[0], 0.0),
             hold: Hold::Custom {
                 dofs: [true, true, true, true, false, false],
             },
             suppressed: false,
         });
         s.constraints.push(FaConstraint {
-            at: At {
-                member: occ[0],
-                s: 1500.0,
-            },
+            at: At::new(occ[0], 1500.0),
             hold: Hold::Custom {
                 dofs: [false, true, true, false, false, false],
             },
@@ -1125,6 +2307,263 @@ mod tests {
         let r = run_static(&p, &Linked::new(), asm(&p, a), &s).unwrap();
         let end = r.members[0].stations.last().unwrap();
         assert!(end.mu.abs() < 1e-6, "{}", end.mu);
+    }
+
+    /// Create Rigid Links off: near beams stay apart.
+    #[test]
+    fn rigid_links_can_be_left_out() {
+        let (p, a, _) = frame_of(&[((0.0, 0.0), (1000.0, 0.0)), ((500.0, 60.0), (500.0, 800.0))]);
+        let mut s = sim();
+        s.auto_links = false;
+        let c = convert(&p, &Linked::new(), asm(&p, a), &s).unwrap();
+        assert!(c.model.links.is_empty());
+        // A simulation saved before the option has it on.
+        let old: Simulation = serde_json::from_str(r#"{"name":"S"}"#).unwrap();
+        assert!(old.auto_links);
+        assert_eq!(old.beam_points, 21);
+    }
+
+    /// A relative offset is a fraction of the beam: Pab/L at the middle of a
+    /// 1500 mm beam, and the absolute distance kept for older builds.
+    #[test]
+    fn a_relative_offset_follows_the_beam() {
+        let (p, a, occ) = frame_of(&[((0.0, 0.0), (1500.0, 0.0))]);
+        let mut s = sim();
+        let hold = |at: At, dofs: Dofs| FaConstraint {
+            at,
+            hold: Hold::Custom { dofs },
+            suppressed: false,
+        };
+        s.constraints.push(hold(
+            At::new(occ[0], 0.0),
+            [true, true, true, true, false, false],
+        ));
+        s.constraints.push(hold(
+            At {
+                member: occ[0],
+                s: 9.0,
+                rel: Some(1.0),
+            },
+            [false, true, true, false, false, false],
+        ));
+        s.loads.push(FaLoad {
+            kind: FaLoadKind::Force {
+                at: At {
+                    member: occ[0],
+                    s: 1.0,
+                    rel: Some(0.5),
+                },
+                f: [0.0, 0.0, -1000.0],
+                local: None,
+            },
+            suppressed: false,
+        });
+        let r = run_static(&p, &Linked::new(), asm(&p, a), &s).unwrap();
+        let mid = r.members[0]
+            .stations
+            .iter()
+            .find(|x| (x.s - 750.0).abs() < 1e-3)
+            .unwrap();
+        close(mid.mu.abs(), 1000.0 * 1500.0 / 4.0, 1e-9, "PL/4");
+        let t = serde_json::to_string(&s).unwrap();
+        assert!(t.contains("\"rel\":0.5"), "{t}");
+    }
+
+    /// A force in the beam's axes: along Z it is pure tension, along the
+    /// section's X a shear of the same size, whatever way the member lies.
+    #[test]
+    fn a_force_in_the_beams_axes() {
+        let (p, a, occ) = frame_of(&[((0.0, 0.0), (700.0, 700.0))]);
+        let local = |v: [Real; 3]| {
+            let mut s = sim();
+            s.constraints.push(fixed(occ[0], 0.0));
+            s.loads.push(FaLoad {
+                kind: FaLoadKind::Force {
+                    at: At::new(occ[0], 1e9),
+                    f: [0.0; 3],
+                    local: Some(v),
+                },
+                suppressed: false,
+            });
+            run_static(&p, &Linked::new(), asm(&p, a), &s).unwrap()
+        };
+        let r = local([0.0, 0.0, 800.0]);
+        let root = r.members[0].stations[0];
+        close(root.n, 800.0, 1e-9, "tension");
+        assert!(root.mu.abs() + root.mv.abs() < 1e-6);
+        let r = local([300.0, 0.0, 0.0]);
+        let root = r.members[0].stations[0];
+        close(root.fu.abs(), 300.0, 1e-9, "shear along X");
+        assert!(root.fv.abs() + root.n.abs() < 1e-6);
+    }
+
+    /// Floating Pinned in the beam's axes: a roller holding the beam's own
+    /// vertical axis carries half a middle load.
+    #[test]
+    fn a_floating_pin_in_the_beams_axes() {
+        let (p, a, occ) = frame_of(&[((0.0, 0.0), (1200.0, 0.0))]);
+        let mut s = sim();
+        let c = convert(&p, &Linked::new(), asm(&p, a), &s).unwrap();
+        let up = c.lines[0]
+            .axes()
+            .iter()
+            .position(|v| v.z.abs() > 0.99)
+            .unwrap() as u8;
+        s.constraints.push(FaConstraint {
+            at: At::new(occ[0], 0.0),
+            hold: Hold::Custom {
+                dofs: [true, true, true, true, false, false],
+            },
+            suppressed: false,
+        });
+        s.constraints.push(FaConstraint {
+            at: At::new(occ[0], 1200.0),
+            hold: Hold::Custom {
+                dofs: [false, true, false, false, false, false],
+            },
+            suppressed: false,
+        });
+        s.constraints.push(FaConstraint {
+            at: At::new(occ[0], 1200.0),
+            hold: Hold::Floating {
+                axis: up,
+                beam: true,
+            },
+            suppressed: false,
+        });
+        s.loads.push(force(occ[0], 600.0, [0.0, 0.0, -1000.0]));
+        let r = run_static(&p, &Linked::new(), asm(&p, a), &s).unwrap();
+        assert_eq!(r.model.held_skew, vec![2]);
+        close(r.solution.skew_reactions[0].abs(), 500.0, 1e-9, "roller");
+        let mid = r.members[0]
+            .stations
+            .iter()
+            .find(|x| (x.s - 600.0).abs() < 1e-3)
+            .unwrap();
+        close(
+            mid.mu.abs().max(mid.mv.abs()),
+            1000.0 * 1200.0 / 4.0,
+            1e-9,
+            "PL/4",
+        );
+    }
+
+    /// Results are saved with the simulation and come back the same; they
+    /// are out of date when the simulation or the frame changes.
+    #[test]
+    fn results_are_kept_and_marked_out_of_date() {
+        let (p, a, occ) = frame_of(&[((0.0, 0.0), (1000.0, 0.0))]);
+        let mut s = sim();
+        s.constraints.push(fixed(occ[0], 0.0));
+        s.loads.push(force(occ[0], 1000.0, [0.0, 0.0, -1000.0]));
+        let r = run_static(&p, &Linked::new(), asm(&p, a), &s).unwrap();
+        s.results = Some(Box::new(SimResults::of_static(&s, &r, 1)));
+        let t = serde_json::to_string(&s).unwrap();
+        let back: Simulation = serde_json::from_str(&t).unwrap();
+        assert_eq!(back, s);
+        let saved = back.results.as_deref().unwrap();
+        let Outcome::Static(again) = saved.restore() else {
+            panic!("a static result");
+        };
+        assert_eq!(again.members, r.members);
+        assert_eq!(again.solution.reactions, r.solution.reactions);
+        assert_eq!(again.model.lines, r.model.lines);
+        assert!(back.current_results().is_some());
+        let c = convert(&p, &Linked::new(), asm(&p, a), &s).unwrap();
+        assert!(saved.stale(&s, Some(&c)).is_current());
+        // A renamed simulation and a new diagram keep them current.
+        let mut renamed = back.clone();
+        renamed.name = "Other".into();
+        renamed.diagrams.push(UserDiagram {
+            quantity: Quantity::Mx,
+            members: Vec::new(),
+            scale: 1.0,
+        });
+        assert!(renamed.current_results().is_some());
+        // Another load does not.
+        let mut changed = back.clone();
+        changed.loads[0].suppressed = true;
+        assert!(changed.current_results().is_none());
+        assert!(saved.stale(&changed, Some(&c)).inputs);
+        // A longer member: its beam and its far node are out of date.
+        let (p2, a2, _) = frame_of(&[((0.0, 0.0), (1200.0, 0.0))]);
+        let mut s2 = s.clone();
+        s2.constraints[0].at.member = asm(&p2, a2).frames[0].members[0].occurrence;
+        let c2 = convert(&p2, &Linked::new(), asm(&p2, a2), &s2).unwrap();
+        let st = saved.stale(&s, Some(&c2));
+        assert!(!st.beams.is_empty());
+        assert_eq!(st.nodes.len(), 1);
+    }
+
+    /// A modal run keeps its frequencies and shapes along the beams.
+    #[test]
+    fn modal_results_are_kept() {
+        let (p, a, occ) = frame_of(&[((0.0, 0.0), (1000.0, 0.0))]);
+        let mut s = Simulation::new("M", SimKind::Modal { count: 3 });
+        s.constraints.push(fixed(occ[0], 0.0));
+        let r = run_modes(&p, &Linked::new(), asm(&p, a), &s, 3).unwrap();
+        let saved = SimResults::of_modal(&s, &r, 2);
+        let t = serde_json::to_string(&saved).unwrap();
+        let back: SimResults = serde_json::from_str(&t).unwrap();
+        let Outcome::Modal(m) = back.restore() else {
+            panic!("a modal result");
+        };
+        assert_eq!(m.modes.len(), 3);
+        assert_eq!(m.modes[0].hz, r.modes[0].hz);
+        assert!(m.modes[0].along[0].len() > 2);
+        assert_eq!(m.model.model.beams.len(), r.model.model.beams.len());
+    }
+
+    /// A diagram stands off the beam by value × scale along its axis.
+    #[test]
+    fn a_diagram_follows_its_values() {
+        let (p, a, occ) = frame_of(&[((0.0, 0.0), (1000.0, 0.0))]);
+        let mut s = sim();
+        s.constraints.push(fixed(occ[0], 0.0));
+        s.loads.push(force(occ[0], 1000.0, [0.0, 0.0, -1000.0]));
+        let r = run_static(&p, &Linked::new(), asm(&p, a), &s).unwrap();
+        let l = &r.model.lines[0];
+        let d = diagram_line(l, &r.members[0].stations, Quantity::Mx, 0.1);
+        for (base, tip, v) in &d {
+            close((tip - base).norm(), v.abs() * 0.1, 1e-9, "ordinate");
+        }
+        // The root carries the largest moment, 1000 N m.
+        close(d[0].2.abs(), 1000.0, 1e-9, "root");
+    }
+
+    /// The Report holds the model, the results with the safety factor and
+    /// reactions, the diagrams as graphs, and the inputs it came from.
+    #[test]
+    fn a_report_of_the_saved_results() {
+        let (p, a, occ) = frame_of(&[((0.0, 0.0), (1000.0, 0.0))]);
+        let mut s = sim();
+        s.constraints.push(fixed(occ[0], 0.0));
+        s.loads.push(force(occ[0], 1000.0, [0.0, 0.0, -100.0]));
+        let r = run_static(&p, &Linked::new(), asm(&p, a), &s).unwrap();
+        let saved = SimResults::of_static(&s, &r, 1_700_000_000);
+        let rev = report("Simulation:1", &saved, &[Quantity::Fz]);
+        let row = |l: &str| rev.results.iter().find(|x| x.label.starts_with(l)).unwrap();
+        // Root stress 100 N · 1000 mm / W.
+        let w = r.model.lines[0].section.wu;
+        assert!(
+            row("Largest normal stress")
+                .value
+                .starts_with(&format!("{:.2}", 1e5 / w))
+        );
+        assert_eq!(row("Safety factor").status, Status::Ok);
+        assert!(row("Reaction Fixed:1").value.contains("100.0"));
+        // Displacement, Mx, My and the user's Fz along the one beam.
+        assert_eq!(rev.graphs.len(), 4);
+        assert!(rev.input_rows.iter().any(|i| i.label == "Force:1"));
+        assert_eq!(rev.inputs, serde_json::to_value(s.inputs()).unwrap());
+        assert!(rev.html("R").contains("Reaction Fixed:1"));
+    }
+
+    /// The reference cases' summary for the report.
+    #[test]
+    fn the_reference_summary_counts_the_cases() {
+        let t = crate::analysis::reference::summary().unwrap();
+        assert!(t.starts_with("Checked against: 15 of 15"), "{t}");
     }
 
     /// A simulation survives a save.

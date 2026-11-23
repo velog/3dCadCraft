@@ -569,6 +569,18 @@ pub enum Icon {
     FaAnimate,
     /// Finish.
     FaFinish,
+    /// Beam Materials (a beam with a material swatch).
+    FaMaterial,
+    /// Frame Analysis Settings (a beam with a gear).
+    FaSettings,
+    /// Diagram (a moment diagram over a beam).
+    FaDiagram,
+    /// Color Bar.
+    FaColorBar,
+    /// Out of date (a lightning bolt).
+    FaStale,
+    /// Report (a page with a diagram).
+    FaReport,
     /// Stress Analysis (a beam with a load).
     StressAnalysis,
     /// Shape Generator (an optimised bracket).
@@ -3514,6 +3526,42 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, k: &Palette) {
         }
         FaFinish => {
             p.closed(&[(2.5, 8.5), (6.5, 12.5), (13.5, 3.5)], acc);
+        }
+        FaMaterial => {
+            p.rect(1.5, 9.0, 14.5, 13.0, ink);
+            p.fill(&[(4.0, 2.5), (12.0, 2.5), (12.0, 7.0), (4.0, 7.0)], acc);
+        }
+        FaSettings => {
+            p.line(&[(1.5, 13.0), (14.5, 13.0)], ink);
+            p.circle(8.0, 6.5, 3.0, acc);
+            for (x, y) in [(8.0, 1.5), (8.0, 11.5), (3.0, 6.5), (13.0, 6.5)] {
+                p.line(
+                    &[(8.0 + (x - 8.0) * 0.6, 6.5 + (y - 6.5) * 0.6), (x, y)],
+                    acc,
+                );
+            }
+        }
+        FaDiagram => {
+            p.line(&[(1.5, 12.0), (14.5, 12.0)], ink);
+            p.closed(&[(1.5, 12.0), (8.0, 3.0), (14.5, 12.0)], warn);
+            for x in [4.5, 8.0, 11.5] {
+                p.line(&[(x, 12.0), (x, if x == 8.0 { 3.5 } else { 7.5 })], warn);
+            }
+        }
+        FaColorBar => {
+            p.fill(&[(5.0, 1.5), (11.0, 1.5), (11.0, 5.5), (5.0, 5.5)], warn);
+            p.fill(&[(5.0, 5.5), (11.0, 5.5), (11.0, 10.0), (5.0, 10.0)], ok);
+            p.fill(&[(5.0, 10.0), (11.0, 10.0), (11.0, 14.5), (5.0, 14.5)], acc);
+            p.rect(5.0, 1.5, 11.0, 14.5, ink);
+        }
+        FaReport => {
+            p.rect(3.0, 1.5, 13.0, 14.5, ink);
+            p.line(&[(5.0, 4.5), (11.0, 4.5)], ink);
+            p.line(&[(5.0, 11.5), (7.0, 8.0), (9.0, 10.0), (11.0, 6.5)], acc);
+        }
+        FaStale => {
+            p.fill(&[(10.0, 1.0), (3.5, 9.0), (8.5, 9.0)], warn);
+            p.fill(&[(7.5, 7.0), (12.5, 7.0), (6.0, 15.0)], warn);
         }
         StressAnalysis => {
             p.rect(1.0, 9.0, 15.0, 12.0, ink);

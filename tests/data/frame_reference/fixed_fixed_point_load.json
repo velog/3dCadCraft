@@ -1,0 +1,119 @@
+{
+ "id": "fixed_fixed_point_load",
+ "source": "closed form: middle deflection PL^3/192EI, end moments PL/8. Euler-Bernoulli beam theory: EI w'''' = q solved with the case's end conditions (also tabulated in Wikipedia, 'Deflection (engineering)')",
+ "nodes": [
+  [
+   0,
+   0,
+   0
+  ],
+  [
+   1000.0,
+   0,
+   0
+  ],
+  [
+   2000.0,
+   0,
+   0
+  ]
+ ],
+ "beams": [
+  {
+   "start": 0,
+   "end": 1,
+   "u": [
+    0,
+    1,
+    0
+   ],
+   "section": "s",
+   "material": "steel"
+  },
+  {
+   "start": 1,
+   "end": 2,
+   "u": [
+    0,
+    1,
+    0
+   ],
+   "section": "s",
+   "material": "steel"
+  }
+ ],
+ "sections": {
+  "s": {
+   "area": 1000.0,
+   "iu": 2000000.0,
+   "iv": 500000.0,
+   "j": 1000000.0,
+   "wu": 40000.0,
+   "wv": 20000.0,
+   "wt": 30000.0,
+   "au": 500.0,
+   "av": 500.0
+  }
+ },
+ "materials": {
+  "steel": {
+   "e": 210000.0,
+   "g": 80769.23076923077,
+   "rho": 7.85e-09
+  }
+ },
+ "supports": [
+  {
+   "node": 0,
+   "hold": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "node": 2,
+   "hold": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  }
+ ],
+ "loads": [
+  {
+   "node": 1,
+   "force": [
+    0,
+    0,
+    -6000.0
+   ]
+  }
+ ],
+ "expected": [
+  {
+   "output": "displacement",
+   "value": -0.5952380952380952,
+   "unit": "mm",
+   "tolerance": 1e-06,
+   "why": "the formula is exact for an Euler-Bernoulli beam; only rounding differs",
+   "node": 1,
+   "dof": 2
+  },
+  {
+   "output": "reaction_moment",
+   "value": 1500000.0,
+   "unit": "N mm",
+   "tolerance": 1e-09,
+   "why": "symmetry and compatibility",
+   "support": 0,
+   "dof": 4
+  }
+ ]
+}

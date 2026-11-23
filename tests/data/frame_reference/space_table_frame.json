@@ -1,0 +1,240 @@
+{
+ "id": "space_table_frame",
+ "source": "CalculiX 2.22 (the FreeCAD 1.1 bundle) run of the same model as a black box: B32R beams, PIPE section 60 x 4, 10 elements per member, steel E 210000 MPa, nu 0.3",
+ "nodes": [
+  [
+   0,
+   0,
+   0
+  ],
+  [
+   1500,
+   0,
+   0
+  ],
+  [
+   1500,
+   1000,
+   0
+  ],
+  [
+   0,
+   1000,
+   0
+  ],
+  [
+   0,
+   0,
+   1200
+  ],
+  [
+   1500,
+   0,
+   1200
+  ],
+  [
+   1500,
+   1000,
+   1200
+  ],
+  [
+   0,
+   1000,
+   1200
+  ]
+ ],
+ "beams": [
+  {
+   "start": 0,
+   "end": 4,
+   "u": [
+    1,
+    0,
+    0
+   ],
+   "section": "pipe",
+   "material": "steel"
+  },
+  {
+   "start": 1,
+   "end": 5,
+   "u": [
+    1,
+    0,
+    0
+   ],
+   "section": "pipe",
+   "material": "steel"
+  },
+  {
+   "start": 2,
+   "end": 6,
+   "u": [
+    1,
+    0,
+    0
+   ],
+   "section": "pipe",
+   "material": "steel"
+  },
+  {
+   "start": 3,
+   "end": 7,
+   "u": [
+    1,
+    0,
+    0
+   ],
+   "section": "pipe",
+   "material": "steel"
+  },
+  {
+   "start": 4,
+   "end": 5,
+   "u": [
+    0,
+    0,
+    1
+   ],
+   "section": "pipe",
+   "material": "steel"
+  },
+  {
+   "start": 5,
+   "end": 6,
+   "u": [
+    0,
+    0,
+    1
+   ],
+   "section": "pipe",
+   "material": "steel"
+  },
+  {
+   "start": 6,
+   "end": 7,
+   "u": [
+    0,
+    0,
+    1
+   ],
+   "section": "pipe",
+   "material": "steel"
+  },
+  {
+   "start": 7,
+   "end": 4,
+   "u": [
+    0,
+    0,
+    1
+   ],
+   "section": "pipe",
+   "material": "steel"
+  }
+ ],
+ "sections": {
+  "pipe": {
+   "area": 703.7167544041137,
+   "iu": 277264.4012352208,
+   "iv": 277264.4012352208,
+   "j": 554528.8024704416,
+   "wu": 9242.146707840693,
+   "wv": 9242.146707840693,
+   "wt": 18484.293415681386,
+   "au": 351.85837720205683,
+   "av": 351.85837720205683
+  }
+ },
+ "materials": {
+  "steel": {
+   "e": 210000.0,
+   "g": 80769.23076923077,
+   "rho": 7.85e-09
+  }
+ },
+ "supports": [
+  {
+   "node": 0,
+   "hold": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "node": 1,
+   "hold": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "node": 2,
+   "hold": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "node": 3,
+   "hold": [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  }
+ ],
+ "loads": [
+  {
+   "node": 4,
+   "force": [
+    2000.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "node": 6,
+   "force": [
+    0.0,
+    0.0,
+    -3000.0
+   ]
+  }
+ ],
+ "expected": [
+  {
+   "output": "displacement",
+   "node": 4,
+   "dof": 0,
+   "value": 2.577079,
+   "unit": "mm",
+   "tolerance": 0.02,
+   "why": "CalculiX expands each beam into 20-node bricks: shear deformation and the section's own discretisation are in its numbers, not in our Euler-Bernoulli beams"
+  },
+  {
+   "output": "displacement",
+   "node": 6,
+   "dof": 2,
+   "value": -0.02713703,
+   "unit": "mm",
+   "tolerance": 0.02,
+   "why": "CalculiX expands each beam into 20-node bricks: shear deformation and the section's own discretisation are in its numbers, not in our Euler-Bernoulli beams"
+  }
+ ]
+}
