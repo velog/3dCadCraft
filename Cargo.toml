@@ -131,8 +131,8 @@ solidcraft-doc = { path = "vendor/solidcraft-doc" }
 solidcraft-kernel = { path = "vendor/solidcraft-kernel" }
 solidcraft-smlib = { path = "vendor/solidcraft-smlib" }
 
-# solidcore main (45b62d3, 2026-11-20) plus our speed fixes (branch solidcore-update3 of our fork
-# velog/solidcore, rev 8d3797f; vendor/README.md lists them).
+# solidcore main (6859c70, 2026-12-01) plus our speed fixes (branch solidcore-update4 of our fork
+# velog/solidcore; WIP: local path until the fork is pushed; vendor/README.md lists them).
 # Drop it when upstream has them.
 [patch."https://github.com/tangency-labs/solidcore"]
-solidcore = { git = "https://github.com/velog/solidcore", rev = "8d3797f1d9bc11b8330746eb75e170ed404c7d58" }
+solidcore = { path = "G:/bs/score4/crates/solidcore" }

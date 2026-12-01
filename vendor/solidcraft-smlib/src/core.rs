@@ -10,7 +10,7 @@ use std::sync::{Mutex, PoisonError};
 
 use solidcore::geom::attribute::{AttributeStore, ObjectKey};
 use solidcore::geom::vector3d::Vec3;
-use solidcore::kernel::{CancelToken, Kernel, KernelOptions, Rng, UpstreamFixes};
+use solidcore::kernel::{CancelToken, Kernel, KernelOptions, UpstreamFixes};
 use solidcore::mass::integrator::properties::{PropertyAttributes, brep_volume};
 use solidcore::primitive::api_primitives as primitives;
 
@@ -142,9 +142,7 @@ fn put_kernel(k: Option<Kernel>) {
 /// the stations it remembers; marks, identities and what is only kept to reuse memory change no
 /// answer. Tolerances and fixes are the same on every kernel.)
 fn start_clean(k: &mut Kernel) {
-    k.rng = Rng::new(KernelOptions::default().seed);
     *k.blend_station_memo.borrow_mut() = Default::default();
-    k.fillet_point_step.set(None);
     k.upstream_ub_passed.clear();
 }
 
