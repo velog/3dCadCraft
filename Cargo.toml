@@ -45,12 +45,12 @@ slotmap = { version = "1.1", features = ["serde"] }
 
 # Exact B-rep kernel: SolidCraft's kernel crate (MIT OR Apache-2.0, built on
 # truck, Apache-2.0), pinned to a reviewed commit. See ATTRIBUTION.md.
-solidcraft-kernel = { git = "https://github.com/tangency-labs/solidcraft", rev = "c7dcab172faf351d77983b78cdffe18059e35dda" }
-solidcraft-geom = { git = "https://github.com/tangency-labs/solidcraft", rev = "c7dcab172faf351d77983b78cdffe18059e35dda" }
-solidcore-record = { git = "https://github.com/tangency-labs/solidcore", rev = "f5e8e9a29e0c9b7cf6c4040a5bc8878382b3c62f" }
+solidcraft-kernel = { git = "https://github.com/tangency-labs/solidcraft", rev = "2bddc670feb7f63c67f446e939d0ddbc536ede90" }
+solidcraft-geom = { git = "https://github.com/tangency-labs/solidcraft", rev = "2bddc670feb7f63c67f446e939d0ddbc536ede90" }
+solidcore-record = { git = "https://github.com/tangency-labs/solidcraft", rev = "2bddc670feb7f63c67f446e939d0ddbc536ede90" }
 # Sheet metal (5.6): SolidCraft's sheet body model (flat pattern, bends, flanges),
 # reached only through `kernel::exact::sheet_metal`. See ATTRIBUTION.md.
-solidcraft-doc = { git = "https://github.com/tangency-labs/solidcraft", rev = "c7dcab172faf351d77983b78cdffe18059e35dda" }
+solidcraft-doc = { git = "https://github.com/tangency-labs/solidcraft", rev = "2bddc670feb7f63c67f446e939d0ddbc536ede90" }
 
 # --- Serialization (file format + JSON-RPC/MCP payloads) -------------------
 serde = { version = "1.0", features = ["derive", "rc"] }
@@ -129,10 +129,13 @@ codegen-units = 16
 [patch."https://github.com/tangency-labs/solidcraft"]
 solidcraft-doc = { path = "vendor/solidcraft-doc" }
 solidcraft-kernel = { path = "vendor/solidcraft-kernel" }
-solidcraft-smlib = { path = "vendor/solidcraft-smlib" }
-
-# solidcore main (6859c70, 2026-12-01) plus our speed fixes (branch solidcore-update4 of our fork
-# velog/solidcore; WIP: local path until the fork is pushed; vendor/README.md lists them).
+# SolidCraft carries solidcore as a subtree (solidcore main 6859c70, 2026-12-01); every solidcore
+# crate is our fork's instead: that commit plus our speed fixes (branch solidcore-update4 of our
+# fork velog/solidcore; WIP: local path until the fork is pushed; vendor/README.md lists them).
 # Drop it when upstream has them.
-[patch."https://github.com/tangency-labs/solidcore"]
 solidcore = { path = "G:/bs/score4/crates/solidcore" }
+solidcore-record = { path = "G:/bs/score4/crates/solidcore-record" }
+solidcore-ops = { path = "G:/bs/score4/crates/solidcore-ops" }
+solidcore-tess = { path = "G:/bs/score4/crates/solidcore-tess" }
+solidcore-step = { path = "G:/bs/score4/crates/solidcore-step" }
+solidcore-cadir = { path = "G:/bs/score4/crates/solidcore-cadir" }

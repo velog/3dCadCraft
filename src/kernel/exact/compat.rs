@@ -206,7 +206,7 @@ pub mod sk {
 pub mod prelude {
     pub use super::BodyCompat as _;
     pub use solidcraft_geom::{Loop2Geom as _, PlaneGeom as _, Region2Geom as _, Seg2Geom as _};
-    pub use solidcraft_geom::{Vec2Geom as _, Vec3Geom as _};
+    pub use solidcraft_geom::{MeshGeom as _, Vec2Geom as _, Vec3Geom as _};
 }
 
 use sk::{Body, Result};
@@ -215,7 +215,8 @@ use sk::{Body, Result};
 pub trait BodyCompat {
     fn tessellate(&self, tol: f64) -> Result<sg::Mesh>;
     fn display_mesh(&self, tol: f64) -> Result<sg::Mesh>;
-    fn contains(&self, p: sg::Vec3) -> bool;
+    /// Inside, the boundary not included (the kernel's own `Body::contains` counts the boundary).
+    fn strictly_contains(&self, p: sg::Vec3) -> bool;
     fn face_corners(&self) -> Vec<Option<sg::Vec3>>;
 }
 
@@ -226,7 +227,7 @@ impl BodyCompat for Body {
     fn display_mesh(&self, tol: f64) -> Result<sg::Mesh> {
         self.mesh(&sk::MeshTolerance::display(tol))
     }
-    fn contains(&self, p: sg::Vec3) -> bool {
+    fn strictly_contains(&self, p: sg::Vec3) -> bool {
         matches!(self.classify_point(p), Ok(sk::PointClass::Inside))
     }
     fn face_corners(&self) -> Vec<Option<sg::Vec3>> {

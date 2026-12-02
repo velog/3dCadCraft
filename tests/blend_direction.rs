@@ -4,6 +4,7 @@
 
 mod common;
 use common::*;
+use solidcraft_geom::MeshGeom as _;
 
 use cadcraft3d::part::blend::{BlendFeature, BlendKind, ChamferMethod, EdgeRef};
 use cadcraft3d::part::frame::{Loop, draw_loop};

@@ -1467,7 +1467,7 @@ pub fn bounds(s: &ExactSolid) -> Option<(Point3, Point3)> {
 
 /// Whether `p` lies inside the solid's material.
 pub fn contains(s: &ExactSolid, p: Point3) -> bool {
-    crate::diagnostics::crash::guard(|| s.body.contains(v3(&p))).unwrap_or(false)
+    crate::diagnostics::crash::guard(|| s.body.strictly_contains(v3(&p))).unwrap_or(false)
 }
 
 /// [`contains`] for many points: whether a point is in any of `solids`, each meshed once (each
@@ -1615,8 +1615,11 @@ pub fn step_text_painted(
                             face,
                             color,
                             opacity,
+                            name: None,
                         })
                         .collect(),
+                    name: None,
+                    layer: None,
                 });
                 s.body
                     .clone()
@@ -2556,7 +2559,7 @@ fn plane_cavity(
         if beyond_opening(&p3(*q)) {
             continue;
         }
-        if !guarded("contains", || Ok(s.body.contains(*q)))? {
+        if !guarded("contains", || Ok(s.body.strictly_contains(*q)))? {
             return Err("not supported yet: a cavity reaching past a curved face".into());
         }
         let near = mesh
@@ -4569,7 +4572,7 @@ fn add_solid(out: &mut BRep, s: &ExactSolid, lenient: bool) -> Result<(), String
             return *known;
         }
         let inside =
-            |p: Point3| crate::diagnostics::crash::guard(|| body.contains(v3(&p))).unwrap_or(false);
+            |p: Point3| crate::diagnostics::crash::guard(|| body.strictly_contains(v3(&p))).unwrap_or(false);
         let r = inside(c + u * eps) && !inside(c - u * eps);
         if let Some(slot) = flips.borrow_mut().get_mut(f) {
             *slot = Some(r);

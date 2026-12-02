@@ -1,107 +1,20 @@
-//! The SolidCraft document: user and model parameters, and a parametric timeline of features
-//! (sketches, extrudes, revolves, fillets, primitives, combines…). Evaluating the timeline with
-//! the kernel produces the model (bodies and solved sketches). Evaluation is incremental: a
-//! feature is recomputed only when it, a parameter it uses, or an earlier feature changed.
-#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
-#![forbid(unsafe_code)]
+//! SolidCraft's sheet metal body model (`crates/doc`, `sheet.rs` and `sheet_convert.rs` at
+//! SolidCraft `8f67c7f`, MIT OR Apache-2.0), cut out of its document crate with what they need:
+//! rule expressions (`expr`), the transforms, a body with its mesh and the error type. SolidCraft
+//! replaced this model with one on the part's surfaces (#6748); 3DCadCraft keeps it, see
+//! `vendor/README.md`.
+#![allow(clippy::all, missing_docs, dead_code, unused_imports)]
 
-pub mod appearance;
-pub mod appearance_pack;
-mod assembly;
-mod body_transfer;
-mod body_transfer_sheet;
-mod browser_tree;
-pub mod pbr_appearance;
-pub use body_transfer::{valid_transfer_matrix, validate_body_transfer};
-pub mod canvas;
-mod clipboard;
-pub use clipboard::{clone_expression, remap_topology};
-pub mod component_color;
-mod component_removal;
-pub use component_removal::RemovedTree;
-pub mod config;
-pub mod construct;
-pub mod display_quality;
-pub mod display_units;
-mod document;
-pub mod drawing;
-mod eval;
+use solidcore_record::Vec3;
+use solidcraft_geom::prelude::*;
+
 pub mod expr;
-pub mod face_anchor;
-mod feature_geometry;
-mod feature_refs;
-pub use face_anchor::{FaceAnchor, FaceAttachmentStatus};
-pub mod format;
-mod format_offsets;
-pub mod frame;
-mod history_names;
-pub mod hole_reference;
-pub mod ids;
-mod inline_params;
-pub use format_offsets::whole_profile_selection_from_value;
-pub use inline_params::Defined;
-pub mod joints;
-mod lineage;
-pub mod metadata;
-pub use metadata::Metadata;
-pub mod motion;
-mod name_lookup;
-mod names;
-pub mod naming;
-mod params;
-pub mod persistent_name;
-pub mod physical_material;
-mod piece_names;
-pub mod pipe_thread_catalog;
-pub mod pipe_thread_sizes;
-pub mod point_cloud;
-mod point_cloud_complex;
-pub mod point_cloud_distribution;
-mod points;
-mod profile_refs;
-pub mod progress;
-mod thread_catalog;
-pub use thread_catalog::{
-    DRILL_ALLOWANCE, TaperDrill, TappedThread, TappedThreadFamily, metric_tap_drill, parse_tapped_thread, tapped_thread_sizes, untabulated_taper_tap,
-};
-mod walk;
-pub use profile_refs::{capture_profile_selection, profile_fallback_notes, profile_selection_indices, profile_selection_indices_lenient};
-pub mod plastic;
-mod print_face;
-pub use print_face::PrintFace;
-pub mod project;
-mod project3d;
-pub mod render_aging;
-pub mod render_job;
-pub mod render_optics;
-pub mod render_resources;
-pub mod render_settings;
-pub mod render_surface;
 pub mod sheet;
-pub mod sketch_equation;
-pub mod text_params;
-pub mod thread_forms;
+mod appearance;
+mod model;
 
-pub use assembly::{
-    BomType, IDENTITY, MAX_PLACEMENT_DEPTH, MAX_PLACEMENTS, Mat, Occurrence, WorldNames, apply_point, apply_vector, is_identity, is_placement,
-    map_point_expr, map_vector_expr, mat_inverse, mat_mul, rigid,
-};
-pub use document::*;
-pub use eval::{
-    EdgeRef, FeatureResult, KeptSeparate, Model, ModelBody, ModelState, PlacedBodies, RevolveExtent, SavedModel, SolvedSketch, ThreadInfo,
-    blend_target, curve_pick_error, draft_corner_options, edge_names_for, edge_refs, face_point_names, face_point_state, hole_direction_at,
-    hole_on_surface, import_body_names, join_pieces_added, map_wire, metric_thread_sizes, object_height, parse_metric_thread, pattern_matrices,
-    revolve_extent, revolve_extent_for_handle, revolve_extent_with_convention, select_profiles, sketch_hole_direction, sketch_line_plane,
-    state_in_frame, state_in_frame_at, suggested_thread, suggested_thread_in, tangent_face_chain, through_all_distance, world_state,
-    world_state_reusing,
-};
-pub use eval::{EvalCache, KeptResults};
-pub use expr::Expr;
-pub use names::{BodyName, FeatureId, FeatureName, SketchId, copy_name};
-pub use params::{ParamRow, ParamUser, cycles};
-pub use points::{Dir, FacePick, Position, plain};
+pub use model::ModelBody;
 pub use solidcraft_kernel as kernel;
-pub use solidcraft_sketch as sketch;
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum DocError {
@@ -111,8 +24,6 @@ pub enum DocError {
     Invalid(String),
     #[error("unknown {0}")]
     Unknown(String),
-    #[error(transparent)]
-    Sketch(#[from] solidcraft_sketch::SketchError),
     #[error(transparent)]
     Kernel(#[from] solidcraft_kernel::KernelError),
     /// A stored reference (a face or edge name, a piece of a split face) no longer finds exactly
@@ -154,14 +65,110 @@ pub fn reselect_parts(text: &str) -> Option<(&str, &str)> {
 
 pub type Result<T> = std::result::Result<T, DocError>;
 
-#[cfg(test)]
-mod coil_tests;
-#[cfg(test)]
-mod feature_walk_tests;
-#[cfg(test)]
-mod named_projection_tests;
-#[cfg(test)]
-mod tests;
+/// Column-major 4×4 affine transform (`m[col][row]`).
+pub type Mat = [[f64; 4]; 4];
 
-mod anchor_frame;
-pub use anchor_frame::state_in_face_anchor_frame;
+pub const IDENTITY: Mat = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
+
+pub fn mat_mul(a: &Mat, b: &Mat) -> Mat {
+    let mut r = [[0.0; 4]; 4];
+    for (c, col) in r.iter_mut().enumerate() {
+        for (row, cell) in col.iter_mut().enumerate() {
+            *cell = (0..4).map(|k| a[k][row] * b[c][k]).sum();
+        }
+    }
+    r
+}
+
+pub fn apply_point(m: &Mat, p: Vec3) -> Vec3 {
+    Vec3::new(
+        m[0][0] * p.x + m[1][0] * p.y + m[2][0] * p.z + m[3][0],
+        m[0][1] * p.x + m[1][1] * p.y + m[2][1] * p.z + m[3][1],
+        m[0][2] * p.x + m[1][2] * p.y + m[2][2] * p.z + m[3][2],
+    )
+}
+
+pub fn apply_vector(m: &Mat, v: Vec3) -> Vec3 {
+    Vec3::new(
+        m[0][0] * v.x + m[1][0] * v.y + m[2][0] * v.z,
+        m[0][1] * v.x + m[1][1] * v.y + m[2][1] * v.z,
+        m[0][2] * v.x + m[1][2] * v.y + m[2][2] * v.z,
+    )
+}
+
+pub fn is_identity(m: &Mat) -> bool {
+    m.iter().flatten().zip(IDENTITY.iter().flatten()).all(|(a, b)| (a - b).abs() < 1e-12)
+}
+
+/// Inverse of an affine transform.
+pub fn mat_inverse(m: &Mat) -> Option<Mat> {
+    let a = |r: usize, c: usize| m[c][r];
+    let det = a(0, 0) * (a(1, 1) * a(2, 2) - a(1, 2) * a(2, 1)) - a(0, 1) * (a(1, 0) * a(2, 2) - a(1, 2) * a(2, 0))
+        + a(0, 2) * (a(1, 0) * a(2, 1) - a(1, 1) * a(2, 0));
+    if det.abs() < 1e-14 || !det.is_finite() {
+        return None;
+    }
+    let inv = |r: usize, c: usize| -> f64 {
+        // Cofactor of (c, r) / det.
+        let (r0, r1) = match c {
+            0 => (1, 2),
+            1 => (0, 2),
+            _ => (0, 1),
+        };
+        let (c0, c1) = match r {
+            0 => (1, 2),
+            1 => (0, 2),
+            _ => (0, 1),
+        };
+        let minor = a(r0, c0) * a(r1, c1) - a(r0, c1) * a(r1, c0);
+        let sign = if (r + c).is_multiple_of(2) { 1.0 } else { -1.0 };
+        sign * minor / det
+    };
+    let mut out = IDENTITY;
+    for (c, col) in out.iter_mut().enumerate().take(3) {
+        for (r, cell) in col.iter_mut().enumerate().take(3) {
+            *cell = inv(r, c);
+        }
+    }
+    let t = Vec3::new(m[3][0], m[3][1], m[3][2]);
+    let it = apply_vector(&out, t);
+    out[3] = [-it.x, -it.y, -it.z, 1.0];
+    Some(out)
+}
+
+/// Whether `m` is a placement an occurrence may have: finite, a rotation (orthonormal axes, not
+/// mirrored) and a translation within 1e9 mm, its last column `0, 0, 0, 1`. Every placement is
+/// checked against this where it enters the document (a design file, a command, an import).
+pub fn is_placement(m: &Mat) -> bool {
+    let axis = |i: usize| Vec3::new(m[i][0], m[i][1], m[i][2]);
+    let (x, y, z) = (axis(0), axis(1), axis(2));
+    m.iter().flatten().all(|v| v.is_finite())
+        && m[3][..3].iter().all(|v| v.abs() <= 1e9)
+        && [x, y, z].iter().all(|v| (v.dot(*v) - 1.0).abs() < 1e-6)
+        && x.dot(y).abs() < 1e-6
+        && x.dot(z).abs() < 1e-6
+        && y.dot(z).abs() < 1e-6
+        && x.cross(y).dot(z) > 0.0
+        && [m[0][3], m[1][3], m[2][3]].iter().all(|v| v.abs() < 1e-9)
+        && (m[3][3] - 1.0).abs() < 1e-9
+}
+
+/// A rigid transform: rotation by `angle` about `axis` through `origin`, then a translation.
+pub fn rigid(translate: Vec3, origin: Vec3, axis: Vec3, angle: f64) -> Mat {
+    let k = axis.normalized().unwrap_or(Vec3::Z);
+    let (s, c) = angle.sin_cos();
+    let t = 1.0 - c;
+    let r = [
+        [t * k.x * k.x + c, t * k.x * k.y + s * k.z, t * k.x * k.z - s * k.y],
+        [t * k.x * k.y - s * k.z, t * k.y * k.y + c, t * k.y * k.z + s * k.x],
+        [t * k.x * k.z + s * k.y, t * k.y * k.z - s * k.x, t * k.z * k.z + c],
+    ];
+    let mut m = IDENTITY;
+    for (mc, rc) in m.iter_mut().zip(r) {
+        mc[..3].copy_from_slice(&rc);
+    }
+    let ro = apply_vector(&m, origin);
+    let tr = origin - ro + translate;
+    m[3] = [tr.x, tr.y, tr.z, 1.0];
+    m
+}

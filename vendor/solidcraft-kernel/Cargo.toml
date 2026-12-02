@@ -1,19 +1,26 @@
 [package]
 name = "solidcraft-kernel"
 description = "SolidCraft B-rep kernel boundary: solids, extrude/revolve/booleans/fillets, meshes, measures and STEP, behind our own API (implemented with solidcore)"
-version = "0.40.0-rc.2"
+version = "0.53.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-
+build = "build.rs"
 
 [dependencies]
-solidcore-record = { git = "https://github.com/tangency-labs/solidcore", rev = "f5e8e9a29e0c9b7cf6c4040a5bc8878382b3c62f" }
-solidcraft-geom = { git = "https://github.com/tangency-labs/solidcraft", rev = "c7dcab172faf351d77983b78cdffe18059e35dda" }
-solidcraft-smlib = { git = "https://github.com/tangency-labs/solidcraft", rev = "c7dcab172faf351d77983b78cdffe18059e35dda" }
-solidcraft-profile = { git = "https://github.com/tangency-labs/solidcraft", rev = "c7dcab172faf351d77983b78cdffe18059e35dda" }
-solidcraft-step = { git = "https://github.com/tangency-labs/solidcraft", rev = "c7dcab172faf351d77983b78cdffe18059e35dda" }
+solidcraft-kernel-services = { git = "https://github.com/tangency-labs/solidcraft", rev = "2bddc670feb7f63c67f446e939d0ddbc536ede90" }
+solidcore-record = { git = "https://github.com/tangency-labs/solidcraft", rev = "2bddc670feb7f63c67f446e939d0ddbc536ede90" }
+solidcore-ops = { git = "https://github.com/tangency-labs/solidcraft", rev = "2bddc670feb7f63c67f446e939d0ddbc536ede90" }
+solidcore-tess = { git = "https://github.com/tangency-labs/solidcraft", rev = "2bddc670feb7f63c67f446e939d0ddbc536ede90" }
+solidcraft-geom = { git = "https://github.com/tangency-labs/solidcraft", rev = "2bddc670feb7f63c67f446e939d0ddbc536ede90" }
+solidcraft-kernel-api = { git = "https://github.com/tangency-labs/solidcraft", rev = "2bddc670feb7f63c67f446e939d0ddbc536ede90" }
+solidcraft-smlib = { git = "https://github.com/tangency-labs/solidcraft", rev = "2bddc670feb7f63c67f446e939d0ddbc536ede90" }
+solidcraft-profile = { git = "https://github.com/tangency-labs/solidcraft", rev = "2bddc670feb7f63c67f446e939d0ddbc536ede90" }
+solidcore-step = { git = "https://github.com/tangency-labs/solidcraft", rev = "2bddc670feb7f63c67f446e939d0ddbc536ede90" }
+solidcore-cadir = { git = "https://github.com/tangency-labs/solidcraft", rev = "2bddc670feb7f63c67f446e939d0ddbc536ede90" }
+cadmpeg-ir = "=0.6.12"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.10"
 thiserror = "2"
 log = "0.4"
 spade = { version = "2.15", default-features = false, features = ["std"] }
@@ -21,7 +28,16 @@ web-time = "1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rayon = "1.12"
+sysinfo = { version = "0.40.1", default-features = false, features = ["system"] }
 
 [dev-dependencies]
-solidcraft-profile = { git = "https://github.com/tangency-labs/solidcraft", rev = "c7dcab172faf351d77983b78cdffe18059e35dda", features = ["enabled"] }
+solidcraft-profile = { git = "https://github.com/tangency-labs/solidcraft", rev = "2bddc670feb7f63c67f446e939d0ddbc536ede90", features = ["enabled"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
+
+[features]
+solidcore-profile = ["solidcraft-smlib/solidcore-profile"]
+backend-loopback = []
+
+[lints.rust]
+# SolidCraft's Open CASCADE backend: never built here (vendor/README.md).
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("backend-occt"))'] }

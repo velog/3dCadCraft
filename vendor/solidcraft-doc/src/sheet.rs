@@ -16,15 +16,12 @@ use solidcraft_geom::{Aabb2, LINEAR_TOL, Ring};
 use solidcraft_kernel::{self as kernel, Body, EdgeSpec, FaceSpec, SurfSpec};
 
 use crate::expr::{self, Kind, Value};
-use crate::{DocError, Document, IDENTITY, Mat, Result, apply_point, apply_vector, mat_inverse, mat_mul};
+use crate::{DocError, IDENTITY, Mat, Result, apply_point, apply_vector, mat_inverse, mat_mul};
 
 #[path = "sheet_convert.rs"]
 mod convert;
-#[path = "sheet_face_names.rs"]
-mod face_names;
-pub use convert::{bend_edge_names, convert_body};
+pub use convert::convert_body;
 pub(crate) use convert::{outline_loop, round_wall};
-pub use face_names::body_sheet_face_names;
 
 // Bound the aggregate geometry, including sampled curves and intermediate clipping pieces.
 // These are work limits, never geometry truncation: a larger input returns a useful error.
@@ -485,57 +482,6 @@ pub struct RuleValues {
     pub angle_display: AngleDisplay,
 }
 
-impl Document {
-    /// A rule by name, the active one, or the default steel rule.
-    pub fn sheet_rule(&self, name: Option<&str>) -> SheetRule {
-        let want = name.or(self.sheet.active.as_deref());
-        want.and_then(|n| self.sheet.rules.iter().find(|r| r.name == n))
-            .or_else(|| self.sheet.rules.first())
-            .cloned()
-            .unwrap_or_else(SheetRule::steel)
-    }
-
-    /// Evaluate a rule: `Thickness` in its expressions is the rule's thickness.
-    pub fn rule_values(&self, vals: &std::collections::BTreeMap<String, Value>, r: &SheetRule) -> Result<RuleValues> {
-        self.rule_values_at(vals, r, None)
-    }
-
-    /// Evaluate a rule for a sheet `thickness` thick (a converted body's own thickness), or the
-    /// rule's thickness: `Thickness` in its expressions is the sheet's.
-    pub fn rule_values_at(&self, vals: &std::collections::BTreeMap<String, Value>, r: &SheetRule, thickness: Option<f64>) -> Result<RuleValues> {
-        let look = |n: &str| vals.get(n).copied().ok_or_else(|| DocError::Expr(format!("unknown parameter `{n}`")));
-        let t = match thickness {
-            Some(t) => t,
-            None => expr::eval_with(&r.thickness, &look)?.to_kind(Kind::Length)?,
-        };
-        if !(t > 0.0 && t < 1e4) {
-            return Err(DocError::Invalid("the sheet thickness must be positive".into()));
-        }
-        let with_t = |e: &str, k: Kind| -> Result<f64> {
-            let f = |n: &str| if n == "Thickness" && !vals.contains_key("Thickness") { Ok(Value::length(t)) } else { look(n) };
-            expr::eval_with(e, &f)?.to_kind(k)
-        };
-        let v = RuleValues {
-            thickness: t,
-            k_factor: with_t(&r.k_factor, Kind::Unitless)?,
-            bend_radius: with_t(&r.bend_radius, Kind::Length)?,
-            relief_width: with_t(&r.relief_width, Kind::Length)?,
-            relief_depth: with_t(&r.relief_depth, Kind::Length)?,
-            corner_relief: with_t(&r.corner_relief, Kind::Length)?,
-            corner_relief_shape: ReliefShape::parse(&r.corner_relief_shape).ok_or_else(|| {
-                DocError::Invalid(format!("unknown corner relief shape `{}` (notch, round, rectangular or tear)", r.corner_relief_shape))
-            })?,
-            hem_gap: with_t(&r.hem_gap, Kind::Length)?,
-            gap: with_t(&r.gap, Kind::Length)?,
-            angle_display: AngleDisplay::parse(&r.angle_display)
-                .ok_or_else(|| DocError::Invalid(format!("unknown bend angle display `{}` (bend or included)", r.angle_display)))?,
-        };
-        if !(0.0..=1.0).contains(&v.k_factor) || v.bend_radius < 0.0 {
-            return Err(DocError::Invalid("the K-factor must be 0…1 and the bend radius positive".into()));
-        }
-        Ok(v)
-    }
-}
 
 /// Inventor's hem types (3DCadCraft addition, [`SheetBody::add_hem_shape`]). `gap` is the
 /// distance between the inner faces, so a 180° bend's inner radius is half of it; `length` runs
@@ -6786,37 +6732,6 @@ pub fn sheet_face_name(body: &str, face: &str) -> String {
     format!("sheet:{body}:{face}")
 }
 
-/// Point the sheet face a sketch plane is attached to (also beneath an offset or a rotation)
-/// at body `new`, when it is on body `old`.
-pub fn rename_plane_sheet_body(plane: &mut crate::PlaneRef, old: &str, new: &str) {
-    match plane {
-        crate::PlaneRef::Face { name: Some(name), anchor: None, .. } => {
-            let renamed = split_sheet_face_name(name).filter(|(body, _)| *body == old).map(|(_, face)| sheet_face_name(new, face));
-            if let Some(renamed) = renamed {
-                *name = renamed;
-            }
-        }
-        crate::PlaneRef::Offset { base, .. }
-        | crate::PlaneRef::ThroughPoint { base, .. }
-        | crate::PlaneRef::AtAngle { base, .. }
-        | crate::PlaneRef::Flipped { base, .. } => rename_plane_sheet_body(base, old, new),
-        _ => {}
-    }
-}
-
-/// The sheet face a sketch plane is attached to (also beneath an offset or a rotation): its
-/// [`sheet_face_name`].
-pub fn plane_sheet_face(plane: &crate::PlaneRef) -> Option<&str> {
-    match plane {
-        crate::PlaneRef::Face { name: Some(name), anchor: None, .. } if split_sheet_face_name(name).is_some() => Some(name),
-        crate::PlaneRef::Offset { base, .. }
-        | crate::PlaneRef::ThroughPoint { base, .. }
-        | crate::PlaneRef::AtAngle { base, .. }
-        | crate::PlaneRef::Flipped { base, .. } => plane_sheet_face(base),
-        _ => None,
-    }
-}
-
 /// The body and the `<panel>:<side>` of a [`sheet_face_name`].
 pub fn split_sheet_face_name(name: &str) -> Option<(&str, &str)> {
     let rest = name.strip_prefix("sheet:")?;
@@ -6824,27 +6739,6 @@ pub fn split_sheet_face_name(name: &str) -> Option<(&str, &str)> {
     let (body, panel) = head.rsplit_once(':')?;
     (!body.is_empty() && !panel.is_empty() && !side.is_empty()).then_some(())?;
     Some((body, rest.get(body.len() + 1..)?))
-}
-
-/// The plane of the sheet face with a [`sheet_face_name`], in the body's own coordinates.
-pub fn sheet_face_plane(st: &crate::ModelState, name: &str) -> Option<(String, Plane)> {
-    let (body, face) = split_sheet_face_name(name)?;
-    let plane = st.sheets.iter().find(|s| s.body == body)?.panel_face(face)?;
-    Some((body.to_string(), plane))
-}
-
-/// Persistent names of the sheet edges nearest each world point (empty when none).
-pub fn sheet_edge_names(st: &crate::ModelState, pts: &[Vec3]) -> Vec<String> {
-    pts.iter()
-        .map(|p| {
-            st.sheets
-                .iter()
-                .filter_map(|sh| sh.edge_at(*p).map(|e| (e.4, sh)))
-                .min_by(|a, b| a.0.total_cmp(&b.0))
-                .and_then(|(_, sh)| sh.edge_name(*p))
-                .unwrap_or_default()
-        })
-        .collect()
 }
 
 #[cfg(test)]

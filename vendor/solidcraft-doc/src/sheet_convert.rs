@@ -730,18 +730,6 @@ fn drawn(trimmed: &[Vec2], from: &[Option<usize>], pts: &[Vec2], round: &[Option
     Ok(Some(Loop2 { segs }))
 }
 
-/// Names of the edges of `body` at the bend points, to find them again after the body changes.
-/// A point on no edge gets none: the conversion then says so, instead of bending the edge that
-/// happens to be nearest. A point on a chamfer or a bend cylinder gets none either: it stays that
-/// chamfer's or cylinder's point.
-pub fn bend_edge_names(st: &crate::ModelState, body: &str, pts: &[Vec3]) -> Vec<String> {
-    let Some(b) = st.body(body) else { return Vec::new() };
-    let (mesh, near, tol) = (b.mesh(), (b.body.size() * 2e-3).max(1e-3), (b.body.size() * 1e-6).max(1e-6));
-    let on = |p: &Vec3| {
-        chamfer_at(b, &mesh, *p, tol, near).is_none() && mesh.edges.iter().any(|e| e.windows(2).any(|w| p.dist_to_segment(w[0], w[1]) <= near))
-    };
-    pts.iter().zip(crate::naming::edge_names_at(b, pts)).map(|(p, name)| if on(p) { name } else { String::new() }).collect()
-}
 
 /// Convert body `mb` to a sheet under the rule `rule`, whose values for a sheet of a thickness
 /// (`None`: the rule's own) are `values`: `face` is a point on the fixed face and `bends` are
