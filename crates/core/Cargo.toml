@@ -17,6 +17,11 @@ path = "../../src/core_lib.rs"
 name = "3dcadcraft-mcp"
 path = "../../src/mcp_main.rs"
 
+[features]
+default = ["inventor"]
+# Inventor `.ipt` / `.iam` import (spec 7.7a §6a): MitCad's readers in `vendor/mitcad` (MIT).
+inventor = ["dep:mitcad-ipt", "dep:mitcad-asm"]
+
 [dependencies]
 # --- Math & kernel ---------------------------------------------------------
 nalgebra = { version = "0.35", features = ["serde-serialize"] }
@@ -34,6 +39,11 @@ solidcraft-doc = { git = "https://github.com/tangency-labs/solidcraft", rev = "2
 # Dynamic Simulation (7.2): SolidCraft's multibody dynamics crate, copied from its main
 # (vendor/README.md), reached only through `assembly::dynamics`. See ATTRIBUTION.md.
 solidcraft-dynamics = { git = "https://github.com/tangency-labs/solidcraft", rev = "2bddc670feb7f63c67f446e939d0ddbc536ede90" }
+
+# Inventor files (spec 7.7a §6a): MitCad's pure-Rust readers (MIT), copied unchanged into
+# vendor/mitcad (vendor/README.md, ATTRIBUTION.md), reached only through `part::inventor`.
+mitcad-ipt = { path = "../../vendor/mitcad/ipt", optional = true }
+mitcad-asm = { path = "../../vendor/mitcad/asm", optional = true }
 
 # --- Serialization (file format + JSON-RPC/MCP payloads) -------------------
 serde = { version = "1.0", features = ["derive", "rc"] }

@@ -184,6 +184,9 @@ pub enum SourceKind {
     Iges,
     /// A mesh (`.stl`, `.obj`): embedded as OBJ text ([`mesh_text`]).
     Mesh,
+    /// An Inventor part or assembly (`.ipt`, `.iam`): its stored bodies and product tree restated
+    /// as STEP ([`super::inventor`]), then embedded.
+    Inventor,
 }
 
 impl SourceKind {
@@ -194,16 +197,20 @@ impl SourceKind {
             "step" | "stp" => Some(SourceKind::Step),
             "igs" | "iges" => Some(SourceKind::Iges),
             "stl" | "obj" | "3mf" => Some(SourceKind::Mesh),
+            "ipt" | "iam" => Some(SourceKind::Inventor),
             _ => None,
         }
     }
 }
 
 /// Every extension Import reads (lower case, without the dot).
-pub const SOURCE_EXTENSIONS: [&str; 7] = ["step", "stp", "igs", "iges", "stl", "obj", "3mf"];
+pub const SOURCE_EXTENSIONS: [&str; 9] = [
+    "step", "stp", "igs", "iges", "stl", "obj", "3mf", "ipt", "iam",
+];
 
 /// The text an Import of `path` embeds, from the file's `bytes`: STEP as it is, IGES restated as
-/// STEP (millimetres), a mesh as OBJ text with its coordinates times `scale` (its unit in mm).
+/// STEP (millimetres), a mesh as OBJ text with its coordinates times `scale` (its unit in mm), an
+/// Inventor file as STEP of its stored bodies (an assembly with its own files, read from disk).
 pub fn source_text(path: &std::path::Path, bytes: &[u8], scale: Real) -> Result<String, String> {
     match SourceKind::of(path).unwrap_or(SourceKind::Step) {
         SourceKind::Mesh => mesh_text(bytes, &path.display().to_string(), scale),
@@ -212,6 +219,13 @@ pub fn source_text(path: &std::path::Path, bytes: &[u8], scale: Real) -> Result<
             let (step, warnings) = exact::iges_to_step(&String::from_utf8_lossy(bytes))?;
             for w in warnings.iter().take(5) {
                 log::warn!("IGES {}: {w}", path.display());
+            }
+            Ok(step)
+        }
+        SourceKind::Inventor => {
+            let step = super::inventor::step_text(path, bytes)?;
+            for n in super::inventor::notes(&step).iter().take(5) {
+                log::warn!("Inventor {}: {n}", path.display());
             }
             Ok(step)
         }

@@ -107,11 +107,14 @@ fn read_in_worker(
     stem: &str,
 ) -> ReadResult {
     let mesh = ImportOp::new("", text.clone()).is_mesh();
+    // What an Inventor file could not bring over (spec 7.7a §6a), shown with the warnings.
+    let notes = crate::part::inventor::notes(text);
     if open && !mesh && options.assembly {
         let r = crate::kernel::exact::step_bodies(text, "Import1")?;
         if crate::assembly::import::is_assembly(&r) {
             let mut p = crate::document::Project::new(stem);
-            let out = crate::assembly::import::step_project(&r, text, file, &mut p)?;
+            let mut out = crate::assembly::import::step_project(&r, text, file, &mut p)?;
+            out.warnings.splice(0..0, notes);
             return Ok(Read::Assembly(Box::new(p), out));
         }
     }
@@ -121,7 +124,7 @@ fn read_in_worker(
         ..ImportOp::new("", text.clone())
     }
     .read("Import1")
-    .map(|(b, w)| Read::Part(b.len(), w))
+    .map(|(b, w)| Read::Part(b.len(), notes.into_iter().chain(w).collect()))
 }
 
 impl ImportJob {

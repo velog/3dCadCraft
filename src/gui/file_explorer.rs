@@ -32,6 +32,8 @@ const OPENED: &[&str] = &[
     "stl",
     "obj",
     "3mf",
+    "ipt",
+    "iam",
 ];
 
 /// How often a shown folder is read again.
