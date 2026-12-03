@@ -354,3 +354,34 @@ fn a_shaft_is_no_hole() {
     let found = find(&imported(&p), Standards::global());
     assert!(found.holes.is_empty() && found.left.is_empty(), "{found:?}");
 }
+
+#[test]
+fn counterbores_at_the_corners_of_a_plate() {
+    // Found in the GUI check: one of four equal counterbores read its floor after the bore below
+    // it (the levels a hair apart) and was left alone.
+    let t = Standards::global();
+    let mut p = plate(120.0, 80.0, 12.0);
+    let mut cb = HoleSpec::clearance(t, "ISO 273", "M6", FastenerFit::Normal).unwrap();
+    assert!(cb.counterbore_from(t, "Socket Head Cap Screw ISO 4762", "M6"));
+    top(
+        &mut p,
+        cb,
+        &[(15.0, 15.0), (105.0, 15.0), (15.0, 65.0), (105.0, 65.0)],
+        12.0,
+    );
+    let q = imported(&p);
+    let found = find(&q, t);
+    assert!(found.left.is_empty(), "{:?}", found.left);
+    assert_eq!(found.groups.len(), 1);
+    assert!(matches!(
+        found.groups[0].layout,
+        Layout::Grid { n1: 2, n2: 2, .. }
+    ));
+    let (_, prop) = recognise_all(&q, true);
+    assert!(
+        prop.part
+            .features
+            .iter()
+            .any(|f| f.name() == "Recognized Holes")
+    );
+}

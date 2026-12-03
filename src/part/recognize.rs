@@ -672,6 +672,13 @@ fn read_hole(
                 v.push((key, q));
             }
         }
+        // Levels a hair apart are one level (a floor and the bore below it).
+        v.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for i in 1..v.len() {
+            if v[i].0 - v[i - 1].0 < 10.0 * tol {
+                v[i].0 = v[i - 1].0;
+            }
+        }
         v.sort_by(|a, b| {
             a.0.total_cmp(&b.0).then_with(|| {
                 // At one level a wall comes after the flat that starts it.
@@ -1212,11 +1219,24 @@ fn build(
                 }
             }
         }
-        let mut f = BodyOpFeature::new(BodyOp::DeleteFace(op));
-        f.name = "Recognized Holes".into();
-        let id = p.add_body_op(f).map_err(err)?;
+        let id = p
+            .add_body_op(BodyOpFeature::new(BodyOp::DeleteFace(op)))
+            .map_err(err)?;
         if let Some(h) = p.feature_health.get(&id) {
             return Err(format!("the holes cannot be filled in: {h}"));
+        }
+        // The browser says what it is for.
+        if let Some(k) = p.features.iter().position(|f| f.id() == id) {
+            // Unique among the features: a second body or a second run counts on.
+            let taken = |n: &str| p.features.iter().any(|f| f.name() == n);
+            let name = (1..)
+                .map(|i| match i {
+                    1 => "Recognized Holes".to_owned(),
+                    _ => format!("Recognized Holes {i}"),
+                })
+                .find(|n| !taken(n))
+                .unwrap_or_default();
+            p.rename_feature(k, &name).map_err(err)?;
         }
         added.push(id);
     }
