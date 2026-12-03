@@ -7,6 +7,7 @@
 use eframe::egui::{self, RichText};
 
 use super::asm_planned::AsmPlanned;
+use super::background::{Recipe, build_all, regenerated};
 use super::panels::plabel;
 use super::part_planned::{PartDialog, Planned};
 use crate::assembly::elements;
@@ -735,7 +736,6 @@ impl super::CadCraftApp {
             let flip = d.check(0, if k == 0 { "Flip 1" } else { "Flip 2" });
             let (mut place, radius) = self.axis_placement(d, keys.0, keys.1, flip)?;
             let bore = radius.map_or(0.0, |r| 2.0 * r);
-            let mut part = gear_parts::gear_part(&pair, &g, k, bore)?;
             let mut element = crate::design::Element {
                 command: GEAR_ID.into(),
                 index: k,
@@ -743,7 +743,13 @@ impl super::CadCraftApp {
                 ..Default::default()
             };
             element.extra.insert("bore".into(), bore);
-            part.element = Some(element);
+            // The teeth are extruded on the worker (the builder runs the kernel).
+            let gg = g.clone();
+            let part: Recipe = Box::new(move || {
+                let mut part = gear_parts::gear_part(&pair, &gg, k, bore)?;
+                part.element = Some(element);
+                regenerated(part)
+            });
             if k == 1 && !picked {
                 // Beside gear 1 at the centre distance.
                 let (base, _) = self.axis_placement(d, "cyl1", "start1", d.check(0, "Flip 1"))?;
@@ -759,11 +765,7 @@ impl super::CadCraftApp {
         self.generator_job(
             "Spur Gears",
             d,
-            move || {
-                todo.into_iter()
-                    .map(super::background::regenerated)
-                    .collect()
-            },
+            move || build_all(todo),
             move |app, d, built| {
                 let parts = built
                     .into_iter()
@@ -856,23 +858,18 @@ impl super::CadCraftApp {
                 (Some(&b), Some(&t)) => Some((b, t)),
                 _ => None,
             };
-            let mut part = gear_parts::gear_part_keyed(&pair, &g, k, bore, hub)?;
-            part.element = Some(crate::design::Element {
+            let element = crate::design::Element {
                 values: d.values(),
                 ..old
-            });
-            todo.push(part);
+            };
+            let gg = g.clone();
+            todo.push(Box::new(move || {
+                let mut part = gear_parts::gear_part_keyed(&pair, &gg, k, bore, hub)?;
+                part.element = Some(element);
+                regenerated(part)
+            }) as Recipe);
         }
-        self.generator_job(
-            "Spur Gears",
-            d,
-            move || {
-                todo.into_iter()
-                    .map(super::background::regenerated)
-                    .collect()
-            },
-            Self::gear_replace,
-        );
+        self.generator_job("Spur Gears", d, move || build_all(todo), Self::gear_replace);
         Ok(())
     }
 
@@ -1035,14 +1032,12 @@ impl super::CadCraftApp {
         let k = key::size_for(dia)?;
         let l = d.num(1, "Key Length").unwrap_or(50.0);
         let ends = key_ends(d);
-        let mut part = crate::design::gear_model::key_part(&k, l, ends)?;
         let mut element = crate::design::Element {
             command: KEY_ID.into(),
             values: d.values(),
             ..Default::default()
         };
         element.extra.insert("dia".into(), dia);
-        part.element = Some(element);
         let shaft_occ = d
             .refs
             .get("shaft")
@@ -1072,7 +1067,9 @@ impl super::CadCraftApp {
             d,
             move || {
                 crate::part::progress::stage("the key");
-                let mut built = vec![super::background::regenerated(part)?];
+                let mut part = crate::design::gear_model::key_part(&k, l, ends)?;
+                part.element = Some(element);
+                let mut built = vec![regenerated(part)?];
                 if let Some(w) = work_hub {
                     crate::part::progress::stage("the hub groove");
                     built.push(w.build(&k)?);
@@ -1216,17 +1213,21 @@ impl super::CadCraftApp {
         let probe = PartDialog::from_values(AsmPlanned::SpurGear, &old.values);
         let pair = pair_of(&probe);
         let g = pair.geometry()?;
-        let mut part =
-            gear_parts::gear_part_keyed(&pair, &g, old.index.min(1), bore, Some((k.b, k.t2)))?;
+        let index = old.index.min(1);
         let mut e = old;
         e.extra.insert("hub_b".into(), k.b);
         e.extra.insert("hub_t2".into(), k.t2);
-        part.element = Some(e);
         Ok(HubGroove {
             occ: hub,
             doc,
             gear: true,
-            work: HubWork::Gear(Box::new(part)),
+            work: HubWork::Gear {
+                pair,
+                g: Box::new(g),
+                index,
+                bore,
+                element: Box::new(e),
+            },
         })
     }
 
@@ -1283,15 +1284,19 @@ impl super::CadCraftApp {
         let dia = old.extra.get("dia").copied().unwrap_or(40.0);
         let k = key::size_for(dia)?;
         let l = d.num(1, "Key Length").unwrap_or(50.0);
-        let mut part = crate::design::gear_model::key_part(&k, l, key_ends(d))?;
-        part.element = Some(crate::design::Element {
+        let ends = key_ends(d);
+        let element = crate::design::Element {
             values: d.values(),
             ..old
-        });
+        };
         self.generator_job(
             "Parallel Key",
             d,
-            move || Ok(vec![super::background::regenerated(part)?]),
+            move || {
+                let mut part = crate::design::gear_model::key_part(&k, l, ends)?;
+                part.element = Some(element);
+                Ok(vec![regenerated(part)?])
+            },
             move |app, d, built| {
                 let part = built.into_iter().next().ok_or("the key was not built")?;
                 app.key_replace(d, doc, part, &k, l)
@@ -1340,8 +1345,15 @@ struct HubGroove {
 /// How a hub's grooved part is built.
 #[derive(Clone)]
 enum HubWork {
-    /// A Spur Gears part rebuilt with the groove in its bore.
-    Gear(Box<PartDocument>),
+    /// A Spur Gears part rebuilt with the groove in its bore (gear `index`
+    /// of `pair`, its stored input `element`).
+    Gear {
+        pair: GearPair,
+        g: Box<gear::Geometry>,
+        index: usize,
+        bore: f64,
+        element: Box<crate::design::Element>,
+    },
     /// Any other part: the groove cut through all at `at` (the key's place
     /// in the part's coordinates) from a bore of radius `r`.
     Cut {
@@ -1355,7 +1367,18 @@ impl HubWork {
     /// The grooved part (on the worker).
     fn build(self, k: &key::KeySize) -> Result<PartDocument, String> {
         match self {
-            Self::Gear(p) => super::background::regenerated(*p),
+            Self::Gear {
+                pair,
+                g,
+                index,
+                bore,
+                element,
+            } => {
+                let mut part =
+                    gear_parts::gear_part_keyed(&pair, &g, index, bore, Some((k.b, k.t2)))?;
+                part.element = Some(*element);
+                regenerated(part)
+            }
             Self::Cut { mut part, at, r } => {
                 gear_parts::cut_hub_groove(&mut part, &at, r, k.b, k.t2)?;
                 Ok(*part)
@@ -1689,25 +1712,25 @@ impl super::CadCraftApp {
     /// worker (`generator_job`). One Undo step. Returns false: the job closes
     /// the panel.
     pub(super) fn spring_ok(&mut self, d: &PartDialog) -> bool {
-        match crate::design::spring_model::spring_part(&model_of(d)) {
-            Ok(mut part) => {
-                part.element = Some(crate::design::Element {
-                    command: SPRING_ID.into(),
-                    values: d.values(),
-                    ..Default::default()
-                });
-                self.generator_job(
-                    "Compression Spring",
-                    d,
-                    move || Ok(vec![super::background::regenerated(part)?]),
-                    |app, d, built| {
-                        let part = built.into_iter().next().ok_or("the spring was not built")?;
-                        app.spring_place(d, part)
-                    },
-                );
-            }
-            Err(e) => self.file_status = Some(Err(format!("Compression Spring: {e}"))),
-        }
+        let model = model_of(d);
+        let element = crate::design::Element {
+            command: SPRING_ID.into(),
+            values: d.values(),
+            ..Default::default()
+        };
+        self.generator_job(
+            "Compression Spring",
+            d,
+            move || {
+                let mut part = crate::design::spring_model::spring_part(&model)?;
+                part.element = Some(element);
+                Ok(vec![regenerated(part)?])
+            },
+            |app, d, built| {
+                let part = built.into_iter().next().ok_or("the spring was not built")?;
+                app.spring_place(d, part)
+            },
+        );
         false
     }
 

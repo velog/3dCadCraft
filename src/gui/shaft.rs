@@ -2545,19 +2545,21 @@ impl CadCraftApp {
     /// then its document and its occurrence (one Undo step). Returns false:
     /// the job closes the panel.
     pub(super) fn shaft_ok(&mut self, d: &PartDialog) -> bool {
-        let design = &d.shaft.design;
-        let mut part = match crate::design::shaft::part(design) {
-            Ok(p) => p,
-            Err(e) => {
-                self.file_status = Some(Err(format!("Shaft: {e}")));
-                return false;
-            }
+        if let Err(e) = d.shaft.design.validate() {
+            self.file_status = Some(Err(format!("Shaft: {e}")));
+            return false;
+        }
+        let design = d.shaft.design.clone();
+        let loads = d.shaft.loads.clone();
+        // The sections and the keyway cuts are built on the worker.
+        let work = move || {
+            let mut part = crate::design::shaft::part(&design)?;
+            part.generator = Some(crate::design::Generator::Shaft {
+                design,
+                loads: Some(loads),
+            });
+            Ok(vec![super::background::regenerated(part)?])
         };
-        part.generator = Some(crate::design::Generator::Shaft {
-            design: design.clone(),
-            loads: Some(d.shaft.loads.clone()),
-        });
-        let work = move || Ok(vec![super::background::regenerated(part)?]);
         let one = |built: Vec<PartDocument>| {
             built
                 .into_iter()

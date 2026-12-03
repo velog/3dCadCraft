@@ -2864,12 +2864,7 @@ impl PartDialog {
         let (mut cancel, mut ok) = (false, false);
         let logic = self.kind.has_logic();
         let busy = self.busy;
-        if busy {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(format!("{}: building...", self.kind.title()));
-            });
-        }
+        let title = self.kind.title();
         super::theme::panel_footer(ui, |ui| {
             let b = ui.add_enabled(logic && !busy, super::theme::ok_button("OK"));
             ok = b.clicked();
@@ -2882,6 +2877,10 @@ impl PartDialog {
             }
             if ui.button("Cancel").clicked() {
                 cancel = true;
+            }
+            if busy {
+                ui.spinner();
+                ui.label(format!("{title}: building..."));
             }
             if !logic {
                 ui.add_enabled(false, egui::Button::new("Apply"))

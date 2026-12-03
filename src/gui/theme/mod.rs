@@ -183,7 +183,8 @@ pub fn panel_footer<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> egui::Inn
     // buttons took no clicks. The row keeps to what is visible of the panel.
     let (left, width) = footer_span(slot.left(), slot.right(), clip.left(), clip.right());
     let at = Pos2::new(left, top);
-    egui::Area::new(ui.id().with("panel_footer"))
+    let parent = ui.layer_id();
+    let shown = egui::Area::new(ui.id().with("panel_footer"))
         .order(egui::Order::Middle)
         .fixed_pos(at)
         .show(ui.ctx(), |ui| {
@@ -196,7 +197,13 @@ pub fn panel_footer<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> egui::Inn
                     ui.horizontal(add).inner
                 })
                 .inner
-        })
+        });
+    // Inside a window (a generator's), the row must stay above it: a window
+    // brought to the front by a click covered its own OK row.
+    if parent.order == egui::Order::Middle {
+        ui.ctx().set_sublayer(parent, shown.response.layer_id);
+    }
+    shown
 }
 
 /// The symbols of small buttons, drawn so that they do not depend on a font.

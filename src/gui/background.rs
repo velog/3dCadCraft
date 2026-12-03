@@ -136,6 +136,15 @@ fn parts_on_worker(
     Ok((rx, cancel))
 }
 
+/// How a parts job makes one part on the worker: the builder (it may already run the kernel —
+/// the generators' builders add their features one by one) and the final [`regenerated`].
+pub(super) type Recipe = Box<dyn FnOnce() -> Result<PartDocument, String> + Send>;
+
+/// Makes every part of `recipes` in order (the work of a generator's parts job).
+pub(super) fn build_all(recipes: Vec<Recipe>) -> Result<Vec<PartDocument>, String> {
+    recipes.into_iter().map(|r| r()).collect()
+}
+
 /// Regenerates `part` and refuses it when a feature is sick (rule 5): the step of a parts job
 /// that builds a generated part.
 pub(super) fn regenerated(mut part: PartDocument) -> Result<PartDocument, String> {
