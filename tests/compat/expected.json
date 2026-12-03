@@ -7,7 +7,7 @@
     "exact": true
   },
   "r1/grille.3dcadcraft": {
-    "volume": 6281.586544762604,
+    "volume": 6280.645775303156,
     "faces": 3,
     "features": 1,
     "sketches": 2,
@@ -105,8 +105,8 @@
     "exact": true
   },
   "r9/draft_r9.3dcadcraft": {
-    "volume": 12490.410792815961,
-    "faces": 51,
+    "volume": 12490.461870181127,
+    "faces": 39,
     "features": 5,
     "sketches": 1,
     "exact": true

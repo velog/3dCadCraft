@@ -131,11 +131,11 @@ solidcraft-doc = { path = "vendor/solidcraft-doc" }
 solidcraft-kernel = { path = "vendor/solidcraft-kernel" }
 # SolidCraft carries solidcore as a subtree (solidcore main 6859c70, 2026-12-01); every solidcore
 # crate is our fork's instead: that commit plus our speed fixes (branch solidcore-update4 of our
-# fork velog/solidcore; WIP: local path until the fork is pushed; vendor/README.md lists them).
+# fork velog/solidcore, branch solidcore-update4; vendor/README.md lists them).
 # Drop it when upstream has them.
-solidcore = { path = "G:/bs/score4/crates/solidcore" }
-solidcore-record = { path = "G:/bs/score4/crates/solidcore-record" }
-solidcore-ops = { path = "G:/bs/score4/crates/solidcore-ops" }
-solidcore-tess = { path = "G:/bs/score4/crates/solidcore-tess" }
-solidcore-step = { path = "G:/bs/score4/crates/solidcore-step" }
-solidcore-cadir = { path = "G:/bs/score4/crates/solidcore-cadir" }
+solidcore = { git = "https://github.com/velog/solidcore", rev = "21e6f4f6ca6373c12e2ebde46012aa6f3c62da3f" }
+solidcore-record = { git = "https://github.com/velog/solidcore", rev = "21e6f4f6ca6373c12e2ebde46012aa6f3c62da3f" }
+solidcore-ops = { git = "https://github.com/velog/solidcore", rev = "21e6f4f6ca6373c12e2ebde46012aa6f3c62da3f" }
+solidcore-tess = { git = "https://github.com/velog/solidcore", rev = "21e6f4f6ca6373c12e2ebde46012aa6f3c62da3f" }
+solidcore-step = { git = "https://github.com/velog/solidcore", rev = "21e6f4f6ca6373c12e2ebde46012aa6f3c62da3f" }
+solidcore-cadir = { git = "https://github.com/velog/solidcore", rev = "21e6f4f6ca6373c12e2ebde46012aa6f3c62da3f" }

@@ -4,7 +4,7 @@
 
 The pin moved from `c7dcab1` to `2bddc670f` (2026-12-01). SolidCraft now carries solidcore as a
 subtree; the `[patch]` maps those crates (`solidcore`, `-record`, `-ops`, `-tess`, `-step`,
-`-cadir`) to our fork (`solidcore-update4`, a local path until it is pushed). `solidcraft-smlib`
+`-cadir`) to our fork (`velog/solidcore`, branch `solidcore-update4`, rev `21e6f4f`). `solidcraft-smlib`
 and `solidcraft-dynamics` are git dependencies again (our copies are gone): upstream has the shell
 (`shell_brep_full`) and circle-edge fixes, and `tests/inclined_hole_blend.rs` and
 `tests/shell_cases.rs` pass without `one_radius_per_strip` and `reseat_seams`. The kernel's loft
