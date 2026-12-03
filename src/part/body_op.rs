@@ -221,6 +221,9 @@ pub enum BodyOp {
     /// Simplify (format revision 74): features removed by kind and size,
     /// bodies left out, enveloped or filled (spec 2.18).
     Simplify(super::simplify::SimplifyOp),
+    /// Direct Edit (format revision 80): faces moved, resized, turned or deleted, solids moved
+    /// or scaled, on the body as it stands (spec 5.5a).
+    DirectEdit(super::direct_edit::DirectEditOp),
 }
 
 /// One step of Move Bodies (Inventor's move types); the steps apply in
@@ -479,6 +482,7 @@ impl BodyOpFeature {
             BodyOp::SnapFit(_) => "SnapFit",
             BodyOp::RuleFillet(_) => "RuleFillet",
             BodyOp::Lip(_) => "Lip",
+            BodyOp::DirectEdit(_) => "DirectEdit",
         }
     }
 
@@ -523,6 +527,7 @@ impl BodyOpFeature {
             BodyOp::SnapFit(o) => o.validate(),
             BodyOp::RuleFillet(o) => o.validate(),
             BodyOp::Lip(o) => o.validate(),
+            BodyOp::DirectEdit(o) => o.validate(),
         }
     }
 
@@ -554,7 +559,8 @@ impl BodyOpFeature {
             | BodyOp::Rest(_)
             | BodyOp::SnapFit(_)
             | BodyOp::RuleFillet(_)
-            | BodyOp::Lip(_) => false,
+            | BodyOp::Lip(_)
+            | BodyOp::DirectEdit(_) => false,
         }
     }
 
@@ -579,6 +585,7 @@ impl BodyOpFeature {
             BodyOp::Freeform(_) => vec![("length", Unit::Mm), ("width", Unit::Mm)],
             BodyOp::Extend(_) | BodyOp::Ruled(_) => vec![("distance", Unit::Mm)],
             BodyOp::SnapFit(_) | BodyOp::RuleFillet(_) => Vec::new(),
+            BodyOp::DirectEdit(o) => o.fields(),
             BodyOp::DeleteFace(_)
             | BodyOp::Stitch(_)
             | BodyOp::Patch(_)
@@ -621,6 +628,7 @@ impl BodyOpFeature {
             (BodyOp::Freeform(o), "length") => Some(o.length),
             (BodyOp::Freeform(o), "width") => Some(o.width),
             (BodyOp::MoveBodies(m), f) => step_value(&mut m.clone(), f).map(|v| *v),
+            (BodyOp::DirectEdit(o), f) => o.value(f),
             _ => None,
         }
     }
@@ -650,6 +658,7 @@ impl BodyOpFeature {
                     *x = v;
                 }
             }
+            (BodyOp::DirectEdit(o), f) => o.set(f, v),
             _ => {}
         }
     }
@@ -713,6 +722,7 @@ impl BodyOpFeature {
             BodyOp::BoltHole(o) => o.describe(),
             BodyOp::Simplify(o) => o.spec.describe(),
             BodyOp::Freeform(o) => o.describe(),
+            BodyOp::DirectEdit(o) => o.describe(),
         }
     }
 }

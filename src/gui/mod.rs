@@ -58,6 +58,7 @@ mod demos;
 mod derive;
 mod design_projects;
 mod diag;
+mod direct_edit;
 mod doc_settings;
 mod doc_tabs;
 mod documents;
@@ -955,6 +956,8 @@ enum ManipOwner {
     Blend,
     /// The open sheet metal Flange (Width Extents arrows, `sm_handles`).
     SheetMetal,
+    /// The open Direct Edit panel (its distance arrow or angle arc, `direct_handles`).
+    Direct,
 }
 
 impl ManipOwner {
@@ -967,6 +970,7 @@ impl ManipOwner {
                 | ManipOwner::Hole
                 | ManipOwner::Blend
                 | ManipOwner::SheetMetal
+                | ManipOwner::Direct
         )
     }
 }
@@ -3223,6 +3227,14 @@ impl CadCraftApp {
             let hs = self.sm_handles();
             return (!hs.is_empty()).then_some((ManipOwner::SheetMetal, hs));
         }
+        if self
+            .part_planned
+            .as_ref()
+            .is_some_and(direct_edit::is_direct)
+        {
+            let hs = self.direct_handles();
+            return (!hs.is_empty()).then_some((ManipOwner::Direct, hs));
+        }
         if let Some(d) = &self.work_draft {
             return match d.def() {
                 Ok(WorkDef::Plane(WorkPlaneDef::Offset { base, distance })) => {
@@ -4189,6 +4201,18 @@ impl CadCraftApp {
         if self.sm.draft.is_some() {
             return self.sm_handle_value(h.field);
         }
+        if let Some(d) = self
+            .part_planned
+            .as_ref()
+            .filter(|d| direct_edit::is_direct(d))
+        {
+            return match h.field {
+                "distance" => d.num(0, "Distance"),
+                "value" => d.num(0, "Value"),
+                "angle" => d.num(0, "Angle").map(f64::to_radians),
+                _ => None,
+            };
+        }
         if let Some(d) = &self.work_draft {
             return match h.field {
                 "distance" => Some(d.distance),
@@ -4272,6 +4296,7 @@ impl CadCraftApp {
                 }
             }
             ManipOwner::Hole => {}
+            ManipOwner::Direct => self.direct_manip(field, v),
             ManipOwner::SheetMetal => self.sm_manip(field, v),
             ManipOwner::Blend => {
                 if let Some(d) = self.blend_draft.as_mut()
@@ -8365,7 +8390,11 @@ impl CadCraftApp {
                 Some(self.hole_preview())
             } else if self.thread_draft.is_some() {
                 Some(self.thread_preview())
-            } else if self.part_planned.as_ref().is_some_and(plastic::is_plastic) {
+            } else if self
+                .part_planned
+                .as_ref()
+                .is_some_and(|d| plastic::is_plastic(d) || direct_edit::is_direct(d))
+            {
                 Some(self.plastic_preview())
             } else {
                 None

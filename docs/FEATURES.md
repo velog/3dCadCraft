@@ -1171,9 +1171,13 @@ Springs and helical surfaces. Defined by height and pitch, number of revolutions
 
 ## 5.5 Direct editing and Freeform — 🟡 (Freeform Plane + Edit Form) · L / XL
 
-**Specification:** [spec/5.5-freeform.md](spec/5.5-freeform.md)
+**Specification:** [spec/5.5-freeform.md](spec/5.5-freeform.md), [spec/5.5a-direct-edit.md](spec/5.5a-direct-edit.md)
 
-- **Direct edit:** moving, rotating and scaling faces without history. Useful for imported STEP models.
+- **Direct edit** 🟡 ([spec/5.5a-direct-edit.md](spec/5.5a-direct-edit.md), 2026-12-03, branch `tweak-probe`, format
+  revision 80): Move (Press / Pull along a face's normal with its rounds, planes and holes in any direction,
+  solids), Size (Offset, Radius / Diameter of holes and rounds), Rotate (faces about an axis), Delete (healed),
+  Scale (uniform, solids); Automatic Blending of rounds on a moved face. Next: the triad, Locate, Measure From,
+  Snap To / Snap Parallel, Non Uniform scale, Apply.
 - **Freeform:** organic shapes by dragging a control cage. Done (2026-10-31): **Freeform Plane** (a cubic
   B-spline sheet whose control net is the cage, `BodyOp::Freeform`, format revision 59) and **Edit Form** (Edit
   Feature of a Freeform: the cage over the view, click / Shift / Ctrl to pick points, drag to move them in the

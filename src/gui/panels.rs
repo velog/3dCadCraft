@@ -7498,6 +7498,7 @@ pub(super) fn feature_look(f: &Feature) -> (Icon, String) {
                 crate::part::BodyOp::Axial(_) => Icon::Revolve,
                 crate::part::BodyOp::BoltHole(_) => Icon::Hole,
                 crate::part::BodyOp::Simplify(_) => Icon::Simplify,
+                crate::part::BodyOp::DirectEdit(_) => Icon::Direct,
                 crate::part::BodyOp::Freeform(_) => Icon::FfPlane,
             },
             f.describe(),

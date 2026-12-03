@@ -68,7 +68,7 @@ const SKETCH: &[PickKind] = &[PickKind::Sketch];
 const PROFILE: &[PickKind] = &[PickKind::Region, PickKind::Sketch];
 const CURVES: &[PickKind] = &[PickKind::SketchCurve, PickKind::Edge];
 const LINE: &[PickKind] = &[PickKind::SketchCurve];
-const AXIS: &[PickKind] = &[PickKind::StraightEdge, PickKind::Axis];
+const ROTATE_AXIS: &[PickKind] = &[PickKind::StraightEdge, PickKind::Axis, PickKind::Face];
 const PLANE: &[PickKind] = &[PickKind::PlanarFace, PickKind::Plane];
 const DIRECTION: &[PickKind] = &[
     PickKind::StraightEdge,
@@ -625,49 +625,52 @@ impl PartPlanned {
                     Num("Rotation", 0.0, "°"),
                 ],
             )],
-            Direct => &[
-                Page(
-                    "Direct Edit",
-                    &[
-                        Radio(
-                            "Operation",
-                            &["Move", "Size", "Scale", "Rotate", "Delete"],
-                            0,
-                        ),
-                        Radio("Select", &["Faces", "Solids"], 0),
-                        Sel(
-                            "objects",
-                            "Objects",
-                            "Select the faces or bodies to edit",
-                            FEATURES,
-                        ),
-                        Button("Locate"),
-                        Check("Snap to geometry", true),
-                        Check("Automatic Face Chain", true),
-                    ],
-                ),
-                Page(
-                    "Values",
-                    &[
-                        Head("Move"),
-                        Combo("Move along", &["Free Move", "X", "Y", "Z"], 0),
-                        Num("X", 0.0, " mm"),
-                        Num("Y", 0.0, " mm"),
-                        Num("Z", 0.0, " mm"),
-                        Head("Size"),
-                        Radio("Size", &["Offset", "Radius", "Diameter"], 0),
-                        Num("Value", 0.0, " mm"),
-                        Head("Scale"),
-                        Radio("Scale", &["Uniform", "Non-uniform"], 0),
-                        Num("Factor", 1.0, ""),
-                        Head("Rotate"),
-                        Sel("axis", "Axis", "Select the rotation axis", AXIS),
-                        Num("Angle", 0.0, "°"),
-                        Head("Delete"),
-                        Check("Heal", true),
-                    ],
-                ),
-            ],
+            Direct => &[Page(
+                "Direct Edit",
+                &[
+                    Radio(
+                        "Operation",
+                        &["Move", "Size", "Scale", "Rotate", "Delete"],
+                        0,
+                    ),
+                    Radio("Select", &["Faces", "Solids"], 0),
+                    Sel(
+                        "objects",
+                        "Objects",
+                        "Select the faces or solids to edit",
+                        FEATURES,
+                    ),
+                    Head("Move"),
+                    Combo("Move along", &["Normal", "X", "Y", "Z", "Free Move"], 0),
+                    Radio("Triad", &["World", "Local"], 0),
+                    Button("Locate"),
+                    Button("Measure From"),
+                    Check("Snap To", false),
+                    Num("Distance", 5.0, " mm"),
+                    Num("Move X", 0.0, " mm"),
+                    Num("Move Y", 0.0, " mm"),
+                    Num("Move Z", 0.0, " mm"),
+                    Head("Size"),
+                    Radio("Size", &["Offset", "Radius", "Diameter"], 0),
+                    Num("Value", 1.0, " mm"),
+                    Head("Scale"),
+                    Radio("Scale", &["Uniform", "Non Uniform"], 0),
+                    Num("Factor", 1.0, ""),
+                    Num("Scale X", 1.0, ""),
+                    Num("Scale Y", 1.0, ""),
+                    Num("Scale Z", 1.0, ""),
+                    Head("Rotate"),
+                    Sel(
+                        "axis",
+                        "Axis",
+                        "Select the rotation axis (an edge, a work axis or a cylinder)",
+                        ROTATE_AXIS,
+                    ),
+                    Num("Angle", 5.0, "°"),
+                    Check("Snap Parallel", false),
+                    Check("Automatic Blending", true),
+                ],
+            )],
             CopyObject => &[Page(
                 "Copy Object",
                 &[
@@ -1666,6 +1669,7 @@ impl Planned {
                     | PartPlanned::Connection
                     | PartPlanned::SketchDrivenPattern
                     | PartPlanned::Simplify
+                    | PartPlanned::Direct
             )
         )
     }
@@ -1674,6 +1678,11 @@ impl Planned {
     /// whose logic exists: `Some(tooltip)` draws it disabled.
     pub fn option_off(self, label: &str, choice: Option<&str>) -> Option<&'static str> {
         match (self, label, choice) {
+            (Planned::Part(PartPlanned::Direct), _, _)
+                if super::direct_edit::option_off(label, choice).is_some() =>
+            {
+                super::direct_edit::option_off(label, choice)
+            }
             (Planned::Part(PartPlanned::Derive), "Derive Style", Some("Body as work surface"))
             | (
                 Planned::Part(PartPlanned::Derive),
@@ -2282,6 +2291,13 @@ impl PartDialog {
                     ]
                 }
             }
+            (Planned::Part(PartPlanned::Direct), "objects") => {
+                if self.index(0, "Select") == 1 {
+                    BODIES
+                } else {
+                    FACES
+                }
+            }
             (Planned::Part(PartPlanned::CopyObject), "objects") => {
                 if self.index(0, "Select") == 1 {
                     &[PickKind::Body, PickKind::Surface]
@@ -2428,6 +2444,7 @@ impl PartDialog {
             (PartPlanned::Boss | PartPlanned::SnapFit, "direction") => {
                 self.index(0, "Placement") != 1
             }
+            (PartPlanned::Direct, "axis") => self.index(0, "Operation") != 3,
             (PartPlanned::Rest, "to") => self.index(0, "Platform") != 2,
             (PartPlanned::Rest, "land") => self.index(1, "Landing") != 1,
             (PartPlanned::Simplify, "envelope") => self.index(0, "Envelopes") != 3,
@@ -2922,6 +2939,11 @@ impl PartDialog {
         flow: &Flow,
         ev: &mut RowEvents,
     ) {
+        if self.kind == Planned::Part(PartPlanned::Direct)
+            && super::direct_edit::row_hidden(self, row)
+        {
+            return;
+        }
         match *row {
             Head(t) => {
                 ui.label(RichText::new(t).strong());
@@ -3541,7 +3563,7 @@ impl CadCraftApp {
         };
         self.simplify_preset_follow(&mut d);
         // A plastic command says why its definition cannot be built, before OK.
-        if super::plastic::is_plastic(&d) {
+        if super::plastic::is_plastic(&d) || super::direct_edit::is_direct(&d) {
             match self.plastic_preview() {
                 Err(e) if e == super::PREVIEW_PENDING => {
                     ui.label(e);

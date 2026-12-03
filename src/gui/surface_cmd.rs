@@ -144,7 +144,7 @@ impl CadCraftApp {
     }
 
     /// The solid bodies of picks.
-    fn solids_of(&self, picks: Picks) -> Vec<String> {
+    pub(super) fn solids_of(&self, picks: Picks) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         for (item, at) in picks {
             let name = match item {
@@ -276,6 +276,9 @@ impl CadCraftApp {
         let t = 0;
         if kind == PartPlanned::Import {
             return self.import_op_from(d, old);
+        }
+        if kind == PartPlanned::Direct {
+            return self.direct_op_from(d, old);
         }
         if matches!(
             kind,
@@ -885,6 +888,7 @@ impl CadCraftApp {
                 None => return,
             },
             BodyOp::Import(_) => PartPlanned::Import,
+            BodyOp::DirectEdit(_) => PartPlanned::Direct,
             BodyOp::Simplify(_) => {
                 self.simplify_edit(k);
                 return;
@@ -930,6 +934,7 @@ impl CadCraftApp {
                 d.set_index(0, "Condition", usize::from(o.tangent.is_some()));
             }
             BodyOp::Trim(o) => d.set_check(0, "Invert Selection", o.invert),
+            BodyOp::DirectEdit(o) => CadCraftApp::direct_fill(d, o),
             BodyOp::Grill(_)
             | BodyOp::Boss(_)
             | BodyOp::Rest(_)

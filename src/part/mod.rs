@@ -35,6 +35,7 @@ pub mod context;
 pub mod copy_object;
 mod cut_edges;
 pub mod derive;
+pub mod direct_edit;
 pub mod draft;
 pub mod emboss;
 mod exact;

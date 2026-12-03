@@ -6076,7 +6076,10 @@ mod sweep;
 mod thicken;
 mod through_cut;
 pub use delete_face::{delete_faces, delete_shell};
-pub use direct_edit::{face_at, offset_faces, transform_face};
+pub use direct_edit::{
+    FaceShape, cylinder, face_areas, face_at, face_shape, offset_faces, same_surface,
+    transform_face,
+};
 pub use sweep::{
     Frame, PathPiece, check_bend, frame_point, loft, loft_frames, loft_surface, loft_to_point,
     path_points, spline_spans, sweep, sweep_surface,

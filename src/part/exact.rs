@@ -1475,6 +1475,7 @@ pub(super) fn body_op(
             super::plastic::rule_fillet::rule_fillet(o, &f.id, body, works, cur),
             sheets,
         ),
+        super::BodyOp::DirectEdit(o) => super::direct_edit::build(o, cur, sheets),
         super::BodyOp::Lip(o) => {
             with_sheets(super::plastic::lip::lip(o, &f.id, body, works, cur), sheets)
         }
