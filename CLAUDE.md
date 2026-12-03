@@ -264,7 +264,7 @@ changed (rebuilds body, re-resolves every sketch) → `scene_dirty = true`.
 - `solidcraft-kernel` is patched (`[patch]` in `Cargo.toml`) to `vendor/solidcraft-kernel`: the
   pinned commit plus our speed fixes, each listed in `vendor/README.md` and proposed upstream in
   `docs/SOLIDCRAFT_ISSUES.md`. Change it only there, with a README row; drop it when upstream has them.
-  `vendor/solidcraft-smlib` is SolidCraft's SMLib layer adapted to the newer solidcore we pin (SolidCraft is behind it): drop it when SolidCraft moves. `solidcore-record` stays on an older commit, because `solidcraft-geom` needs its types.
+  SolidCraft carries solidcore as a subtree: the `[patch]` maps its solidcore crates to our fork, and `solidcraft-smlib` / `solidcraft-dynamics` / `solidcore-record` come from the SolidCraft pin. `vendor/solidcraft-doc` is only the old sheet metal model (upstream rewrote sheet metal, #6748). Upstream's newer builders face sheets by their curves; where our code turns a sheet itself, call the `*_legacy_sides` variant (`revolve_sheet`).
 - Anything adapted from another project gets a row in `ATTRIBUTION.md`. Never read or copy
   GPL/LGPL code (OpenCASCADE, FreeCAD, SolveSpace…); never take data from commercial CAD.
 - No `unwrap`/`expect`/`panic`/`unreachable!`/`todo!` in non-test code — enforced by `#![deny(...)]` in `src/lib.rs` (`clippy.toml` allows them in tests); only `gui/demos.rs` has a reasoned allow. Tests use `panic!` instead of `unreachable!` (clippy has no in-tests exemption for it).

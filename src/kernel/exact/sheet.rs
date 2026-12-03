@@ -133,8 +133,10 @@ pub fn revolve_sheet(
     let pl = plane_of(plane)?;
     let (segs, names) = chains_of(chains)?;
     let angle = angle.clamp(-std::f64::consts::TAU, std::f64::consts::TAU);
+    // The legacy sides: each face along its surface's own normal, as the kernel built every sheet
+    // before it faced them by the curves (SolidCraft 2bddc67); the turn below relies on them.
     let body = guarded("surface revolve", || {
-        sk::revolve_sheet(
+        sk::revolve_sheet_legacy_sides(
             &pl,
             &segs,
             sg::Vec2::new(axis_origin.x, axis_origin.y),

@@ -1,5 +1,32 @@
 # Vendored crates
 
+## SolidCraft `2bddc67` (branch `kernel-update4`, not on main)
+
+The pin moved from `c7dcab1` to `2bddc670f` (2026-12-01). SolidCraft now carries solidcore as a
+subtree; the `[patch]` maps those crates (`solidcore`, `-record`, `-ops`, `-tess`, `-step`,
+`-cadir`) to our fork (`solidcore-update4`, a local path until it is pushed). `solidcraft-smlib`
+and `solidcraft-dynamics` are git dependencies again (our copies are gone): upstream has the shell
+(`shell_brep_full`) and circle-edge fixes, and `tests/inclined_hole_blend.rs` and
+`tests/shell_cases.rs` pass without `one_radius_per_strip` and `reseat_seams`. The kernel's loft
+uses upstream's `loft_section_faces_back` for the facing-back test that our `same_way` made.
+`vendor/solidcraft-kernel` is upstream's `crates/kernel` at the pin with the rows of this file
+that still apply merged in, and these:
+
+| File | Change | Why |
+|---|---|---|
+| `solidcraft-kernel/src/package_inputs.rs` | always reads the inputs in `embedded/` | it took our repository root (it has `Cargo.lock` and `xtask`) for SolidCraft's workspace |
+| `solidcraft-kernel/Cargo.toml` `[lints.rust]` | `backend-occt` named as a known cfg | the feature is SolidCraft's LGPL backend, which we never enable (nor read) |
+| `solidcraft-kernel/src/offset_backend.rs` `finish_run` | the straightened export (row below) is tried only where the Check step refuses | upstream's run now picks its own validation step |
+| `solidcraft-kernel/src/surface_trim.rs` `face_sides` | a piece's sides from `splitface::inner_points`, else from its mesh (`mesh_sides`) | upstream's new side map, with our fallback kept |
+| `solidcraft-doc` | cut down to the old sheet metal model (`sheet`, `expr`, the face lookup and matrices it needs) at `8f67c7f` | upstream rewrote sheet metal on the part's surfaces (#6748); our features and files rely on the old model, and the rest of the crate no longer builds against the new kernel |
+| ours: `kernel::exact::sheet::revolve_sheet` | calls `revolve_sheet_legacy_sides` | upstream now faces a revolved sheet's faces by the curve; we turn open sheets ourselves (Thicken's direction the same on part of a turn as on the whole), so the new sides turned them back: a half egg thickened inward, −20 % (`tests/thicken_surfaces.rs`) |
+| ours: `kernel::exact::compat` `strictly_contains` | `contains` that is true only inside | the kernel's `Body::contains` now counts the boundary as inside |
+
+Changes seen in `tests/compat`: `r1/grille` (an extruded circle) 6281.587 → 6280.646 mm³ on the display
+mesh, while its exact volume went 6283.158 → 6283.185 = 2000π (exact now; only the display mesh is
+coarser); `r71/part_r71` names a sweep face that had no name (`Sweep1:Side:1v1:0`); `r9/draft_r9` as
+on the solidcore move (39 faces, 12490.4619). Not re-recorded yet.
+
 ## solidcore probe (branch `solidcore-probe`, not on main)
 
 This branch pins `solidcraft-kernel` and `solidcraft-doc` at SolidCraft `8f67c7f` and adds
@@ -16,16 +43,11 @@ Additions of this branch:
 | `solidcraft-kernel/src/body.rs` `Body::without_void` | a void's shell taken out of the record; the faces left keep their history | Delete Face fills a void with no Boolean: SMLib's Union with a solid exactly filling a void stops at export ("a face between two material regions or two empty ones") |
 | `solidcraft-kernel/src/surface_trim.rs` `mesh_sides` | a piece's side read off its mesh when SMLib finds no point inside it | SMLib's `face_points` gives status 1001 on a piece of a spline face; Trim failed there |
 | `solidcraft-kernel/src/surfaces.rs` `stitch_within_gap` (`repair.rs` `TOLERANCE_BOUND_TESTS` made `pub(crate)`) | Stitch closes gaps up to the user's Maximum Gap, with the check Repair Part already uses | SMLib's plain check refuses an edge sewn across a gap |
-| `solidcraft-smlib` (whole crate, from SolidCraft `c7dcab1`) | follows solidcore's main (`6859c70`, 2026-12-01: `BrepData::from_brep` takes the kernel, the check's pointer status is `BrepCheck::pointers` (`PointerCheck`), `Kernel` has no `rng` or `fillet_point_step` left to reset in `start_clean` — as SolidCraft's own `crates/smlib` at `2bddc67`; `4edd24b`, 2026-11-19: `fixes()` is `UpstreamFixes::all()`, upstream has no held-back flags left, the test of the retired `fillet_mitre_concave_face_corners` / `keep_operand_uv_trims` drops them; before at `3e338c2`): retired flags removed (the three `precise_properties_*` flags at `513e6fc`; at `3e338c2` 225 more `UpstreamFixes` flags, every one of them on in `fixes()`, so nothing changes; the held-back `fillet_refuse_rounds_breaking_through` is still a flag), offset errors by `ErrorKind`, `extended_by_distance` in place of the fitted extension solve (`None` below the side's resolution: `NotExact`), `orient_sheet_surfaces`' `Reoriented` note fails the side as its status 1 did (`OrientSheetNote::stop_on_note`); the test of per-kernel blend serials is gone with `Kernel::blend_last_serial` | solidcore's speed work (`87ec64f`, `2afb4f9`: the check) and fixes reach us before SolidCraft moves its pin; drop the crate when it has |
 | `solidcraft-kernel/src/native.rs` `same_numbering` / `same_places` | vertices are matched by place, edge ends through that map (one to one) | SMLib numbered a one-face patch's corners the other way round; the history maps only faces and edges, but the check refused the body ("SMLib numbers the body's faces unlike its record"): Split Face of a guided patch failed (`tests/surface_guided.rs`) |
-| `solidcraft-smlib/src/core/blend.rs` `one_radius_per_strip` | an equal chamfer's picked edges that meet at a vertex between the same two faces take one ball radius (the mean of their midpoint radii) | the pieces of an inclined hole's exit ellipse got different radii, their chamfers missed each other at the joints: "SMLib's result is not a closed solid" (`tests/inclined_hole_blend.rs`) |
 | `solidcraft-kernel/src/offset_backend.rs` `thicken` | a closed sheet goes through SMLib's `shell` with no opening; a Symmetric thicken that fails is built again as the two halves of the surface itself (t/2 each way) joined along it | SMLib's thicken takes open sheets only (spheres and eggs were refused); a symmetric shell first moves the surface half way, and that fitted copy of an egg failed at the pole ("the largest wall that works is 0", `tests/thicken_surfaces.rs` `egg_shells_follow_steiner`) |
 | `solidcraft-kernel/src/offset_backend.rs` `run`, `straightened_export`, `straighten_nets` | a result SMLib's check refuses is exported, the seams of its closed control-net rows and columns closed (ends less than 1e-5 mm apart whose closing step turns back against the row, moved to their middle), and taken when the check of that record passes | SMLib's fitted offset of a swept tube came back with rows whose last point overshoots the first by up to 2.6e-6 mm, which its check reads as a net doubling back (test #5); the wall itself is right (`tests/thicken_surfaces.rs` `a_swept_tube_follows_pappus`: 11/36 and 13/36 of the solid sweep) |
 | `solidcraft-kernel/src/offset_backend.rs` `thicken_halved`, `middle_plane` | a thicken whose wall has a spline face of more control points than `solidcraft_geom` evaluates (2^18) is made again from the sheet with each spline face split by the plane of its middle iso curve (a flat section), the history composed back onto the sheet | the tube thickened outward came back as one 864 × 415 net: its export refused it ("a spline surface of 864 × 415 points") |
 | `solidcraft-kernel/src/surfaces.rs` `offset_faces`, `offset_by_thicken` | where SMLib's offset of a face on its own fails, the offset is taken out of the thicken of the faces: the wall's moved faces, each turned to its face's normal, the side checked by a point of each against its face's normal | a whole revolved spline egg: SMLib's check called each full-turn face's offset self-intersecting and the poles fold ("the largest wall that works is 0"), while the shell of the same sheet passes (`offset_surface_of_the_egg`) |
-| `solidcraft-smlib/src/core/offset.rs` `reseat_seams` | before a shell, a cylinder held in one face of more than half a turn whose boundary lies on or near its seam gets its parameters turned so the seam stands in the arc the face leaves open | an inner wall running past the seam is no interval of the closed curve, so its trim fails and the offset leaves a gap (SolidCraft #1494: a cylinder centred on a box edge, status 1001) |
-| `solidcraft-smlib/src/core/offset.rs` `shell_brep_full` | the shell goes through solidcore's `offset::thin_features::shell_brep` instead of `shell_brep_simple` (SolidCraft `f962718`, #19072) | an inward shell of a closed body with a pin or boss narrower than twice the wall was refused; now the feature is taken off, the rest shelled and the feature joined back solid. Drop with the SolidCraft pin move |
-| `solidcraft-smlib/src/core/convert.rs` `classify_edge_curve`, `circle_test_finds` | a circle edge whose NURBS SMLib's own circle test cannot find (an arc under ~1e-6 of its radius) is written as its NURBS (SolidCraft `1a649f8`, #19254) | the import refused such an edge, so the feature after a cut a hair across a torus's seam failed. Drop with the SolidCraft pin move |
 | `solidcore` (`[patch]` in `Cargo.toml`: our fork `velog/solidcore`, branch `solidcore-update4` = our 11 fixes on solidcore main `6859c70` (2026-12-01; 984 commits past `45b62d3`: upstream had none of them, 8 needed a merge by hand — upstream wraps every B-rep field in `Stamped`, so the snapshot sharing is `Stamped<Shared<…>>`; it moves each shell's face uses as one list itself, so only our relinks without a copy stay; the solve skip keeps upstream's hoisted edge list); before: `solidcore-update3`, rev `8d3797f` on `45b62d3` (2026-11-20), `solidcore-update2`, rev `835a354` on `4edd24b`; before: `058758e` on `3e338c2`, `5cc433f72` on `513e6fc`) | our fixes rebased (10 of 21 kept; all 10 again at `4edd24b` and `45b62d3`, which have none of them; with the offset rim fix 11 at `6859c70`): a B-rep snapshot shares every arena copy-on-write; the Boolean's imprint skips the coincident-vertex solves of proto vertices that have proto edges, and a split face keeps each edge definition's UV point (behind `memoize_curve_caches`); removing a face use relinks only its neighbours; `CreateFacesWithCurves` checks the HANG-29 coordinate bound once; a linear sweep's caps are one face per outer loop, each loop started at its closing edge (`linear_sweep_caps_one_face`); a shell merge moves its face uses as one list and relinks only the appended ones; a shell's wire walk keeps visited sets instead of a fresh `Marks`. The 11 dropped ones and why: the table below this one. | a plate with 1024 holes: 119 s → 32 s with the first three (the check 92 s → 6 s), 27.3 s → 20.7 s with the fourth (measured at different times, each against the run before it); the two imprint fixes 11.3 s → 9.6 s for the Boolean of 1024 holes, 4.31 s → 3.88 s for 512 (side by side on a quiet machine); the extrude of a plate with 1024 holes 36 s → 3.9 s and of 5041 holes 60 s → 31.8 s with the sweep fixes (profiled on a loaded machine; the rest is the body check, 17 s, and the stitch's closure test, 5.9 s); to be proposed upstream, then drop the patch |
 | `solidcraft-kernel/src/build.rs` `loft_smooth`; `smlib_sweeps.rs` `loft_through` (columns keep `joins_previous`), `joined` → `simple_knots` | a loft whose sections' pieces are free-form of one degree and meet tangentially in every section lofts each run as one wall (runs of at most a quarter of a loop's pieces); a run of polynomial Béziers smooth to C^(d-1) goes to SMLib on simple knots | the walls of a surface loft through oval splines when `loft_sheet`'s stitch is refused (the bottle); the 8-point circle shells that hung build on such walls, a 16-point ellipse's still does not |
 | `solidcraft-kernel/src/smlib_sweeps.rs` `loft` → `same_weights_across`, `rational_span` | a smooth loft (3+ sections) whose column pairs lines with arcs gives every curve of that column as one rational quadratic span with the same middle weight (each arc exactly, each line the same segment with the arcs' mean weight) | the skin interpolates the sections' homogeneous control points, so a square's lines (weight 1) against a circle's quarters (0.71) gave a middle weight near zero between them and a control net thrown far off: SMLib's check refused the loft square, circle, square, circle ("Control Net doubles back on itself"; perf `loft through 4 sections (smooth)`, failing since the solidcore probe, also at `c178a38b`) |
@@ -191,7 +213,6 @@ already does without its own matching).
 
 | File | Change | Effect |
 |---|---|---|
-| `build.rs` `loft_numbered_loops` (`same_way`) | normals more than a right angle apart mean a plane facing back only if the planes also face opposite ways along the step between the sections | two circles on planes turned 120 degrees about an axis were wound against each other: a ruled loft crossing itself, refused by SMLib's check |
 | `build.rs` `loft_matched`, `matched_wires`; `lib.rs` export | a loft through sections whose segments the caller has already paired (same count, same start, all oriented alike): no re-splitting, no turning to a new start, side face `i` numbered `i` | our stations (rails, map points, a twist the automatic matching would undo) keep their pairing |
 | `build.rs` `loft_matched_ring`; `lib.rs` export | a closed loop of matched sections: two smooth halves (`smooth_loft_faces`) sharing their end wires, closed into one shell without caps | Closed Loop gives a valid ring (the old smooth loft + ruled closing span + Union was invalid) |
 
@@ -227,20 +248,16 @@ A fix (not about speed): a chamfer of a concave straight edge went the wrong way
 
 ## `solidcraft-dynamics`
 
-SolidCraft `crates/dynamics` at main `61351c67` (2026-11-20, newer than our pin `c7dcab1`: +837 lines of
-motion links, drives and reactions), copied whole and unchanged; only `Cargo.toml` names its
-dependencies (`solidcore-record`, `solidcraft-geom` at our pins) instead of SolidCraft's workspace.
-It is a path dependency of `cadcraft3d-core` (it was never in our tree, so no `[patch]`), used by
-`assembly::dynamics` (spec 7.2). Drop the copy for a git dependency when the pin moves past
-`61351c67`.
+A git dependency again at the pin (`2bddc67` has the motion links, drives and reactions of `61351c67`
+that our copy brought); used by `assembly::dynamics` (spec 7.2).
 
 ## `solidcraft-doc`
 
-SolidCraft's document crate (`crates/doc`, same commit, MIT OR Apache-2.0, licence files in the
-folder), used for its sheet metal model only (`kernel::exact::sheet_metal`). `src/` is the original
-apart from the rows below; `Cargo.toml` spells out the workspace inheritance; the two
-`#[path = "../../../assets/…/library.rs"]` modules (built-in appearance and material tables) are copied
-to `assets/` and their paths point there.
+SolidCraft's document crate (`crates/doc` at `8f67c7f`, MIT OR Apache-2.0, licence files in the
+folder), cut down to its sheet metal model (`sheet.rs`, `sheet_convert.rs`, `expr.rs`, the face lookup
+of `appearance.rs`, a minimal `ModelBody` and the matrices of `assembly.rs`), used by
+`kernel::exact::sheet_metal` only. The rest of the crate (documents, rendering, sketches) is gone; the
+sheet code is the original apart from the rows below and the document glue removed with it.
 
 | File | Change | Effect |
 |---|---|---|
