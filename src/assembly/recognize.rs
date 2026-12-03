@@ -492,6 +492,7 @@ fn candidates(a: &Placed, b: &Placed, o: &Options) -> Vec<Candidate> {
                         x.plane.clone(),
                         y.plane.clone(),
                         (x.r * 1e3).round() as i64,
+                        (y.r * 1e3).round() as i64,
                     ))
                 {
                     continue;
@@ -500,7 +501,8 @@ fn candidates(a: &Placed, b: &Placed, o: &Options) -> Vec<Candidate> {
                     Constraint::new(ConstraintKind::Insert, rim_ref(a, *ra), rim_ref(b, *rb));
                 c.aligned = false;
                 out.push(Candidate {
-                    rank: (0, -x.r.max(y.r)),
+                    // Rims of equal size first (a shank in its hole, not the head's rim), then the larger.
+                    rank: (0, (x.r - y.r).abs() - 1e-6 * x.r.max(y.r)),
                     c,
                     text: format!("{} on {}, Ø{}", b.name, a.name, num(2.0 * y.r)),
                 });

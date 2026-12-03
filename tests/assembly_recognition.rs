@@ -205,6 +205,13 @@ fn a_bolt_and_two_plates_are_inserted() {
     );
     assert_eq!(between(ConstraintKind::Insert, lower, upper), 1, "{r:?}");
     assert_eq!(between(ConstraintKind::Insert, upper, bolt), 1, "{r:?}");
+    // The shank's rim in the hole's rim (Ø8), not the head's (Ø14).
+    let bolt_insert = r
+        .proposals
+        .iter()
+        .find(|p| p.pair == [upper, bolt])
+        .unwrap();
+    assert!(bolt_insert.text.ends_with("Ø8"), "{}", bolt_insert.text);
     // The shank also stands in the lower plate's hole and ends flush with it: both are left
     // out, the Insert already holds the bolt (no redundancy across pairs).
     assert_eq!(
@@ -370,4 +377,24 @@ fn an_inventor_assembly_is_recognized_after_import() {
     assert_eq!(r.pairs, 1, "{r:?}");
     assert_eq!(kinds(&r)[0], ConstraintKind::Mate, "{r:?}");
     holds(&b, &r);
+}
+
+/// Writes the bolt-through-two-plates assembly (no relationships, nothing grounded) to the file
+/// named by `CADCRAFT3D_RECOGNIZE_OUT`, for a check in the app; nothing without it.
+#[test]
+fn write_a_sample_for_the_app() {
+    let Some(out) = std::env::var_os("CADCRAFT3D_RECOGNIZE_OUT") else {
+        return;
+    };
+    let mut b = assembly(
+        vec![
+            ("Lower", block(30.0, 20.0, 10.0, 4.0), [0.0; 3]),
+            ("Upper", block(20.0, 20.0, 6.0, 4.0), [0.0, 0.0, 10.0]),
+            ("Bolt", bolt(7.0, 5.0, 4.0, 16.0), [0.0, 0.0, 16.0]),
+        ],
+        false,
+    );
+    b.project
+        .add_document("Assembly", DocumentData::Assembly(b.asm.clone()));
+    b.project.save(std::path::Path::new(&out)).unwrap();
 }

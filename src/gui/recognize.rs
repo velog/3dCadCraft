@@ -168,7 +168,7 @@ impl CadCraftApp {
                                 );
                                 ui.label(format!("{}  {}", p.constraint.kind.label(), p.text));
                             });
-                            if row.response.contains_pointer() {
+                            if ui.rect_contains_pointer(row.response.rect) {
                                 w.hover = Some(k);
                             }
                         }
@@ -176,7 +176,8 @@ impl CadCraftApp {
                 if w.found.proposals.is_empty() {
                     ui.label("No components touch or share an axis within the tolerance.");
                 }
-                super::theme::panel_footer(ui, |ui| {
+                ui.separator();
+                ui.horizontal(|ui| {
                     let any = w.take.iter().any(|t| *t);
                     ok = ui.add_enabled(any, egui::Button::new("OK")).clicked();
                     cancel = ui.button("Cancel").clicked();
