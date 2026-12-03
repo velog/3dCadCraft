@@ -304,19 +304,35 @@ pub fn nearest_face(body: &BRep, name: &str, hint: &[Real; 3]) -> Option<FaceId>
         .map(|(f, _)| f)
 }
 
-/// Distance from `p` to the nearest display vertex of face `f`.
+/// Distance from `p` to face `f`'s display triangles (to its vertices when
+/// it has none). Not to the vertices alone: a flat face can come as two
+/// triangles, and the tops of a box split in two halves were then equally
+/// near any point on either.
 fn face_distance(body: &BRep, f: FaceId, p: &Point3) -> Real {
-    let near = |pts: &[Point3]| {
-        pts.iter()
-            .map(|q| (q - p).norm())
-            .min_by(|a, b| a.total_cmp(b))
-            .unwrap_or(Real::INFINITY)
+    let near = |m: &crate::kernel::TriangleMesh| {
+        let at = |i: u32| m.positions.get(i as usize).copied();
+        let tris = m.triangles.iter().filter_map(|[a, b, c]| {
+            let (a, b, c) = (at(*a)?, at(*b)?, at(*c)?);
+            Some((crate::part::measure::closest_on_triangle(*p, a, b, c) - p).norm())
+        });
+        let verts = m.positions.iter().map(|q| (q - p).norm());
+        tris.chain(
+            if m.triangles.is_empty() {
+                Some(verts)
+            } else {
+                None
+            }
+            .into_iter()
+            .flatten(),
+        )
+        .min_by(|a, b| a.total_cmp(b))
+        .unwrap_or(Real::INFINITY)
     };
     match body.face(f).and_then(|x| x.mesh.as_ref()) {
-        Some(m) => near(&m.positions),
+        Some(m) => near(m),
         None => body
             .face_mesh(f, &Default::default())
-            .map_or(Real::INFINITY, |m| near(&m.positions)),
+            .map_or(Real::INFINITY, |m| near(&m)),
     }
 }
 

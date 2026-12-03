@@ -977,7 +977,9 @@ pub fn view_lines_simplified(
     // Break outs: the profile's prism in front of each cut is removed.
     let outs: &[OutCut] = aligned.map_or(&[], |a| a.outs.as_slice());
     let out_cells: Vec<Vec<Cell>> = outs.iter().map(OutCut::cells).collect();
-    let mut out_cross: Vec<Vec<([f64; 2], [f64; 2])>> = vec![Vec::new(); outs.len()];
+    // Per break out, the section segments of each mesh apart: chained together, a pin's wall
+    // lying on its hole's (the same circle, met at the same points) joined the two loops.
+    let mut out_cross: Vec<Vec<Vec<([f64; 2], [f64; 2])>>> = vec![Vec::new(); outs.len()];
     // Components a section leaves whole (spec 4.15): their meshes, edges
     // and silhouettes are not clipped by the cut and give no cut faces.
     let uncut: std::collections::HashSet<&str> = aligned
@@ -1080,6 +1082,7 @@ pub fn view_lines_simplified(
     for (mi, m) in meshes.iter().enumerate().filter(|_| !plain) {
         let pos = &m.faces.positions;
         let whole = mesh_whole(mi);
+        let mut mesh_cross: Vec<Vec<([f64; 2], [f64; 2])>> = vec![Vec::new(); outs.len()];
         let owner = mesh_owner.get(mi).copied().unwrap_or(0);
         for tri in &m.faces.triangles {
             let [a, b, c] = tri.map(|i| pos[i as usize]);
@@ -1133,7 +1136,7 @@ pub fn view_lines_simplified(
             let polys = if outs.is_empty() {
                 polys
             } else {
-                cut_outs(polys, outs, &out_cells, frame, &mut out_cross, whole)
+                cut_outs(polys, outs, &out_cells, frame, &mut mesh_cross, whole)
             };
             if nrm.dot(&t) <= 1e-12 * nrm.norm().max(1e-30) {
                 continue;
@@ -1153,6 +1156,11 @@ pub fn view_lines_simplified(
                         d: [dp(&a), dp(&b), dp(&c)],
                     });
                 }
+            }
+        }
+        for (all, mine) in out_cross.iter_mut().zip(mesh_cross) {
+            if !mine.is_empty() {
+                all.push(mine);
             }
         }
     }
@@ -1215,9 +1223,10 @@ pub fn view_lines_simplified(
     );
     let mut out_caps: Vec<Caps> = Vec::new();
     let mut out_edges: Vec<(&OutCut, Vec<[f64; 2]>)> = Vec::new();
-    for (o, segs) in outs.iter().zip(&out_cross) {
-        let loops: Vec<Vec<[f64; 2]>> = chain_loops(segs, diag * 1e-7)
-            .into_iter()
+    for (o, groups) in outs.iter().zip(&out_cross) {
+        let loops: Vec<Vec<[f64; 2]>> = groups
+            .iter()
+            .flat_map(|segs| chain_loops(segs, diag * 1e-7))
             .filter(|l| l.len() > 3 && l.first() == l.last())
             .collect();
         let mut caps = Vec::new();

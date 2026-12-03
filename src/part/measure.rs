@@ -528,7 +528,7 @@ fn densify(pts: &[Point3]) -> Vec<Point3> {
     out
 }
 
-fn closest_on_triangle(p: Point3, a: Point3, b: Point3, c: Point3) -> Point3 {
+pub(crate) fn closest_on_triangle(p: Point3, a: Point3, b: Point3, c: Point3) -> Point3 {
     let n = (b - a).cross(&(c - a));
     if let Some(nn) = n.try_normalize(1e-18) {
         let q = p - nn * (p - a).dot(&nn);
