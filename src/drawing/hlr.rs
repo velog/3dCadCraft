@@ -979,7 +979,7 @@ pub fn view_lines_simplified(
     let out_cells: Vec<Vec<Cell>> = outs.iter().map(OutCut::cells).collect();
     // Per break out, the section segments of each mesh apart: chained together, a pin's wall
     // lying on its hole's (the same circle, met at the same points) joined the two loops.
-    let mut out_cross: Vec<Vec<Vec<([f64; 2], [f64; 2])>>> = vec![Vec::new(); outs.len()];
+    let mut out_cross: Vec<Vec<Vec<Seg2d>>> = vec![Vec::new(); outs.len()];
     // Components a section leaves whole (spec 4.15): their meshes, edges
     // and silhouettes are not clipped by the cut and give no cut faces.
     let uncut: std::collections::HashSet<&str> = aligned
@@ -1082,7 +1082,7 @@ pub fn view_lines_simplified(
     for (mi, m) in meshes.iter().enumerate().filter(|_| !plain) {
         let pos = &m.faces.positions;
         let whole = mesh_whole(mi);
-        let mut mesh_cross: Vec<Vec<([f64; 2], [f64; 2])>> = vec![Vec::new(); outs.len()];
+        let mut mesh_cross: Vec<Vec<Seg2d>> = vec![Vec::new(); outs.len()];
         let owner = mesh_owner.get(mi).copied().unwrap_or(0);
         for tri in &m.faces.triangles {
             let [a, b, c] = tri.map(|i| pos[i as usize]);
@@ -1876,6 +1876,9 @@ fn seg_cross(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> Option<f64> 
     let u = (ca[0] * r[1] - ca[1] * r[0]) / den;
     ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)).then_some(t)
 }
+
+/// A segment in the view plane.
+type Seg2d = ([f64; 2], [f64; 2]);
 
 /// The parts of a 3D curve outside every break out's removed region.
 fn clip_outs(pts: &[Point3], outs: &[OutCut], frame: &ViewFrame, whole: bool) -> Vec<Vec<Point3>> {
