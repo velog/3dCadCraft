@@ -32,10 +32,16 @@ pub(super) type Then = Box<dyn FnOnce(&mut CadCraftApp, Result<String, String>)>
 
 type PartDone = (PartDocument, Result<String, String>);
 
+/// What the main thread does with the parts a [`CadCraftApp::parts_job`] built (or why it failed,
+/// the document unchanged).
+pub(super) type ThenParts = Box<dyn FnOnce(&mut CadCraftApp, Result<Vec<PartDocument>, String>)>;
+
 /// A worker's result: a part job's copy, or an AI call's session (spec 0.7 §3.9).
 pub(super) enum Done {
     /// [`CadCraftApp::part_job`].
     Part(Box<PartDone>),
+    /// [`CadCraftApp::parts_job`]: new or changed parts built apart from the document.
+    Parts(Result<Vec<PartDocument>, String>),
     /// [`CadCraftApp::ai_job`]: the session the tool ran on and its answer.
     Ai(
         Box<crate::api::Session>,
@@ -54,6 +60,7 @@ pub(super) struct BgJob {
     rx: Receiver<Done>,
     cancel: Arc<AtomicBool>,
     then: Option<Then>,
+    then_parts: Option<ThenParts>,
     started: std::time::Instant,
     /// The AI call this job runs (answered when it ends).
     pub(super) ai: Option<crate::api::host::HostCall>,
@@ -101,6 +108,42 @@ fn build_now(
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&mut trial)))
         .unwrap_or_else(|_| Err("internal error while building the part".into()));
     Done::Part(Box::new((trial, r)))
+}
+
+/// Runs a parts job's `work` here and now (a panic becomes the error).
+fn parts_now(work: impl FnOnce() -> Result<Vec<PartDocument>, String>) -> Done {
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
+        .unwrap_or_else(|_| Err("internal error while building the parts".into()));
+    Done::Parts(r)
+}
+
+/// [`parts_now`] on a worker thread, like [`build_on_worker`].
+fn parts_on_worker(
+    label: &str,
+    work: impl FnOnce() -> Result<Vec<PartDocument>, String> + Send + 'static,
+) -> std::io::Result<(Receiver<Done>, Arc<AtomicBool>)> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let flag = cancel.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let name = label.to_owned();
+    std::thread::Builder::new()
+        .name("build-parts".into())
+        .stack_size(64 << 20)
+        .spawn(move || {
+            let _progress = crate::part::progress::Reporter::install_cancellable(&name, flag);
+            let _ = tx.send(parts_now(work));
+        })?;
+    Ok((rx, cancel))
+}
+
+/// Regenerates `part` and refuses it when a feature is sick (rule 5): the step of a parts job
+/// that builds a generated part.
+pub(super) fn regenerated(mut part: PartDocument) -> Result<PartDocument, String> {
+    part.regenerate().map_err(|e| e.to_string())?;
+    if let Some((_, msg)) = part.feature_health.iter().next() {
+        return Err(msg.clone());
+    }
+    Ok(part)
 }
 
 /// Runs AI tool `tool` on `work` here and now (a kernel panic becomes the error).
@@ -219,6 +262,7 @@ impl CadCraftApp {
             rx,
             cancel,
             then: Some(Box::new(then)),
+            then_parts: None,
             started,
             ai: None,
         };
@@ -254,6 +298,7 @@ impl CadCraftApp {
             rx: std::sync::mpsc::channel().1,
             cancel: cancel.clone(),
             then: None,
+            then_parts: None,
             started,
             ai: Some(call),
         };
@@ -277,6 +322,51 @@ impl CadCraftApp {
                     self.ai_answer(c, e, started);
                 }
             }
+        }
+    }
+
+    /// Builds parts apart from the document (a design generator's gears, shaft, key: spec 0.19
+    /// §3.3, spec 6.2 §5) — `work` on a worker when the option is on, else at once — and hands
+    /// them to `then` on the main thread, which puts them into the project (its own Undo step).
+    /// The result is dropped with "press OK again" when the document changed meanwhile (another
+    /// active document, or a new Undo step). Refused while another job runs.
+    pub(super) fn parts_job(
+        &mut self,
+        label: &str,
+        work: impl FnOnce() -> Result<Vec<PartDocument>, String> + Send + 'static,
+        then: impl FnOnce(&mut Self, Result<Vec<PartDocument>, String>) + 'static,
+    ) {
+        if self.refuse_while_building(label) {
+            return;
+        }
+        let started = std::time::Instant::now();
+        let (doc, sig) = (self.part_id, self.history.generation());
+        let job = |rx, cancel| BgJob {
+            label: label.to_owned(),
+            checkpoint: None,
+            doc,
+            sig,
+            rx,
+            cancel,
+            then: None,
+            then_parts: Some(Box::new(then)),
+            started,
+            ai: None,
+        };
+        if !self.background_ok {
+            let (_, rx) = std::sync::mpsc::channel();
+            let job = job(rx, Arc::new(AtomicBool::new(false)));
+            let done = parts_now(work);
+            self.bg_finish(job, done);
+            return;
+        }
+        crate::diagnostics::activity(&format!("background {label}"));
+        match parts_on_worker(label, work) {
+            Ok((rx, cancel)) => {
+                self.bg = Some(job(rx, cancel));
+                self.file_status = Some(Ok(format!("{label}: building...")));
+            }
+            Err(e) => self.file_status = Some(Err(format!("{label}: could not start ({e})"))),
         }
     }
 
@@ -327,6 +417,9 @@ impl CadCraftApp {
                         "internal error; nothing was changed",
                     )),
                 ),
+                None if job.then_parts.is_some() => {
+                    Done::Parts(Err("internal error while building the parts".into()))
+                }
                 None => Done::Part(Box::new((
                     PartDocument::default(),
                     Err("internal error while building the part".into()),
@@ -363,6 +456,21 @@ impl CadCraftApp {
     fn bg_finish(&mut self, mut job: BgJob, done: Done) {
         let (part, result) = match done {
             Done::Part(d) => *d,
+            Done::Parts(result) => {
+                let result = match result {
+                    Ok(_) if job.doc != self.part_id || job.sig != self.history.generation() => {
+                        Err(format!(
+                            "{}: the document changed while it was built; press OK again",
+                            job.label
+                        ))
+                    }
+                    r => r,
+                };
+                if let Some(then) = job.then_parts.take() {
+                    then(self, result);
+                }
+                return;
+            }
             Done::Ai(work, result) => {
                 if let Some(call) = job.ai.take() {
                     let result = if result.is_ok() && job.doc != self.part_id {
@@ -422,6 +530,7 @@ mod tests {
         match d {
             Done::Part(p) => *p,
             Done::Ai(..) => panic!("a part job answered as an AI job"),
+            Done::Parts(_) => panic!("a part job answered as a parts job"),
         }
     }
 
@@ -489,6 +598,36 @@ mod tests {
         let (p, _) = part_of(rx.recv().unwrap());
         // nothing was built: the loop stopped before the first feature
         assert_eq!(p.body.faces().count(), 0);
+    }
+
+    /// A generator's parts job (spec 0.19 §3.3): the worker builds the parts it is given, a sick
+    /// part or a panic is the job's error, and nothing else is touched.
+    #[test]
+    fn a_parts_job_builds_on_a_worker_and_reports_failures() {
+        let parts = |d: Done| match d {
+            Done::Parts(r) => r,
+            _ => panic!("a parts job answered as another job"),
+        };
+        let gear = || {
+            let pair = crate::design::gear::GearPair::default();
+            let g = pair.geometry().unwrap();
+            crate::design::gear_model::gear_part(&pair, &g, 0, 10.0).unwrap()
+        };
+        let (rx, _cancel) =
+            parts_on_worker("test gears", move || regenerated(gear()).map(|p| vec![p])).unwrap();
+        let built = parts(rx.recv().unwrap()).unwrap();
+        assert_eq!(built.len(), 1);
+        assert!(built[0].feature_health.is_empty());
+        assert!(built[0].body.faces().count() > 0);
+        let now = parts(parts_now(move || regenerated(gear()).map(|p| vec![p]))).unwrap();
+        assert_eq!(names(&now[0]), names(&built[0]));
+        let r = parts(parts_now(|| -> Result<Vec<PartDocument>, String> {
+            std::panic::panic_any("boom")
+        }));
+        assert_eq!(
+            r.err().as_deref(),
+            Some("internal error while building the parts")
+        );
     }
 
     #[test]

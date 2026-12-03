@@ -128,7 +128,8 @@ pub struct ShaftPanel {
     /// Editing a placed shaft: its part document and occurrence (OK replaces
     /// the part; the occurrence stays where it is).
     pub editing: Option<(DocRef, u32)>,
-    /// The view was framed on the first preview (it stands above the window).
+    /// The view was framed on a preview (it stands above the window; framed
+    /// again when a later preview no longer fits there).
     pub framed: bool,
 }
 
@@ -258,6 +259,7 @@ pub(super) fn sections_ui(d: &mut PartDialog, ui: &mut egui::Ui) {
 
 /// The generator window.
 fn window(d: &mut PartDialog, ctx: &egui::Context) {
+    let busy = d.busy;
     let p = &mut d.shaft;
     p.follow_preview();
     p.follow_results();
@@ -288,8 +290,16 @@ fn window(d: &mut PartDialog, ctx: &egui::Context) {
             ui.separator();
             egui::Panel::bottom("shaft_generator_footer").show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    if ui.add(super::theme::ok_button("OK")).clicked() {
+                    let ok = ui
+                        .add_enabled(!busy, super::theme::ok_button("OK"))
+                        .on_disabled_hover_text(
+                            "Building the shaft; it is placed when done (Esc cancels)",
+                        );
+                    if ok.clicked() {
                         p.ok = true;
+                    }
+                    if busy {
+                        ui.spinner();
                     }
                     if ui.button("Cancel").clicked() {
                         p.cancel = true;
@@ -328,6 +338,34 @@ fn window_place(screen: Rect) -> (Pos2, Vec2) {
     let x = screen.left() + 250.0;
     let y = screen.bottom() - h - 60.0;
     (Pos2::new(x, y.max(screen.top() + 120.0)), Vec2::new(w, h))
+}
+
+/// The part of the view `view` the generator window leaves free above it
+/// (where the preview is framed), a margin inside.
+fn shaft_free_rect(ctx: &egui::Context, view: Rect) -> Rect {
+    let window = ctx
+        .memory(|m| m.area_rect(egui::Id::new("shaft_generator_window")))
+        .unwrap_or_else(|| {
+            let (pos, size) = window_place(ctx.content_rect());
+            Rect::from_min_size(pos, size)
+        });
+    let bottom = if window.top() > view.top() + 120.0 && window.left() < view.right() {
+        window.top().min(view.bottom())
+    } else {
+        view.bottom()
+    };
+    Rect::from_min_max(view.min, Pos2::new(view.right(), bottom)).shrink(16.0)
+}
+
+/// The eight corners of a box.
+fn box_corners(lo: Point3, hi: Point3) -> [Point3; 8] {
+    std::array::from_fn(|c| {
+        Point3::new(
+            if c & 1 == 0 { lo.x } else { hi.x },
+            if c & 2 == 0 { lo.y } else { hi.y },
+            if c & 4 == 0 { lo.z } else { hi.z },
+        )
+    })
 }
 
 fn num(v: f64) -> String {
@@ -1163,14 +1201,30 @@ fn edge_row(ui: &mut egui::Ui, label: &str, e: &mut EdgeFeature, id: (&str, usiz
     ui.end_row();
 }
 
+/// The tallest the profile picture gets, px.
+const PROFILE_MAX_HEIGHT: f64 = 250.0;
+/// Above the shaft: the diameters' labels (and the insertion marker).
+const PROFILE_ABOVE: f64 = 34.0;
+/// Below the shaft: the edge sizes, the section lengths and the overall length.
+const PROFILE_BELOW: f64 = 84.0;
+/// Left and right of the shaft together.
+const PROFILE_SIDES: f64 = 60.0;
+
+/// The picture's height and its scale (px per mm) for a shaft `len` long of
+/// largest diameter `dmax` in a picture `w` wide: the whole shaft and every
+/// dimension inside it, whatever the length.
+fn profile_size(w: f64, len: f64, dmax: f64) -> (f64, f64) {
+    let by_width = (w - PROFILE_SIDES).max(40.0) / len.max(1e-6);
+    let by_height = (PROFILE_MAX_HEIGHT - PROFILE_ABOVE - PROFILE_BELOW) / dmax.max(1e-6);
+    let scale = by_width.min(by_height);
+    (PROFILE_ABOVE + dmax * scale + PROFILE_BELOW, scale)
+}
+
 /// The profile drawn to scale with its dimensions; a click on a section selects
 /// it, a click on a dimension opens its value in place.
 fn profile(p: &mut ShaftPanel, ui: &mut egui::Ui) {
     let t = super::theme::tokens();
     let w = ui.available_width().max(300.0);
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 250.0), egui::Sense::click_and_drag());
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 4.0, t.field);
     let len = p.design.length().max(1e-6);
     let dmax = p
         .design
@@ -1184,11 +1238,16 @@ fn profile(p: &mut ShaftPanel, ui: &mut egui::Ui) {
             }
         })
         .fold(1.0, f64::max);
-    // Room for the diameters above and the length dimensions below.
-    let scale =
-        ((f64::from(rect.width()) - 60.0) / len).min((f64::from(rect.height()) - 110.0) / dmax);
+    // Room for the diameters above and the length dimensions below; the
+    // picture is as tall as the shaft drawn to the width needs, at most
+    // `PROFILE_MAX_HEIGHT` (a long shaft gets a low picture, never a cut one).
+    let (h, scale) = profile_size(f64::from(w), len, dmax);
+    let (rect, resp) =
+        ui.allocate_exact_size(Vec2::new(w, h as f32), egui::Sense::click_and_drag());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 4.0, t.field);
     let x0 = f64::from(rect.left()) + (f64::from(rect.width()) - len * scale) / 2.0;
-    let cy = f64::from(rect.top()) + 34.0 + dmax * scale / 2.0;
+    let cy = f64::from(rect.top()) + PROFILE_ABOVE + dmax * scale / 2.0;
     let pt = |z: f64, r: f64| Pos2::new((x0 + z * scale) as f32, (cy - r * scale) as f32);
     let (ink, weak) = (t.text, t.text_weak);
     // Centre line, dashed.
@@ -2300,14 +2359,29 @@ impl CadCraftApp {
         if rev != d.shaft.seen {
             d.shaft.seen = rev;
             ctx.data_mut(|d| d.insert_temp(key, true));
-            if !d.shaft.framed && d.shaft.editing.is_none() {
-                d.shaft.framed = true;
+            if d.shaft.editing.is_none() {
                 frame = Some(d.clone());
             }
             self.scene_dirty = true;
         }
         if let Some(f) = frame {
-            self.shaft_frame_view(&f);
+            // The first preview, and any later one that no longer fits above
+            // the window (a longer shaft).
+            let free = shaft_free_rect(ctx, self.viewport_rect);
+            let fits = f.shaft.framed
+                && self.shaft_box(&f).is_some_and(|(lo, hi)| {
+                    box_corners(lo, hi).iter().all(|q| {
+                        self.camera
+                            .project(q, self.viewport_rect)
+                            .is_some_and(|p| free.expand(4.0).contains(p))
+                    })
+                });
+            if !fits {
+                self.shaft_frame_view(&f, free);
+                if let Some(d) = self.part_planned.as_mut() {
+                    d.shaft.framed = true;
+                }
+            }
         }
         let Some(d) = self.part_planned.as_mut() else {
             return;
@@ -2324,29 +2398,79 @@ impl CadCraftApp {
         }
     }
 
-    /// Frames the first preview in the upper half of the view: the generator
-    /// window lies along the bottom.
-    fn shaft_frame_view(&mut self, d: &PartDialog) {
+    /// The preview's box where OK puts it (assembly coordinates).
+    fn shaft_box(&self, d: &PartDialog) -> Option<(Point3, Point3)> {
         let part = d
             .shaft
             .preview
             .lock()
             .ok()
-            .and_then(|s| s.done.as_ref().and_then(|(_, r)| r.as_ref().ok().cloned()));
-        let Some((lo, hi)) = part.and_then(|p| p.body.bounding_box()) else {
-            return;
-        };
+            .and_then(|s| s.done.as_ref().and_then(|(_, r)| r.as_ref().ok().cloned()))?;
+        let (lo, hi) = part.body.bounding_box()?;
         let place = self
             .shaft_placement(d)
             .unwrap_or_else(|_| Transform3::identity());
-        let (a, b) = (place * lo, place * hi);
-        let (min, max) = (a.inf(&b), a.sup(&b));
+        let pts = box_corners(lo, hi).map(|q| place * q);
+        let mut min = pts[0];
+        let mut max = pts[0];
+        for q in &pts[1..] {
+            min = min.inf(q);
+            max = max.sup(q);
+        }
+        Some((min, max))
+    }
+
+    /// Frames the preview in `free` (the part of the view above the generator
+    /// window): the whole shaft, whatever its length, centred there.
+    fn shaft_frame_view(&mut self, d: &PartDialog, free: Rect) {
+        let Some((min, max)) = self.shaft_box(d) else {
+            return;
+        };
+        let view = self.viewport_rect;
         self.camera.fit(min, max);
-        let radius = nalgebra::distance(&min, &max) / 2.0;
-        let (_, up) = self.camera.frame();
-        // Twice as far, the box's centre raised by its radius on the screen.
-        self.camera.distance *= 2.0;
-        self.camera.target -= up * radius * 1.1;
+        if view.width() > 2.0 && free.width() > 40.0 && free.height() > 40.0 {
+            let corners = box_corners(min, max);
+            // A few rounds: the perspective changes a little with the distance.
+            for _ in 0..3 {
+                let shown: Vec<Pos2> = corners
+                    .iter()
+                    .filter_map(|q| self.camera.project(q, view))
+                    .collect();
+                if shown.len() < corners.len() {
+                    break;
+                }
+                let r = Rect::from_points(&shown);
+                let k = (f64::from(r.width() / free.width()))
+                    .max(f64::from(r.height() / free.height()));
+                if k.is_finite() && k > 1e-3 {
+                    self.camera.distance *= k * 1.08;
+                }
+                let shown: Vec<Pos2> = corners
+                    .iter()
+                    .filter_map(|q| self.camera.project(q, view))
+                    .collect();
+                let r = Rect::from_points(&shown);
+                let (back, up) = self.camera.frame();
+                let right = up.cross(&back);
+                let t = self.camera.target;
+                let (Some(p0), Some(p1)) = (
+                    self.camera.project(&t, view),
+                    self.camera.project(&(t + up), view),
+                ) else {
+                    break;
+                };
+                let ppm = f64::from((p1 - p0).length()).max(1e-9);
+                let off = r.center() - free.center();
+                self.camera.target +=
+                    right * (f64::from(off.x) / ppm) - up * (f64::from(off.y) / ppm);
+            }
+        } else {
+            let radius = nalgebra::distance(&min, &max) / 2.0;
+            let (_, up) = self.camera.frame();
+            // Twice as far, the box's centre raised by its radius on the screen.
+            self.camera.distance *= 2.0;
+            self.camera.target -= up * radius * 1.1;
+        }
         self.scene_dirty = true;
     }
 
@@ -2417,8 +2541,9 @@ impl CadCraftApp {
         self.part_planned = Some(d);
     }
 
-    /// The Shaft panel's OK: the part, its document and its occurrence (one
-    /// Undo step). Returns whether the panel can close.
+    /// The Shaft panel's OK: the part built on a worker (`generator_job`),
+    /// then its document and its occurrence (one Undo step). Returns false:
+    /// the job closes the panel.
     pub(super) fn shaft_ok(&mut self, d: &PartDialog) -> bool {
         let design = &d.shaft.design;
         let mut part = match crate::design::shaft::part(design) {
@@ -2432,8 +2557,18 @@ impl CadCraftApp {
             design: design.clone(),
             loads: Some(d.shaft.loads.clone()),
         });
+        let work = move || Ok(vec![super::background::regenerated(part)?]);
+        let one = |built: Vec<PartDocument>| {
+            built
+                .into_iter()
+                .next()
+                .ok_or_else(|| "the shaft was not built".to_owned())
+        };
         if let Some((doc, occ)) = d.shaft.editing {
-            return self.shaft_replace(part, doc, occ);
+            self.generator_job("Shaft", d, work, move |app, _, built| {
+                app.shaft_replace(one(built)?, doc, occ)
+            });
+            return false;
         }
         let place = match self.shaft_placement(d) {
             Ok(t) => t,
@@ -2442,27 +2577,33 @@ impl CadCraftApp {
                 return false;
             }
         };
-        if let Err(e) = part.regenerate() {
-            self.file_status = Some(Err(format!("Shaft: {e}")));
-            return false;
-        }
-        if let Some((_, msg)) = part.feature_health.iter().next() {
-            self.file_status = Some(Err(format!("Shaft: {msg}")));
-            return false;
-        }
+        self.generator_job("Shaft", d, work, move |app, d, built| {
+            app.shaft_place(d, one(built)?, place)
+        });
+        false
+    }
+
+    /// The rest of the Shaft panel's OK once the part is built: its document
+    /// and its occurrence, seated on the picks. One Undo step.
+    fn shaft_place(
+        &mut self,
+        d: &PartDialog,
+        part: PartDocument,
+        place: Transform3,
+    ) -> Result<String, String> {
+        let design = &d.shaft.design;
         let mut trial = self.project.clone();
         let asm = self.part_id;
+        let name = trial.free_name("Shaft");
         if !matches!(
             trial.document(asm).map(|x| &x.data),
             Some(DocumentData::Assembly(_))
         ) {
-            self.file_status = Some(Err("Shaft: no assembly is open".into()));
-            return false;
+            return Err("no assembly is open".into());
         }
-        let name = trial.free_name("Shaft");
         let id = trial.add_document(name.clone(), DocumentData::Part(part));
         let Some(DocumentData::Assembly(a)) = trial.document_mut(asm).map(|x| &mut x.data) else {
-            return false;
+            return Err("no assembly is open".into());
         };
         let first = a.occurrences.is_empty();
         let picked = ["axis", "start"]
@@ -2470,12 +2611,8 @@ impl CadCraftApp {
             .any(|k| d.refs.get(k).is_some_and(|v| !v.is_empty()));
         let occ = a.place(DocRef::local(id), &name, place, first && !picked);
         // On its picks: an axis Mate (the turn free) and its start plane.
-        if picked
-            && let Err(e) =
-                super::gear_key::seat_on(&mut trial, asm, d, occ, "axis", "start", &place)
-        {
-            self.file_status = Some(Err(format!("Shaft: {e}")));
-            return false;
+        if picked {
+            super::gear_key::seat_on(&mut trial, asm, d, occ, "axis", "start", &place)?;
         }
         self.history.break_coalescing();
         self.checkpoint("Shaft");
@@ -2485,30 +2622,25 @@ impl CadCraftApp {
         self.asm.sel = vec![occ];
         self.asm.sub.clear();
         self.scene_dirty = true;
-        self.file_status = Some(Ok(format!(
+        Ok(format!(
             "Shaft: {name} placed ({} sections, {} mm)",
             design.sections.len(),
             num(design.length())
-        )));
-        true
+        ))
     }
 
-    /// Edit Shaft's OK: the part document gets the new shaft (its name, id
-    /// and occurrences stay). One Undo step.
-    fn shaft_replace(&mut self, mut part: PartDocument, doc: DocRef, occ: u32) -> bool {
-        if let Err(e) = part.regenerate() {
-            self.file_status = Some(Err(format!("Shaft: {e}")));
-            return false;
-        }
-        if let Some((_, msg)) = part.feature_health.iter().next() {
-            self.file_status = Some(Err(format!("Shaft: {msg}")));
-            return false;
-        }
+    /// Edit Shaft's OK once the part is built: the part document gets the new
+    /// shaft (its name, id and occurrences stay). One Undo step.
+    fn shaft_replace(
+        &mut self,
+        part: PartDocument,
+        doc: DocRef,
+        occ: u32,
+    ) -> Result<String, String> {
         let mut trial = self.project.clone();
-        let Some(x) = trial.document_mut(doc.document) else {
-            self.file_status = Some(Err("Shaft: the shaft's part no longer exists".into()));
-            return false;
-        };
+        let x = trial
+            .document_mut(doc.document)
+            .ok_or("the shaft's part no longer exists")?;
         let name = x.name.clone();
         x.data = DocumentData::Part(part);
         self.history.break_coalescing();
@@ -2519,8 +2651,7 @@ impl CadCraftApp {
         self.asm.sel = vec![occ];
         self.asm.sub.clear();
         self.scene_dirty = true;
-        self.file_status = Some(Ok(format!("Shaft: {name} rebuilt")));
-        true
+        Ok(format!("Shaft: {name} rebuilt"))
     }
 
     /// Where the shaft goes: its start on the Start plane, along the Axis
@@ -2611,5 +2742,34 @@ impl CadCraftApp {
         };
         let first = a.occurrences.is_empty();
         Ok(a.place(DocRef::local(id), &name, place, first))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Any shaft fits the profile picture: its length in the width, its
+    /// diameter and the dimensions above and below in the height (a 180 mm
+    /// starter shaft, a 2 m one, a short thick one, a narrow panel).
+    #[test]
+    fn profile_fits_any_shaft() {
+        for (w, len, dmax) in [
+            (780.0, 180.0, 50.0),
+            (780.0, 2000.0, 60.0),
+            (400.0, 30.0, 120.0),
+            (300.0, 180.0, 50.0),
+        ] {
+            let (h, scale) = profile_size(w, len, dmax);
+            assert!(len * scale <= w - PROFILE_SIDES + 1e-9, "{len} in {w}");
+            assert!(h <= PROFILE_MAX_HEIGHT + 1e-9, "{h}");
+            assert!(
+                (h - PROFILE_ABOVE - PROFILE_BELOW - dmax * scale).abs() < 1e-9,
+                "{len}: {h}"
+            );
+        }
+        // The starter shaft is not squeezed by its width.
+        let (_, s) = profile_size(780.0, 180.0, 50.0);
+        assert!(s > 2.0, "{s}");
     }
 }

@@ -20,6 +20,7 @@ use crate::design::record::{ResultRow, Status};
 use crate::design::{bearing, spring};
 use crate::document::{AssemblyDocument, DocumentData, DocumentId};
 use crate::kernel::{Point3, Transform3, Vector3};
+use crate::part::PartDocument;
 
 /// Whether `d` is the Spur Gears panel.
 pub(super) fn is_spur(d: &PartDialog) -> bool {
@@ -706,28 +707,25 @@ impl super::CadCraftApp {
     /// Spur Gears OK: each gear whose model is Component becomes a part (its
     /// teeth extruded, a bore the size of its picked cylinder) placed on its
     /// axis; without picks gear 1 stands at the origin and gear 2 beside it
-    /// at the centre distance, turned half a pitch so the teeth mesh. One
-    /// Undo step; nothing is made on an error (rule 5).
+    /// at the centre distance, turned half a pitch so the teeth mesh. The
+    /// teeth are built on a worker (`generator_job`); one Undo step when they
+    /// are placed; nothing is made on an error (rule 5). Returns false: the
+    /// job closes the panel.
     pub(super) fn gear_ok(&mut self, d: &PartDialog) -> bool {
-        match self.gear_make(d) {
-            Ok(text) => {
-                self.file_status = Some(Ok(text));
-                true
-            }
-            Err(e) => {
-                self.file_status = Some(Err(format!("Spur Gears: {e}")));
-                false
-            }
+        let r = if d.element_edit.is_empty() {
+            self.gear_make(d)
+        } else {
+            self.gear_rebuild(d)
+        };
+        if let Err(e) = r {
+            self.file_status = Some(Err(format!("Spur Gears: {e}")));
         }
+        false
     }
 
-    fn gear_make(&mut self, d: &PartDialog) -> Result<String, String> {
-        if !d.element_edit.is_empty() {
-            return self.gear_rebuild(d);
-        }
+    fn gear_make(&mut self, d: &PartDialog) -> Result<(), String> {
         let pair = pair_of(d);
         let g = pair.geometry()?;
-        let asm_id = self.part_id;
         let mut parts = Vec::new();
         for (k, &keys) in GEAR_KEYS.iter().enumerate() {
             if d.index(0, if k == 0 { "Gear 1" } else { "Gear 2" }) != 0 {
@@ -738,10 +736,6 @@ impl super::CadCraftApp {
             let (mut place, radius) = self.axis_placement(d, keys.0, keys.1, flip)?;
             let bore = radius.map_or(0.0, |r| 2.0 * r);
             let mut part = gear_parts::gear_part(&pair, &g, k, bore)?;
-            part.regenerate().map_err(|e| e.to_string())?;
-            if let Some((_, msg)) = part.feature_health.iter().next() {
-                return Err(msg.clone());
-            }
             let mut element = crate::design::Element {
                 command: GEAR_ID.into(),
                 index: k,
@@ -761,6 +755,37 @@ impl super::CadCraftApp {
         if parts.is_empty() {
             return Err("both gears are set to No Model or Feature".into());
         }
+        let (todo, rest): (Vec<_>, Vec<_>) = parts.into_iter().map(|(p, t, k)| (p, (t, k))).unzip();
+        self.generator_job(
+            "Spur Gears",
+            d,
+            move || {
+                todo.into_iter()
+                    .map(super::background::regenerated)
+                    .collect()
+            },
+            move |app, d, built| {
+                let parts = built
+                    .into_iter()
+                    .zip(rest)
+                    .map(|(p, (t, k))| (p, t, k))
+                    .collect();
+                app.gear_place(d, parts)
+            },
+        );
+        Ok(())
+    }
+
+    /// The rest of Spur Gears' OK once the gears are built: placed on their
+    /// axes, seated, the pair's motion link. One Undo step.
+    fn gear_place(
+        &mut self,
+        d: &PartDialog,
+        mut parts: Vec<(PartDocument, Transform3, usize)>,
+    ) -> Result<String, String> {
+        let pair = pair_of(d);
+        let g = pair.geometry()?;
+        let asm_id = self.part_id;
         let mut warn = None;
         if parts.len() == 2 {
             // Gear 2 turned so a space faces gear 1's tooth.
@@ -819,14 +844,12 @@ impl super::CadCraftApp {
     /// coordinate system of the assembly moves to the new centre distance,
     /// turned to mesh, and the pair's motion link takes the new ratio. One
     /// Undo step.
-    fn gear_rebuild(&mut self, d: &PartDialog) -> Result<String, String> {
+    fn gear_rebuild(&mut self, d: &PartDialog) -> Result<(), String> {
         let pair = pair_of(d);
         let g = pair.geometry()?;
-        let asm_id = self.part_id;
-        let mut trial = self.project.clone();
-        let mut by_index: [Option<u32>; 2] = [None, None];
-        for &(occ, doc) in &d.element_edit {
-            let old = element_in(&trial, doc).ok_or("the gear's part no longer exists")?;
+        let mut todo = Vec::new();
+        for &(_, doc) in &d.element_edit {
+            let old = element_in(&self.project, doc).ok_or("the gear's part no longer exists")?;
             let k = old.index.min(1);
             let bore = old.extra.get("bore").copied().unwrap_or(0.0);
             let hub = match (old.extra.get("hub_b"), old.extra.get("hub_t2")) {
@@ -834,14 +857,35 @@ impl super::CadCraftApp {
                 _ => None,
             };
             let mut part = gear_parts::gear_part_keyed(&pair, &g, k, bore, hub)?;
-            part.regenerate().map_err(|e| e.to_string())?;
-            if let Some((_, msg)) = part.feature_health.iter().next() {
-                return Err(msg.clone());
-            }
             part.element = Some(crate::design::Element {
                 values: d.values(),
                 ..old
             });
+            todo.push(part);
+        }
+        self.generator_job(
+            "Spur Gears",
+            d,
+            move || {
+                todo.into_iter()
+                    .map(super::background::regenerated)
+                    .collect()
+            },
+            Self::gear_replace,
+        );
+        Ok(())
+    }
+
+    /// The rest of Edit Spur Gears' OK once the gears are rebuilt (`parts`
+    /// in the order of `d.element_edit`). One Undo step.
+    fn gear_replace(&mut self, d: &PartDialog, parts: Vec<PartDocument>) -> Result<String, String> {
+        let pair = pair_of(d);
+        let g = pair.geometry()?;
+        let asm_id = self.part_id;
+        let mut trial = self.project.clone();
+        let mut by_index: [Option<u32>; 2] = [None, None];
+        for (&(occ, doc), part) in d.element_edit.iter().zip(parts) {
+            let k = part.element.as_ref().map_or(0, |e| e.index.min(1));
             if let Some(x) = trial.document_mut(doc) {
                 x.data = DocumentData::Part(part);
             }
@@ -970,35 +1014,28 @@ impl super::CadCraftApp {
 
     /// Key OK: the DIN 6885 key for the shaft (the picked cylinder, else the
     /// Shaft Diameter) placed in its groove: on the axis, its bottom at the
-    /// groove's floor, from the start plane. One Undo step.
+    /// groove's floor, from the start plane. The key and a hub's groove are
+    /// built on a worker (`generator_job`); one Undo step when they are
+    /// placed. Returns false: the job closes the panel.
     pub(super) fn key_ok(&mut self, d: &PartDialog) -> bool {
-        match self.key_make(d) {
-            Ok(text) => {
-                self.file_status = Some(Ok(text));
-                true
-            }
-            Err(e) => {
-                self.file_status = Some(Err(format!("Key: {e}")));
-                false
-            }
+        let r = if d.element_edit.is_empty() {
+            self.key_make(d)
+        } else {
+            self.key_rebuild(d)
+        };
+        if let Err(e) = r {
+            self.file_status = Some(Err(format!("Key: {e}")));
         }
+        false
     }
 
-    fn key_make(&mut self, d: &PartDialog) -> Result<String, String> {
-        if !d.element_edit.is_empty() {
-            return self.key_rebuild(d);
-        }
-        let asm_id = self.part_id;
+    fn key_make(&mut self, d: &PartDialog) -> Result<(), String> {
         let (mut place, radius) = self.axis_placement(d, "shaft", "start", false)?;
         let dia = radius.map_or_else(|| d.num(1, "Shaft Diameter").unwrap_or(40.0), |r| 2.0 * r);
         let k = key::size_for(dia)?;
         let l = d.num(1, "Key Length").unwrap_or(50.0);
         let ends = key_ends(d);
         let mut part = crate::design::gear_model::key_part(&k, l, ends)?;
-        part.regenerate().map_err(|e| e.to_string())?;
-        if let Some((_, msg)) = part.feature_health.iter().next() {
-            return Err(msg.clone());
-        }
         let mut element = crate::design::Element {
             command: KEY_ID.into(),
             values: d.values(),
@@ -1006,15 +1043,10 @@ impl super::CadCraftApp {
         };
         element.extra.insert("dia".into(), dia);
         part.element = Some(element);
-        let keys = d
-            .num(0, "Number of Keys")
-            .unwrap_or(1.0)
-            .round()
-            .clamp(1.0, 2.0) as u32;
-        let shaft_ref = d.refs.get("shaft").and_then(|v| v.first()).cloned();
-        let start_ref = d.refs.get("start").and_then(|v| v.first()).cloned();
-        let shaft_occ = shaft_ref
-            .as_ref()
+        let shaft_occ = d
+            .refs
+            .get("shaft")
+            .and_then(|v| v.first())
             .map(|r| r.occurrence())
             .filter(|&o| o != ASSEMBLY);
         // The key's X along the shaft part's X: a generated shaft's keyway
@@ -1026,6 +1058,60 @@ impl super::CadCraftApp {
                 place = frame_zx(place * Point3::origin(), n, x);
             }
         }
+        // The hub's groove, built with the key.
+        let hub = match d.refs.get("hub").and_then(|v| v.first()) {
+            Some(h) => {
+                let hub_radius = self.axis_placement(d, "hub", "", false)?.1;
+                Some(self.hub_groove_work(h.occurrence(), &k, place, hub_radius)?)
+            }
+            None => None,
+        };
+        let work_hub = hub.as_ref().map(|h| h.work.clone());
+        self.generator_job(
+            "Parallel Key",
+            d,
+            move || {
+                crate::part::progress::stage("the key");
+                let mut built = vec![super::background::regenerated(part)?];
+                if let Some(w) = work_hub {
+                    crate::part::progress::stage("the hub groove");
+                    built.push(w.build(&k)?);
+                }
+                Ok(built)
+            },
+            move |app, d, built| app.key_place(d, built, place, dia, k, l, hub),
+        );
+        Ok(())
+    }
+
+    /// The rest of Key's OK once the key (and the hub's grooved part) are
+    /// built: the keys placed and held in the shaft's frame, the hub's part
+    /// replaced. One Undo step.
+    #[allow(clippy::too_many_arguments)]
+    fn key_place(
+        &mut self,
+        d: &PartDialog,
+        built: Vec<PartDocument>,
+        place: Transform3,
+        dia: f64,
+        k: key::KeySize,
+        l: f64,
+        hub: Option<HubGroove>,
+    ) -> Result<String, String> {
+        let mut built = built.into_iter();
+        let part = built.next().ok_or("the key was not built")?;
+        let asm_id = self.part_id;
+        let keys = d
+            .num(0, "Number of Keys")
+            .unwrap_or(1.0)
+            .round()
+            .clamp(1.0, 2.0) as u32;
+        let shaft_ref = d.refs.get("shaft").and_then(|v| v.first()).cloned();
+        let start_ref = d.refs.get("start").and_then(|v| v.first()).cloned();
+        let shaft_occ = shaft_ref
+            .as_ref()
+            .map(|r| r.occurrence())
+            .filter(|&o| o != ASSEMBLY);
         let mut trial = self.project.clone();
         let mut occs = Vec::new();
         for n in 0..keys {
@@ -1060,20 +1146,16 @@ impl super::CadCraftApp {
         }
         // The hub's groove: a gear made by Spur Gears gets it in its bore and
         // turns with the shaft.
-        let hub_ref = d.refs.get("hub").and_then(|v| v.first()).cloned();
-        if let Some(h) = hub_ref {
-            let hub_radius = self.axis_placement(d, "hub", "", false)?.1;
-            match self.groove_hub(&mut trial, h.occurrence(), shaft_occ, &k, place, hub_radius)? {
-                Some(note) => notes.push(note),
-                None => {
-                    if let Some(DocumentData::Part(p)) = trial
-                        .document_mut(part_doc_of(&trial, asm_id, occs[0])?)
-                        .map(|x| &mut x.data)
-                        && let Some(e) = &mut p.element
-                    {
-                        e.extra.insert("hub".into(), f64::from(h.occurrence()));
-                    }
-                }
+        if let Some(h) = hub {
+            let hub_part = built.next().ok_or("the hub's groove was not built")?;
+            let hub_occ = h.occ;
+            self.hub_groove_place(&mut trial, h, hub_part, shaft_occ, place)?;
+            if let Some(DocumentData::Part(p)) = trial
+                .document_mut(part_doc_of(&trial, asm_id, occs[0])?)
+                .map(|x| &mut x.data)
+                && let Some(e) = &mut p.element
+            {
+                e.extra.insert("hub".into(), f64::from(hub_occ));
             }
         }
         self.history.break_coalescing();
@@ -1094,34 +1176,36 @@ impl super::CadCraftApp {
         Ok(text)
     }
 
-    /// Cuts the hub groove of key `k` into the hub occurrence `hub` when its
-    /// part was made by Spur Gears (rebuilt with the groove in its bore,
-    /// turned so the groove sits on the key at `key_place`, its turn on the
-    /// shaft held, a motion link on its turn moved to the shaft's own axis
-    /// Mate). A note when the hub is another part (left as it is).
-    fn groove_hub(
+    /// What the hub groove of key `k` needs, read on the main thread: the hub
+    /// occurrence `hub`'s part — a gear made by Spur Gears is rebuilt with the
+    /// groove in its bore; any other part gets the groove cut through all, on
+    /// a UCS at the key's place in the hub's coordinates.
+    fn hub_groove_work(
         &self,
-        trial: &mut crate::document::Project,
         hub: u32,
-        shaft: Option<u32>,
         k: &key::KeySize,
         key_place: Transform3,
         hub_radius: Option<f64>,
-    ) -> Result<Option<&'static str>, String> {
+    ) -> Result<HubGroove, String> {
         let asm_id = self.part_id;
-        let doc = part_doc_of(trial, asm_id, hub)?;
-        let Some(old) = element_in(trial, doc).filter(|e| e.command == GEAR_ID) else {
-            // Any other hub: the groove cut into its part through all, on a
-            // UCS at the key's place in the hub's coordinates.
-            let a = asm_copy(trial, asm_id)?;
+        let doc = part_doc_of(&self.project, asm_id, hub)?;
+        let Some(old) = element_in(&self.project, doc).filter(|e| e.command == GEAR_ID) else {
+            let a = self.assembly().ok_or("no assembly is open")?;
             let t = a.find(hub).ok_or("the hub is gone")?.transform;
             let r = hub_radius.ok_or("pick the hub's bore (a cylindrical face)")?;
-            let at = t.inverse() * key_place;
-            let Some(DocumentData::Part(p)) = trial.document_mut(doc).map(|x| &mut x.data) else {
+            let Some(DocumentData::Part(p)) = self.project.document(doc).map(|x| &x.data) else {
                 return Err("the hub is not a part".into());
             };
-            gear_parts::cut_hub_groove(p, &at, r, k.b, k.t2)?;
-            return Ok(None);
+            return Ok(HubGroove {
+                occ: hub,
+                doc,
+                gear: false,
+                work: HubWork::Cut {
+                    part: Box::new(p.clone()),
+                    at: t.inverse() * key_place,
+                    r,
+                },
+            });
         };
         let bore = old.extra.get("bore").copied().unwrap_or(0.0);
         if bore <= 0.0 {
@@ -1134,16 +1218,38 @@ impl super::CadCraftApp {
         let g = pair.geometry()?;
         let mut part =
             gear_parts::gear_part_keyed(&pair, &g, old.index.min(1), bore, Some((k.b, k.t2)))?;
-        part.regenerate().map_err(|e| e.to_string())?;
-        if let Some((_, msg)) = part.feature_health.iter().next() {
-            return Err(msg.clone());
-        }
         let mut e = old;
         e.extra.insert("hub_b".into(), k.b);
         e.extra.insert("hub_t2".into(), k.t2);
         part.element = Some(e);
-        if let Some(x) = trial.document_mut(doc) {
-            x.data = DocumentData::Part(part);
+        Ok(HubGroove {
+            occ: hub,
+            doc,
+            gear: true,
+            work: HubWork::Gear(Box::new(part)),
+        })
+    }
+
+    /// Puts the hub's grooved part (`hub_groove_work`, built) into `trial`; a
+    /// gear is turned so the groove sits on the key at `key_place`, its turn
+    /// on the shaft held, a motion link on its turn moved to the shaft's own
+    /// axis Mate.
+    fn hub_groove_place(
+        &self,
+        trial: &mut crate::document::Project,
+        h: HubGroove,
+        part: PartDocument,
+        shaft: Option<u32>,
+        key_place: Transform3,
+    ) -> Result<(), String> {
+        let asm_id = self.part_id;
+        let hub = h.occ;
+        let Some(x) = trial.document_mut(h.doc) else {
+            return Err("the hub's part no longer exists".into());
+        };
+        x.data = DocumentData::Part(part);
+        if !h.gear {
+            return Ok(());
         }
         let mut a = asm_copy(trial, asm_id)?;
         // The groove (+X of the gear) onto the key's side.
@@ -1165,27 +1271,44 @@ impl super::CadCraftApp {
             }
         }
         put_asm(trial, asm_id, a);
-        Ok(None)
+        Ok(())
     }
 
     /// Edit Key's OK: the key's part rebuilt for the new size and length (its
     /// occurrences stay, their floor moved to the new groove depth); a gear
     /// it grooved gets the new groove.
-    fn key_rebuild(&mut self, d: &PartDialog) -> Result<String, String> {
+    fn key_rebuild(&mut self, d: &PartDialog) -> Result<(), String> {
         let &(_, doc) = d.element_edit.first().ok_or("nothing to edit")?;
         let old = element_in(&self.project, doc).ok_or("the key's part no longer exists")?;
         let dia = old.extra.get("dia").copied().unwrap_or(40.0);
         let k = key::size_for(dia)?;
         let l = d.num(1, "Key Length").unwrap_or(50.0);
         let mut part = crate::design::gear_model::key_part(&k, l, key_ends(d))?;
-        part.regenerate().map_err(|e| e.to_string())?;
-        if let Some((_, msg)) = part.feature_health.iter().next() {
-            return Err(msg.clone());
-        }
         part.element = Some(crate::design::Element {
             values: d.values(),
-            ..old.clone()
+            ..old
         });
+        self.generator_job(
+            "Parallel Key",
+            d,
+            move || Ok(vec![super::background::regenerated(part)?]),
+            move |app, d, built| {
+                let part = built.into_iter().next().ok_or("the key was not built")?;
+                app.key_replace(d, doc, part, &k, l)
+            },
+        );
+        Ok(())
+    }
+
+    /// The rest of Edit Key's OK once the key is rebuilt. One Undo step.
+    fn key_replace(
+        &mut self,
+        d: &PartDialog,
+        doc: DocumentId,
+        part: PartDocument,
+        k: &key::KeySize,
+        l: f64,
+    ) -> Result<String, String> {
         let mut trial = self.project.clone();
         if let Some(x) = trial.document_mut(doc) {
             x.data = DocumentData::Part(part);
@@ -1199,6 +1322,45 @@ impl super::CadCraftApp {
         self.asm.sub.clear();
         self.scene_dirty = true;
         Ok(format!("Key: rebuilt, {} × {} × {l}", k.b, k.h))
+    }
+}
+
+/// A hub's groove for Key's OK (`hub_groove_work`): which part, and how it
+/// is built on the worker.
+struct HubGroove {
+    /// The hub occurrence.
+    occ: u32,
+    /// Its part's document.
+    doc: DocumentId,
+    /// Whether it is a gear made by Spur Gears (turned onto the key).
+    gear: bool,
+    work: HubWork,
+}
+
+/// How a hub's grooved part is built.
+#[derive(Clone)]
+enum HubWork {
+    /// A Spur Gears part rebuilt with the groove in its bore.
+    Gear(Box<PartDocument>),
+    /// Any other part: the groove cut through all at `at` (the key's place
+    /// in the part's coordinates) from a bore of radius `r`.
+    Cut {
+        part: Box<PartDocument>,
+        at: Transform3,
+        r: f64,
+    },
+}
+
+impl HubWork {
+    /// The grooved part (on the worker).
+    fn build(self, k: &key::KeySize) -> Result<PartDocument, String> {
+        match self {
+            Self::Gear(p) => super::background::regenerated(*p),
+            Self::Cut { mut part, at, r } => {
+                gear_parts::cut_hub_groove(&mut part, &at, r, k.b, k.t2)?;
+                Ok(*part)
+            }
+        }
     }
 }
 
@@ -1523,32 +1685,35 @@ impl super::CadCraftApp {
     }
 
     /// Compression Spring OK: the spring's part (its wire as a mesh body, `spring_model`) on
-    /// its axis from the start plane (Edit: rebuilt in place). One Undo step.
+    /// its axis from the start plane (Edit: rebuilt in place), built on a
+    /// worker (`generator_job`). One Undo step. Returns false: the job closes
+    /// the panel.
     pub(super) fn spring_ok(&mut self, d: &PartDialog) -> bool {
-        match self.spring_make(d) {
-            Ok(text) => {
-                self.file_status = Some(Ok(text));
-                true
+        match crate::design::spring_model::spring_part(&model_of(d)) {
+            Ok(mut part) => {
+                part.element = Some(crate::design::Element {
+                    command: SPRING_ID.into(),
+                    values: d.values(),
+                    ..Default::default()
+                });
+                self.generator_job(
+                    "Compression Spring",
+                    d,
+                    move || Ok(vec![super::background::regenerated(part)?]),
+                    |app, d, built| {
+                        let part = built.into_iter().next().ok_or("the spring was not built")?;
+                        app.spring_place(d, part)
+                    },
+                );
             }
-            Err(e) => {
-                self.file_status = Some(Err(format!("Compression Spring: {e}")));
-                false
-            }
+            Err(e) => self.file_status = Some(Err(format!("Compression Spring: {e}"))),
         }
+        false
     }
 
-    fn spring_make(&mut self, d: &PartDialog) -> Result<String, String> {
+    /// The rest of Compression Spring's OK once the spring is built.
+    fn spring_place(&mut self, d: &PartDialog, part: PartDocument) -> Result<String, String> {
         let s = spring_of(d);
-        let mut part = crate::design::spring_model::spring_part(&model_of(d))?;
-        part.regenerate().map_err(|e| e.to_string())?;
-        if let Some((_, msg)) = part.feature_health.iter().next() {
-            return Err(msg.clone());
-        }
-        part.element = Some(crate::design::Element {
-            command: SPRING_ID.into(),
-            values: d.values(),
-            ..Default::default()
-        });
         let asm_id = self.part_id;
         let mut trial = self.project.clone();
         let occs: Vec<u32> = if d.element_edit.is_empty() {

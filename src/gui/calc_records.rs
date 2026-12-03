@@ -1237,9 +1237,57 @@ fn graph(ui: &mut egui::Ui, g: &record::Graph) {
 }
 
 impl CadCraftApp {
+    /// A generator's OK whose parts take the kernel a while (gear teeth, a
+    /// shaft's sections, a hub's groove): `work` builds them as a background
+    /// job (`parts_job`; the panel stays open, its OK waits), then `finish`
+    /// puts them into the project on the main thread as one Undo step and
+    /// returns the status text; the calculation is saved with the components
+    /// and the panel closes. Nothing is made on an error (rule 5), nor when
+    /// the panel was closed meanwhile.
+    pub(super) fn generator_job(
+        &mut self,
+        command: &'static str,
+        d: &PartDialog,
+        work: impl FnOnce() -> Result<Vec<crate::part::PartDocument>, String> + Send + 'static,
+        finish: impl FnOnce(
+            &mut Self,
+            &PartDialog,
+            Vec<crate::part::PartDocument>,
+        ) -> Result<String, String>
+        + 'static,
+    ) {
+        let before: Vec<u32> = self
+            .assembly()
+            .map(|a| a.occurrences.iter().map(|o| o.id).collect())
+            .unwrap_or_default();
+        let d = d.clone();
+        self.parts_job(command, work, move |app, r| {
+            if app.part_planned.as_ref().map(|p| p.kind) != Some(d.kind) {
+                if r.is_ok() {
+                    app.file_status = Some(Err(format!(
+                        "{command}: the panel was closed; nothing was placed"
+                    )));
+                }
+                return;
+            }
+            match r.and_then(|parts| finish(app, &d, parts)) {
+                Ok(text) => {
+                    app.file_status = Some(Ok(text));
+                    app.calc_after_ok(&d, &before);
+                    app.part_planned = None;
+                }
+                Err(e) => {
+                    app.file_status = Some(Err(super::background::with_cmd(command, e)));
+                }
+            }
+        });
+    }
+
     /// OK of a calculating generator (Shaft, Spur Gears, Key, Bearing,
     /// Compression Spring): the generator's own OK, then its calculation
-    /// saved with the components it made (same Undo step).
+    /// saved with the components it made (same Undo step). The generators
+    /// that build on a worker (`generator_job`) return false here and do
+    /// both when their job ends.
     pub(super) fn design_ok(&mut self, d: &PartDialog) -> bool {
         let before: Vec<u32> = self
             .assembly()
