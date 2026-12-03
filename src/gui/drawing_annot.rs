@@ -540,8 +540,9 @@ fn prims_distance(prims: &[Prim], q: [f64; 2]) -> f64 {
                 // A box around the text, in its own direction: `at` is on
                 // the baseline, at the left end or the middle (a dimension's
                 // label is left-anchored; taken as its middle, the box sat
-                // half the text's width to the left).
-                let w = annot::text_width(text, *height);
+                // half the text's width to the left), as wide as the
+                // sheet's font draws it.
+                let w = crate::drawing::rich::text_advance(text, *height);
                 let (s, c) = angle.sin_cos();
                 let d = [q[0] - at[0], q[1] - at[1]];
                 let x = d[0] * c + d[1] * s;
@@ -2315,7 +2316,7 @@ mod tests {
             anchor,
             angle,
         };
-        let w = annot::text_width("Ø25,00", 3.5);
+        let w = crate::drawing::rich::text_advance("Ø25,00", 3.5);
         let left = [text(Anchor::Left, 0.0)];
         assert!(prims_distance(&left, [100.0 + w * 0.9, 51.5]) < 1e-9);
         assert!(prims_distance(&left, [100.0 - w * 0.5, 51.5]) > w * 0.4);
