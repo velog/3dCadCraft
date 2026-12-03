@@ -4571,8 +4571,9 @@ fn add_solid(out: &mut BRep, s: &ExactSolid, lenient: bool) -> Result<(), String
         if let Some(Some(known)) = flips.borrow().get(f) {
             return *known;
         }
-        let inside =
-            |p: Point3| crate::diagnostics::crash::guard(|| body.strictly_contains(v3(&p))).unwrap_or(false);
+        let inside = |p: Point3| {
+            crate::diagnostics::crash::guard(|| body.strictly_contains(v3(&p))).unwrap_or(false)
+        };
         let r = inside(c + u * eps) && !inside(c - u * eps);
         if let Some(slot) = flips.borrow_mut().get_mut(f) {
             *slot = Some(r);
