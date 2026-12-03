@@ -294,7 +294,26 @@ Before each step: verify its rows against the Inventor 2027 help (spec §7).
 - **Sheet metal** with a flat pattern to DXF (5.6). 🟡 S1 (2026-10-25, waiting for a visual check): Sheet Metal Defaults (corner relief shapes), Face, Flange (Width Extents with drag arrows, preview), Convert to Sheet Metal of a solid or shell, Flat Pattern ([spec](spec/5.6-sheet-metal.md)); S2 (2026-10-26): Hem, Fold, Contour Flange, Cut, Unfold / Refold, DXF export; not in SolidCraft yet: Bend, Corner Seam, Rip, Punch Tool, Contour Roll, Lofted Flange. Laser-ready corners (2026-10-26): 2-bend reliefs about the crossing of the bend centre lines, rim corners torn or leaned back (no steps), bend relief on lips held back. Corner Round / Corner Chamfer of outside corners (2026-10-27, revision 30). Hem types Single / Double / Teardrop / Rolled (2026-10-29, revision 43, flat lengths as Inventor's). Bend between two faces' sheets (2026-10-29, revision 45). Convert of imported sheets with round bends (2026-10-29, revision 46). Bend of edges of different lengths, Unfold 80× faster (2026-10-29). Unfold / Refold of chosen bends (2026-10-29, revision 48). Rip of closed shapes (2026-10-30, revision 50). Cut To / To Next and Direction (2026-10-30, revision 52). Flange Edge Loop, Between and Height To (2026-10-30, revision 53). Contour Roll (2026-10-31, revision 55). Lofted Flange (2026-10-31, revision 56).
 - Configurations and families (5.7, 3.9).
 - Surfaces (5.4).
-- Direct editing (5.5).
+- Direct editing (5.5): Move / Rotate Face, Press / Pull, resize of a recognised hole or round; first a probe of
+  what solidcore can move ("tweak") with its neighbours re-intersected.
+- **Feature recognition** of imported bodies (owner 2026-12-03; spec 7.7b to write): an imported STEP / `.ipt`
+  body becomes a history of our own features, peeled from the outside in, each stage checked by rebuilding
+  the history and comparing it with the original (volume, Boolean difference); what is not recognised stays
+  the imported base body, so the model is never lost. Stages:
+  1. Holes (simple, counterbore, countersink, drill point, through / blind, tapped by the standards tables)
+     and patterns of holes (rectangular, circular, mirror).
+  2. Fillets and chamfers (tangent cylinder / torus strips), removed from the body to uncover the sharp
+     edges; needs Delete Face healing over curved neighbours.
+  3. Pockets, slots and bosses as Extrude Cut / Join of an exact profile to a depth.
+  4. The base as Extrude or Revolve (all faces of revolution about one axis), sketches with constraints and
+     dimensions.
+  5. Direct editing (above) for what stays unrecognised.
+  6. Relationships between the parts of an imported assembly: coaxial cylinders as Insert / axis Mate,
+     touching opposed planes as Mate, coplanar as Flush, bolt stacks; a minimal set per pair, offered as a
+     list to accept, never applied silently (rule 5).
+- Import of Inventor `.ipt` / `.iam` without Inventor (bodies and the assembly tree, no history) through
+  MIT-licensed readers (MitCad `cfb`, `ipt`, `asm`; provenance checked per crate); the history only through
+  Inventor's own API where it is installed, as an optional migration.
 
 ## Phase 5 — Specialized environments
 
