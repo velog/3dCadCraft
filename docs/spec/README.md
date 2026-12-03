@@ -138,5 +138,6 @@ One file per feature or mechanism. Each file describes **exactly what** the feat
 | [7.2-dynamic-simulation.md](7.2-dynamic-simulation.md) | Dynamic Simulation: joints, gravity, springs, loads, time integration (SolidCraft dynamics) |
 | [7.7-export.md](7.7-export.md) | Export: STL, STEP, GLB |
 | [7.7a-import.md](7.7a-import.md) | Import: STEP (AnyCAD Convert / Reference Model) |
+| [7.7b-feature-recognition.md](7.7b-feature-recognition.md) | Feature recognition of imported bodies: holes and hole patterns (stage 1), fillets, pockets, the base, relationships |
 
 Test matrix of the main features: [TESTING.md](TESTING.md).
