@@ -384,6 +384,8 @@ pub enum Icon {
     Derive,
     /// Import (a file arrow into a block).
     Import,
+    /// Recognize Features: a block with a hole found (spec 7.7b).
+    Recognize,
     /// Unwrap (a curved sheet flattened).
     Unwrap,
     /// Thicken/Offset (a face with an offset copy).
@@ -3019,6 +3021,12 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, k: &Palette) {
             p.block([5.0, 8.0, 8.0, 5.5, 3.0], ink, tint(ink, 40));
             p.line(&[(1.0, 3.0), (6.5, 8.0)], acc);
             p.head((7.5, 9.0), (1.0, 1.0), acc);
+        }
+        Recognize => {
+            p.block([1.5, 8.0, 9.0, 6.0, 3.5], ink, tint(ink, 40));
+            p.circle(6.0, 9.6, 1.6, acc);
+            p.circle(12.0, 5.0, 3.2, acc);
+            p.line(&[(14.3, 7.3), (15.5, 8.6)], acc);
         }
         Unwrap => {
             p.arc(5.0, 9.0, 4.0, 90.0, 270.0, ink);

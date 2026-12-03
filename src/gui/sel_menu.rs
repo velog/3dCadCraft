@@ -70,6 +70,8 @@ pub(super) enum Entry {
     LookAt,
     /// Export Face As: the selected planar faces as DXF / SVG.
     ExportFace,
+    /// Recognize Features of the imported bodies (spec 7.7b).
+    RecognizeFeatures,
     /// Visibility of the selected bodies (of the bodies of selected faces); Alt+V.
     Visibility,
     Planned(Pp),
@@ -106,6 +108,7 @@ impl Entry {
             Entry::EditFeature => "Edit Feature",
             Entry::LookAt => "Look At",
             Entry::ExportFace => "Export Face As...",
+            Entry::RecognizeFeatures => "Recognize Features",
             Entry::Visibility => "Visibility (Alt+V)",
             Entry::Planned(p) => p.title(),
             Entry::Separator => "",
@@ -196,6 +199,8 @@ pub(super) fn entries(kind: SelKind, one: bool) -> Vec<Entry> {
             E::Planned(Pp::CopyObject),
             E::Planned(Pp::MakeComponents),
             E::Planned(Pp::MakePart),
+            E::Separator,
+            E::RecognizeFeatures,
         ],
         SelKind::SurfaceBody => vec![
             E::Planned(Pp::Stitch),
@@ -524,6 +529,7 @@ impl CadCraftApp {
             E::Hole => self.apply(Action::Hole),
             E::Slot => self.apply(Action::Slot),
             E::ExportFace => self.export_face_start(),
+            E::RecognizeFeatures => self.recognize_start(),
             E::Shell => self.apply(Action::Shell),
             E::FaceDraft => {
                 self.apply(Action::Draft);

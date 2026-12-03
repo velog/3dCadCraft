@@ -302,6 +302,8 @@ Before each step: verify its rows against the Inventor 2027 help (spec §7).
   the imported base body, so the model is never lost. Stages:
   1. Holes (simple, counterbore, countersink, drill point, through / blind, tapped by the standards tables)
      and patterns of holes (rectangular, circular, mirror).
+     2026-12-03: [spec 7.7b](spec/7.7b-feature-recognition.md) written; holes, rectangular and circular
+     patterns found, proposed and verified (`part::recognize`), window `RCF`; mirror and the visual check open.
   2. Fillets and chamfers (tangent cylinder / torus strips), removed from the body to uncover the sharp
      edges; needs Delete Face healing over curved neighbours.
   3. Pockets, slots and bosses as Extrude Cut / Join of an exact profile to a depth.
