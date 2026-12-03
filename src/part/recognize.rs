@@ -1,0 +1,1407 @@
+//! **Recognize Features** of imported bodies, stage 1: holes and patterns of
+//! holes (`docs/spec/7.7b-feature-recognition.md`).
+//!
+//! Hint-based (Vandenbrande & Requicha 1993): every cylindrical face whose
+//! material lies outside it is a hint; the hole is grown from it over the
+//! faces of revolution about the same axis (wider bores, cones, planar rings
+//! and discs square to the axis) and read along the axis as the shape a Hole
+//! feature makes: seat, bore, end. The faces are classified by their display
+//! triangles about the hint's axis, so a cone the kernel gave without its
+//! analytic surface is still a cone.
+//!
+//! The proposal ([`propose`]) keeps the import as the base: one Delete Face
+//! with Heal per body fills the accepted holes in, then Hole features (with a
+//! Rectangular / Circular Pattern where the centres make one) cut them again.
+//! It is accepted only when the rebuilt body is the original ([`verify`]):
+//! the same volume and no material only one side has.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::kernel::{BRep, Curve, FaceId, Point3, Real, SolidId, Surface, Vector3};
+
+use super::body_op::{BodyOp, BodyOpFeature, DeleteFaceOp};
+use super::draft::PullRef;
+use super::hole::{
+    DrillPoint, FastenerFit, HoleCenter, HoleFeature, HoleSpec, HoleType, SeatType, Termination,
+    ThreadSpec,
+};
+use super::pattern::{PatternDirection, PatternFeature, PatternKind};
+use super::shell::FaceRef;
+use super::standards::Standards;
+use super::work::{LineRef, WorkAxisDef, WorkDef, WorkFeature};
+use super::{Feature, PartDocument};
+
+/// A hole found on an imported body.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FoundHole {
+    /// The body (persistent name).
+    pub body: String,
+    /// Every face of the hole (what Delete Face removes).
+    pub faces: Vec<FaceRef>,
+    /// The planar face it is drilled from (the hole sketch's face).
+    pub entry: FaceRef,
+    /// Its centre on the entry plane.
+    pub center: Point3,
+    /// Unit drilling direction, into the material.
+    pub dir: Vector3,
+    /// What a Hole feature needs to cut it again.
+    pub spec: HoleSpec,
+    /// What the standards tables say it is (`Clearance M6 (ISO 273, Normal)`), if anything.
+    pub standard: Option<String>,
+}
+
+impl FoundHole {
+    /// A short description: `Ø6.6 through, counterbore Ø11 × 6.4`.
+    pub fn label(&self) -> String {
+        describe(&self.spec)
+    }
+}
+
+/// A shape that looked like a hole and is left alone, with the reason.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LeftAlone {
+    /// The faces of the shape.
+    pub faces: Vec<FaceRef>,
+    /// A point of it (the seed face's axis point).
+    pub at: Point3,
+    /// Why it is not proposed.
+    pub reason: String,
+}
+
+/// How the centres of a group lie.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Layout {
+    /// The centres one by one (a Hole with several centres).
+    Centres,
+    /// A full grid: `n1` along `d1` every `s1`, `n2` along `d2` every `s2`;
+    /// the original is the hole at `first`.
+    Grid {
+        /// Index of the original hole in the group.
+        first: usize,
+        /// Unit direction 1.
+        d1: Vector3,
+        /// Count along it.
+        n1: usize,
+        /// Step along it (mm).
+        s1: Real,
+        /// Unit direction 2.
+        d2: Vector3,
+        /// Count along it (1: a single row).
+        n2: usize,
+        /// Step along it (mm).
+        s2: Real,
+    },
+    /// Equal angles round a whole circle.
+    Circle {
+        /// Index of the original hole in the group.
+        first: usize,
+        /// The circle's centre.
+        center: Point3,
+        /// Its axis (unit).
+        axis: Vector3,
+        /// Count.
+        n: usize,
+        /// Radius (mm).
+        radius: Real,
+    },
+}
+
+/// Equal holes drilled from one plane.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HoleGroup {
+    /// Indices into [`Found::holes`].
+    pub holes: Vec<usize>,
+    /// How they lie.
+    pub layout: Layout,
+}
+
+impl HoleGroup {
+    /// The row's text: `4 × Ø6.6 through — rectangular 2 × 2, 20 × 15 mm`.
+    pub fn label(&self, found: &Found) -> String {
+        let Some(h) = self.holes.first().map(|&i| &found.holes[i]) else {
+            return String::new();
+        };
+        let n = self.holes.len();
+        let mut s = if n > 1 {
+            format!("{n} × {}", h.label())
+        } else {
+            h.label()
+        };
+        match &self.layout {
+            Layout::Centres => {}
+            Layout::Grid { n1, s1, n2, s2, .. } => {
+                if *n2 > 1 {
+                    s += &format!(
+                        " - rectangular pattern {n1} × {n2}, {} × {} mm",
+                        num(*s1),
+                        num(*s2)
+                    );
+                } else {
+                    s += &format!(" - rectangular pattern {n1}, {} mm", num(*s1));
+                }
+            }
+            Layout::Circle { n, radius, .. } => {
+                s += &format!(" - circular pattern {n} on Ø{}", num(2.0 * radius));
+            }
+        }
+        if let Some(t) = &h.standard {
+            s += &format!(" ({t})");
+        }
+        s
+    }
+}
+
+/// What [`find`] found.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Found {
+    /// The holes.
+    pub holes: Vec<FoundHole>,
+    /// Holes grouped by shape and plane, with their layout.
+    pub groups: Vec<HoleGroup>,
+    /// What is left alone.
+    pub left: Vec<LeftAlone>,
+}
+
+/// The ids of the part's Import features (their faces are `<id>:…`).
+pub fn import_ids(part: &PartDocument) -> Vec<String> {
+    part.features
+        .iter()
+        .filter_map(|f| match f {
+            Feature::BodyOp(b) if matches!(b.op, BodyOp::Import(_)) => Some(b.id.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn num(x: Real) -> String {
+    super::hole::num(x, 2)
+}
+
+fn describe(s: &HoleSpec) -> String {
+    let mut t = format!("Ø{}", num(s.diameter));
+    match s.termination {
+        Termination::ThroughAll => t += " through",
+        _ => {
+            t += &format!(" × {}", num(s.depth));
+            if s.drill_point.angled() {
+                t += &format!(", point {}°", num(s.point_angle.to_degrees()));
+            } else {
+                t += ", flat";
+            }
+        }
+    }
+    match s.seat {
+        SeatType::Counterbore => {
+            t += &format!(
+                ", counterbore Ø{} × {}",
+                num(s.seat_diameter),
+                num(s.seat_depth)
+            )
+        }
+        SeatType::Countersink => {
+            t += &format!(
+                ", countersink Ø{} × {}°",
+                num(s.csink_diameter),
+                num(s.csink_angle.to_degrees())
+            )
+        }
+        _ => {}
+    }
+    if let Some(th) = s.tapped_thread() {
+        t = format!("{} tapped, {t}", th.designation);
+    }
+    t
+}
+
+// ------------------------------------------------------------ geometry ---
+
+/// A face read about an axis `(o, k)`: `t` along it, `r` from it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Piece {
+    /// A cylinder of radius `r` from `t0` to `t1`, material outside.
+    Bore { r: Real, t0: Real, t1: Real },
+    /// A cone, radius `r0` at `t0` and `r1` at `t1`, material outside.
+    Cone {
+        r0: Real,
+        r1: Real,
+        t0: Real,
+        t1: Real,
+    },
+    /// A planar disc (`r_in` 0) or ring square to the axis at `t`.
+    Flat { t: Real, r_in: Real, r_out: Real },
+}
+
+struct Ctx<'a> {
+    body: &'a BRep,
+    tol: Real,
+    /// Edge → faces using it.
+    edge_faces: HashMap<crate::kernel::EdgeId, Vec<FaceId>>,
+    /// Face → its solid.
+    solid_of: HashMap<FaceId, SolidId>,
+}
+
+fn surface_of(body: &BRep, f: FaceId) -> Option<&Surface> {
+    let face = body.face(f)?;
+    face.facet_of
+        .and_then(|s| body.surface(s))
+        .or_else(|| body.surface(face.surface))
+}
+
+fn face_edges(body: &BRep, f: FaceId) -> Vec<crate::kernel::EdgeId> {
+    let Some(face) = body.face(f) else {
+        return Vec::new();
+    };
+    std::iter::once(&face.outer)
+        .chain(&face.inner)
+        .flat_map(|l| l.coedges.iter().map(|c| c.edge))
+        .collect()
+}
+
+impl Ctx<'_> {
+    fn neighbours(&self, f: FaceId) -> Vec<FaceId> {
+        let mut v = Vec::new();
+        for e in face_edges(self.body, f) {
+            for &g in self.edge_faces.get(&e).into_iter().flatten() {
+                if g != f && !v.contains(&g) {
+                    v.push(g);
+                }
+            }
+        }
+        v
+    }
+
+    /// A circle edge's radius when it is centred on the axis and square to it.
+    fn coaxial_circle(&self, e: crate::kernel::EdgeId, o: &Point3, k: &Vector3) -> Option<Real> {
+        let edge = self.body.edge(e)?;
+        let Curve::Circle(c) = self.body.curve(edge.curve)? else {
+            return None;
+        };
+        let v = c.center - o;
+        let off = (v - k * v.dot(k)).norm();
+        (off < self.tol && c.normal.cross(k).norm() < 1e-6).then_some(c.radius)
+    }
+
+    /// Face `f` read about the axis, if it is a surface of revolution about it
+    /// with the material outside (a planar face: square to it, bounded by
+    /// circles about it).
+    fn piece(&self, f: FaceId, o: &Point3, k: &Vector3) -> Option<Piece> {
+        let face = self.body.face(f)?;
+        let m = face.mesh.as_ref()?;
+        if m.positions.is_empty() {
+            return None;
+        }
+        let mut ts = Vec::with_capacity(m.positions.len());
+        let mut rs = Vec::with_capacity(m.positions.len());
+        let mut inward = 0.0;
+        let mut along = 0.0;
+        for (p, n) in m.positions.iter().zip(&m.normals) {
+            let v = p - o;
+            let t = v.dot(k);
+            let radial = v - k * t;
+            let r = radial.norm();
+            ts.push(t);
+            rs.push(r);
+            if r > self.tol {
+                inward += radial.dot(n) / r;
+            }
+            along += n.dot(k).abs();
+        }
+        let count = ts.len() as Real;
+        let (t0, t1) = min_max(&ts);
+        let (r0, r1) = min_max(&rs);
+        let tol = self.tol;
+        if t1 - t0 < tol {
+            // Square to the axis: every edge a circle about it.
+            if along / count < 1.0 - 1e-6 {
+                return None;
+            }
+            let mut radii = Vec::new();
+            for e in face_edges(self.body, f) {
+                let r = self.coaxial_circle(e, o, k)?;
+                if !radii.iter().any(|x: &Real| (x - r).abs() < tol) {
+                    radii.push(r);
+                }
+            }
+            return match radii.as_slice() {
+                [r] => Some(Piece::Flat {
+                    t: (t0 + t1) / 2.0,
+                    r_in: 0.0,
+                    r_out: *r,
+                }),
+                [a, b] => Some(Piece::Flat {
+                    t: (t0 + t1) / 2.0,
+                    r_in: a.min(*b),
+                    r_out: a.max(*b),
+                }),
+                _ => None,
+            };
+        }
+        if inward >= 0.0 {
+            return None; // the material is inside: a shaft or a boss
+        }
+        if r1 - r0 < tol {
+            return Some(Piece::Bore {
+                r: (r0 + r1) / 2.0,
+                t0,
+                t1,
+            });
+        }
+        // A cone: r linear in t.
+        let (mt, mr) = (
+            ts.iter().sum::<Real>() / count,
+            rs.iter().sum::<Real>() / count,
+        );
+        let (mut stt, mut str_) = (0.0, 0.0);
+        for (t, r) in ts.iter().zip(&rs) {
+            stt += (t - mt) * (t - mt);
+            str_ += (t - mt) * (r - mr);
+        }
+        if stt <= 0.0 {
+            return None;
+        }
+        let b = str_ / stt;
+        let a = mr - b * mt;
+        let fits = ts
+            .iter()
+            .zip(&rs)
+            .all(|(t, r)| (a + b * t - r).abs() < 10.0 * tol);
+        (fits && b.abs() > 1e-4).then_some(Piece::Cone {
+            r0: (a + b * t0).max(0.0),
+            r1: (a + b * t1).max(0.0),
+            t0,
+            t1,
+        })
+    }
+}
+
+fn min_max(v: &[Real]) -> (Real, Real) {
+    v.iter()
+        .fold((Real::INFINITY, Real::NEG_INFINITY), |(a, b), &x| {
+            (a.min(x), b.max(x))
+        })
+}
+
+fn face_ref(body: &BRep, f: FaceId) -> Option<FaceRef> {
+    let face = body.face(f)?;
+    let name = face.name.clone()?;
+    let m = face.mesh.as_ref()?;
+    // The centre of the largest triangle: well inside the face.
+    let tri = m.triangles.iter().max_by(|a, b| {
+        let area = |t: &[u32; 3]| {
+            let [p, q, s] = t.map(|i| m.positions[i as usize]);
+            (q - p).cross(&(s - p)).norm()
+        };
+        area(a).total_cmp(&area(b))
+    })?;
+    let [p, q, s] = tri.map(|i| m.positions[i as usize].coords);
+    let c = (p + q + s) / 3.0;
+    Some(FaceRef {
+        face: name,
+        hint: [c.x, c.y, c.z],
+    })
+}
+
+/// The size of the body's box (the tolerances follow it).
+fn size_of(body: &BRep) -> Real {
+    let mut lo = Vector3::repeat(Real::INFINITY);
+    let mut hi = Vector3::repeat(Real::NEG_INFINITY);
+    for (_, f) in body.faces() {
+        if let Some(m) = &f.mesh {
+            for p in &m.positions {
+                lo = lo.inf(&p.coords);
+                hi = hi.sup(&p.coords);
+            }
+        }
+    }
+    let d = (hi - lo).norm();
+    if d.is_finite() { d } else { 1.0 }
+}
+
+// --------------------------------------------------------------- holes ---
+
+/// Finds the holes of the part's imported bodies (faces named after an
+/// Import feature), groups equal ones and reads their layouts.
+pub fn find(part: &PartDocument, tables: &Standards) -> Found {
+    let body = &part.body;
+    let imports = import_ids(part);
+    let imported = |f: FaceId| {
+        body.face(f)
+            .and_then(|x| x.name.as_deref())
+            .is_some_and(|n| {
+                imports.iter().any(|id| {
+                    n.strip_prefix(id.as_str())
+                        .is_some_and(|r| r.starts_with(':'))
+                })
+            })
+    };
+    let size = size_of(body);
+    let mut ctx = Ctx {
+        body,
+        tol: (size * 1e-5).max(1e-5),
+        edge_faces: HashMap::new(),
+        solid_of: HashMap::new(),
+    };
+    for (sid, s) in body.solids() {
+        if s.open || s.mesh {
+            continue;
+        }
+        for sh in &s.shells {
+            for &f in &sh.faces {
+                ctx.solid_of.insert(f, sid);
+                for e in face_edges(body, f) {
+                    ctx.edge_faces.entry(e).or_default().push(f);
+                }
+            }
+        }
+    }
+    let mut found = Found::default();
+    let mut seen: HashSet<FaceId> = HashSet::new();
+    let mut faces: Vec<FaceId> = ctx.solid_of.keys().copied().collect();
+    faces.sort();
+    for f in faces {
+        if seen.contains(&f) || !imported(f) {
+            continue;
+        }
+        let Some(Surface::Cylinder(c)) = surface_of(body, f) else {
+            continue;
+        };
+        let k = c.axis.into_inner();
+        let o = c.origin;
+        if !matches!(ctx.piece(f, &o, &k), Some(Piece::Bore { .. })) {
+            continue;
+        }
+        // Grow the hole over the faces of revolution about this axis.
+        let mut comp = vec![f];
+        let mut pieces = HashMap::new();
+        if let Some(p) = ctx.piece(f, &o, &k) {
+            pieces.insert(f, p);
+        }
+        let mut i = 0;
+        while i < comp.len() {
+            for g in ctx.neighbours(comp[i]) {
+                if comp.contains(&g) || ctx.solid_of.get(&g) != ctx.solid_of.get(&f) {
+                    continue;
+                }
+                let Some(p) = ctx.piece(g, &o, &k) else {
+                    continue;
+                };
+                if matches!(p, Piece::Flat { .. }) {
+                    // Inside the hole only when every neighbour is.
+                    let inside = ctx.neighbours(g).iter().all(|&h| {
+                        matches!(
+                            ctx.piece(h, &o, &k),
+                            Some(Piece::Bore { .. } | Piece::Cone { .. })
+                        )
+                    });
+                    if !inside {
+                        continue;
+                    }
+                }
+                pieces.insert(g, p);
+                comp.push(g);
+            }
+            i += 1;
+        }
+        seen.extend(comp.iter().copied());
+        let refs: Vec<FaceRef> = comp.iter().filter_map(|&g| face_ref(body, g)).collect();
+        let at = o + k * match pieces.get(&f) {
+            Some(Piece::Bore { t0, t1, .. }) => (t0 + t1) / 2.0,
+            _ => 0.0,
+        };
+        let left = |reason: &str| LeftAlone {
+            faces: refs.clone(),
+            at,
+            reason: reason.into(),
+        };
+        if !comp.iter().all(|&g| imported(g)) {
+            found.left.push(left(
+                "it is not all of the import (a later feature made part of it)",
+            ));
+            continue;
+        }
+        let solid = ctx.solid_of[&f];
+        let body_name = body
+            .solid(solid)
+            .and_then(|s| s.name.clone())
+            .unwrap_or_default();
+        match read_hole(&ctx, &comp, &pieces, &o, &k, tables) {
+            Ok((entry, center, dir, spec, standard)) => {
+                let Some(entry) = face_ref(body, entry) else {
+                    found.left.push(left("its entry face has no name"));
+                    continue;
+                };
+                found.holes.push(FoundHole {
+                    body: body_name,
+                    faces: refs,
+                    entry,
+                    center,
+                    dir,
+                    spec,
+                    standard,
+                });
+            }
+            Err(reason) => found.left.push(left(&reason)),
+        }
+    }
+    found.groups = group(&found.holes, ctx.tol, body);
+    found
+}
+
+type Read = (FaceId, Point3, Vector3, HoleSpec, Option<String>);
+
+/// The hole made of faces `comp` read along the axis.
+fn read_hole(
+    ctx: &Ctx,
+    comp: &[FaceId],
+    pieces: &HashMap<FaceId, Piece>,
+    o: &Point3,
+    k: &Vector3,
+    tables: &Standards,
+) -> Result<Read, String> {
+    let tol = ctx.tol;
+    let (mut lo, mut hi) = (Real::INFINITY, Real::NEG_INFINITY);
+    for p in pieces.values() {
+        let (a, b) = match *p {
+            Piece::Bore { t0, t1, .. } | Piece::Cone { t0, t1, .. } => (t0, t1),
+            Piece::Flat { t, .. } => (t, t),
+        };
+        lo = lo.min(a);
+        hi = hi.max(b);
+    }
+    // The openings: faces next to the hole, at either end.
+    let mut ends: [Vec<FaceId>; 2] = [Vec::new(), Vec::new()];
+    for &g in comp {
+        for h in ctx.neighbours(g) {
+            if comp.contains(&h) {
+                continue;
+            }
+            let Some(m) = ctx.body.face(h).and_then(|x| x.mesh.clone()) else {
+                continue;
+            };
+            // Which end it touches: the shared edges' points.
+            let shared: Vec<_> = face_edges(ctx.body, g)
+                .into_iter()
+                .filter(|e| face_edges(ctx.body, h).contains(e))
+                .collect();
+            let mut ts = Vec::new();
+            for e in shared {
+                if let Some(ed) = ctx.body.edge(e) {
+                    for v in [ed.start, ed.end] {
+                        if let Some(v) = ctx.body.vertex(v) {
+                            ts.push((v.point - o).dot(k));
+                        }
+                    }
+                }
+            }
+            if ts.is_empty() {
+                ts.extend(m.positions.iter().map(|p| (p - o).dot(k)));
+            }
+            let mean = ts.iter().sum::<Real>() / ts.len() as Real;
+            let end = usize::from((mean - lo).abs() > (hi - mean).abs());
+            if !ends[end].contains(&h) {
+                ends[end].push(h);
+            }
+        }
+    }
+    // An end is an entry when one planar face square to the axis lies there.
+    let entry_at = |end: usize| -> Option<FaceId> {
+        let t = if end == 0 { lo } else { hi };
+        match ends[end].as_slice() {
+            [h] => match surface_of(ctx.body, *h) {
+                Some(Surface::Plane(p))
+                    if p.normal.cross(k).norm() < 1e-6
+                        && ((p.origin - o).dot(k) - t).abs() < tol =>
+                {
+                    Some(*h)
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    };
+    let open = [!ends[0].is_empty(), !ends[1].is_empty()];
+    let through = open[0] && open[1];
+    if !open[0] && !open[1] {
+        return Err("it does not open onto any face".into());
+    }
+    // The segments in order from either end.
+    let seq = |end: usize| -> Vec<(Real, Piece)> {
+        // t' measured from the end into the material.
+        let (base, s) = if end == 0 { (lo, 1.0) } else { (hi, -1.0) };
+        let mut v: Vec<(Real, Piece)> = Vec::new();
+        for p in pieces.values() {
+            let q = match *p {
+                Piece::Bore { r, t0, t1 } => {
+                    let (a, b) = ((t0 - base) * s, (t1 - base) * s);
+                    Piece::Bore {
+                        r,
+                        t0: a.min(b),
+                        t1: a.max(b),
+                    }
+                }
+                Piece::Cone { r0, r1, t0, t1 } => {
+                    let (a, b) = ((t0 - base) * s, (t1 - base) * s);
+                    if a <= b {
+                        Piece::Cone {
+                            r0,
+                            r1,
+                            t0: a,
+                            t1: b,
+                        }
+                    } else {
+                        Piece::Cone {
+                            r0: r1,
+                            r1: r0,
+                            t0: b,
+                            t1: a,
+                        }
+                    }
+                }
+                Piece::Flat { t, r_in, r_out } => Piece::Flat {
+                    t: (t - base) * s,
+                    r_in,
+                    r_out,
+                },
+            };
+            let key = match q {
+                Piece::Bore { t0, .. } | Piece::Cone { t0, .. } => t0,
+                Piece::Flat { t, .. } => t,
+            };
+            // Pieces of one face of revolution (the kernel's halves) are one.
+            if !v.iter().any(|(_, x)| same_piece(x, &q, tol)) {
+                v.push((key, q));
+            }
+        }
+        v.sort_by(|a, b| {
+            a.0.total_cmp(&b.0).then_with(|| {
+                // At one level a wall comes after the flat that starts it.
+                let w = |p: &Piece| u8::from(!matches!(p, Piece::Flat { .. }));
+                w(&a.1).cmp(&w(&b.1))
+            })
+        });
+        v
+    };
+    // Which end to drill from.
+    let mut order: Vec<usize> = (0..2).filter(|&e| open[e]).collect();
+    if through {
+        // A seat says where it was drilled from; else the end facing up the
+        // most (+Z, then +Y, then +X), so the holes of one plate agree.
+        let has_seat =
+            |e: usize| parse(&seq(e), through, tol).is_ok_and(|s| s.seat != SeatType::None);
+        let up = |e: usize| {
+            let n = if e == 0 { -k } else { *k };
+            (n.z, n.y, n.x)
+        };
+        order.sort_by(|&a, &b| {
+            has_seat(b).cmp(&has_seat(a)).then_with(|| {
+                up(b)
+                    .partial_cmp(&up(a))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+        });
+    }
+    let mut why = String::from("it is entered from a curved or inclined face");
+    for end in order {
+        let Some(entry) = entry_at(end) else {
+            continue;
+        };
+        match parse(&seq(end), through, tol) {
+            Ok(mut spec) => {
+                let (dir, t) = if end == 0 { (*k, lo) } else { (-k, hi) };
+                let center = o + k * t;
+                let standard = match_standard(&mut spec, tables, tol);
+                tidy(&mut spec);
+                return Ok((entry, center, dir, spec, standard));
+            }
+            Err(e) => why = e,
+        }
+    }
+    Err(why)
+}
+
+fn same_piece(a: &Piece, b: &Piece, tol: Real) -> bool {
+    let n = |x: Real, y: Real| (x - y).abs() < tol;
+    match (*a, *b) {
+        (
+            Piece::Bore { r, t0, t1 },
+            Piece::Bore {
+                r: s,
+                t0: u0,
+                t1: u1,
+            },
+        ) => n(r, s) && n(t0, u0) && n(t1, u1),
+        (
+            Piece::Cone { r0, r1, t0, t1 },
+            Piece::Cone {
+                r0: s0,
+                r1: s1,
+                t0: u0,
+                t1: u1,
+            },
+        ) => n(r0, s0) && n(r1, s1) && n(t0, u0) && n(t1, u1),
+        (
+            Piece::Flat { t, r_in, r_out },
+            Piece::Flat {
+                t: u,
+                r_in: a,
+                r_out: b,
+            },
+        ) => n(t, u) && n(r_in, a) && n(r_out, b),
+        _ => false,
+    }
+}
+
+/// The Hole a segment list (from the entry, `t` into the material) is.
+fn parse(seq: &[(Real, Piece)], through: bool, tol: Real) -> Result<HoleSpec, String> {
+    let near = |a: Real, b: Real| (a - b).abs() < 10.0 * tol;
+    let mut i = 0;
+    let mut spec = HoleSpec::simple(1.0, 1.0);
+    // The seat.
+    let mut seat_r = None;
+    match seq {
+        [
+            (_, Piece::Bore { r: rs, t0, t1: ds }),
+            (_, Piece::Flat { t, r_in, r_out }),
+            (_, Piece::Bore { r: rb, .. }),
+            ..,
+        ] if near(*t0, 0.0)
+            && near(*t, *ds)
+            && near(*r_out, *rs)
+            && near(*r_in, *rb)
+            && rs > rb =>
+        {
+            spec.seat = SeatType::Counterbore;
+            spec.seat_diameter = 2.0 * rs;
+            spec.seat_depth = *ds;
+            seat_r = Some(*rb);
+            i = 2;
+        }
+        [
+            (_, Piece::Cone { r0, r1, t0, t1 }),
+            (_, Piece::Bore { r: rb, .. }),
+            ..,
+        ] if near(*t0, 0.0) && r0 > r1 && near(*r1, *rb) => {
+            spec.seat = SeatType::Countersink;
+            spec.csink_diameter = 2.0 * r0;
+            spec.csink_angle = 2.0 * ((r0 - r1) / (t1 - t0)).atan();
+            seat_r = Some(*rb);
+            i = 1;
+        }
+        _ => {}
+    }
+    let Some((_, Piece::Bore { r, t0, t1 })) = seq.get(i) else {
+        return Err("its shape along the axis is not a hole's".into());
+    };
+    if seat_r.is_none() && !near(*t0, 0.0) {
+        return Err("its bore does not start at the entry face".into());
+    }
+    if seat_r.is_some_and(|rb| !near(rb, *r)) {
+        return Err("its seat does not match its bore".into());
+    }
+    spec.diameter = 2.0 * r;
+    let rest = &seq[i + 1..];
+    match rest {
+        [] if through => {
+            spec.termination = Termination::ThroughAll;
+            spec.drill_point = DrillPoint::Flat;
+            spec.depth = *t1;
+        }
+        [(_, Piece::Flat { t, r_in, r_out })] if !through && near(*t, *t1) && *r_in < tol => {
+            if !near(*r_out, *r) {
+                return Err("its bottom does not match its bore".into());
+            }
+            spec.termination = Termination::Distance;
+            spec.drill_point = DrillPoint::Flat;
+            spec.depth = *t1;
+        }
+        [
+            (
+                _,
+                Piece::Cone {
+                    r0,
+                    r1,
+                    t0: c0,
+                    t1: c1,
+                },
+            ),
+        ] if !through && near(*c0, *t1) && near(*r0, *r) && *r1 < 100.0 * tol => {
+            spec.termination = Termination::Distance;
+            spec.drill_point = DrillPoint::Angle;
+            spec.depth = *t1;
+            spec.point_angle = 2.0 * (r0 / (c1 - c0)).atan();
+        }
+        _ => return Err("it has other shapes along its bore (steps, grooves)".into()),
+    }
+    if spec.seat == SeatType::Counterbore && spec.seat_depth >= spec.depth - tol {
+        return Err("its counterbore is as deep as the hole".into());
+    }
+    Ok(spec)
+}
+
+/// Rounds the spec's numbers, so equal holes give equal specs.
+fn tidy(s: &mut HoleSpec) {
+    let mm = |x: &mut Real| *x = (*x * 1e6).round() / 1e6;
+    let rad = |x: &mut Real| {
+        let d = (x.to_degrees() * 1e4).round() / 1e4;
+        *x = d.to_radians();
+    };
+    mm(&mut s.diameter);
+    mm(&mut s.depth);
+    mm(&mut s.seat_diameter);
+    mm(&mut s.seat_depth);
+    mm(&mut s.csink_diameter);
+    rad(&mut s.point_angle);
+    rad(&mut s.csink_angle);
+}
+
+/// The standards tables' name for the bore: a clearance hole of a fastener
+/// size or a tapped hole's minor diameter (then the spec becomes that type);
+/// a tap drill size is named only.
+fn match_standard(spec: &mut HoleSpec, tables: &Standards, tol: Real) -> Option<String> {
+    let d = spec.diameter;
+    let eq = |x: Real| (x - d).abs() < tol.max(1e-4);
+    let clearance = || {
+        let mut best: Option<(&str, &str, FastenerFit)> = None;
+        for row in &tables.clearance {
+            for fit in [FastenerFit::Normal, FastenerFit::Close, FastenerFit::Loose] {
+                if eq(row.diameter(fit)) && best.is_none() {
+                    best = Some((&row.standard, &row.size, fit));
+                }
+            }
+        }
+        best
+    };
+    let thread = || {
+        tables.threads.iter().find_map(|t| {
+            (!t.taper)
+                .then(|| {
+                    t.rows
+                        .iter()
+                        .find(|r| eq(r.minor))
+                        .map(|r| (t.name.as_str(), r.designation.as_str()))
+                })
+                .flatten()
+        })
+    };
+    let as_clearance = |spec: &mut HoleSpec, (st, size, fit): (&str, &str, FastenerFit)| {
+        spec.hole_type = HoleType::Clearance;
+        spec.clearance = Some(super::hole::ClearanceSpec {
+            standard: st.to_owned(),
+            fastener: String::new(),
+            size: size.to_owned(),
+            fit,
+        });
+        Some(format!("Clearance {size} ({st}, {})", fit.label()))
+    };
+    let as_tapped = |spec: &mut HoleSpec, (table, designation): (&str, &str)| {
+        let th = ThreadSpec::from_table(tables, table, designation, true)?;
+        spec.hole_type = HoleType::Tapped;
+        spec.diameter = th.minor;
+        spec.thread = Some(th);
+        Some(format!("Tapped {designation}"))
+    };
+    // A seat goes with a clearance hole; a plain hole is first a thread.
+    if spec.seat != SeatType::None {
+        if let Some(c) = clearance() {
+            return as_clearance(spec, c);
+        }
+    } else if let Some(t) = thread()
+        && let Some(s) = as_tapped(spec, t)
+    {
+        return Some(s);
+    }
+    if let Some(c) = clearance() {
+        return as_clearance(spec, c);
+    }
+    tables.threads.iter().find_map(|t| {
+        t.rows
+            .iter()
+            .find(|r| eq(r.tap_drill))
+            .map(|r| format!("tap drill of {}", r.designation))
+    })
+}
+
+// -------------------------------------------------------------- groups ---
+
+/// Groups equal holes drilled from one plane and reads their layouts.
+fn group(holes: &[FoundHole], tol: Real, body: &BRep) -> Vec<HoleGroup> {
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for (i, h) in holes.iter().enumerate() {
+        let same = |g: &Vec<usize>| {
+            let a = &holes[g[0]];
+            a.body == h.body
+                && a.spec == h.spec
+                && a.dir.dot(&h.dir) > 1.0 - 1e-9
+                && (h.center - a.center).dot(&a.dir).abs() < tol
+        };
+        match groups.iter_mut().find(|g| same(g)) {
+            Some(g) => g.push(i),
+            None => groups.push(vec![i]),
+        }
+    }
+    groups
+        .into_iter()
+        .map(|g| {
+            let pts: Vec<Point3> = g.iter().map(|&i| holes[i].center).collect();
+            let layout = layout(&pts, &holes[g[0]].dir, tol, body);
+            HoleGroup { holes: g, layout }
+        })
+        .collect()
+}
+
+/// The layout of centres `pts` in a plane square to `n`.
+fn layout(pts: &[Point3], n: &Vector3, tol: Real, body: &BRep) -> Layout {
+    if pts.len() < 2 {
+        return Layout::Centres;
+    }
+    let circle = circle_layout(pts, n, tol);
+    let grid = grid_layout(pts, n, tol);
+    match (circle, grid) {
+        // Four corners of a square are both: a circle only round a
+        // cylinder of the body (a flange's bore or rim).
+        (Some(c), Some(g)) => {
+            if let Layout::Circle { center, axis, .. } = &c
+                && coaxial_cylinder(body, center, axis, tol)
+            {
+                return c;
+            }
+            g
+        }
+        (Some(c), None) => c,
+        (None, Some(g)) => g,
+        (None, None) => Layout::Centres,
+    }
+}
+
+fn coaxial_cylinder(body: &BRep, c: &Point3, axis: &Vector3, tol: Real) -> bool {
+    body.faces().any(|(f, _)| match surface_of(body, f) {
+        Some(Surface::Cylinder(cy)) => {
+            let v = cy.origin - c;
+            cy.axis.cross(axis).norm() < 1e-6 && (v - axis * v.dot(axis)).norm() < tol
+        }
+        _ => false,
+    })
+}
+
+fn circle_layout(pts: &[Point3], n: &Vector3, tol: Real) -> Option<Layout> {
+    if pts.len() < 3 {
+        return None;
+    }
+    // The circle through the first point and the two farthest from it.
+    let (a, b, c) = (pts[0], pts[1], pts[2]);
+    let (u, v) = (b - a, c - a);
+    let w = u.cross(&v);
+    if w.norm() < tol * tol {
+        return None;
+    }
+    let center = a
+        + (v.cross(&w) * u.norm_squared() + w.cross(&u) * v.norm_squared())
+            / (2.0 * w.norm_squared());
+    let radius = (a - center).norm();
+    if radius < tol
+        || pts
+            .iter()
+            .any(|p| ((p - center).norm() - radius).abs() > 10.0 * tol)
+    {
+        return None;
+    }
+    let x = (a - center) / radius;
+    let y = n.cross(&x);
+    let mut ang: Vec<Real> = pts
+        .iter()
+        .map(|p| {
+            let d = p - center;
+            let t = d.dot(&y).atan2(d.dot(&x));
+            // The first point is at 0; a hair below it is 0 too, not a whole turn.
+            if t < -1e-9 {
+                t + std::f64::consts::TAU
+            } else {
+                t.max(0.0)
+            }
+        })
+        .collect();
+    ang.sort_by(|a, b| a.total_cmp(b));
+    let step = std::f64::consts::TAU / pts.len() as Real;
+    let even = ang
+        .iter()
+        .enumerate()
+        .all(|(i, t)| (t - step * i as Real).abs() * radius < 10.0 * tol);
+    even.then_some(Layout::Circle {
+        first: 0,
+        center,
+        axis: *n,
+        n: pts.len(),
+        radius,
+    })
+}
+
+fn distinct(v: &[Real], tol: Real) -> Vec<Real> {
+    let mut s = v.to_vec();
+    s.sort_by(|a, b| a.total_cmp(b));
+    let mut out: Vec<Real> = Vec::new();
+    for x in s {
+        if out.last().is_none_or(|l| x - l > tol) {
+            out.push(x);
+        }
+    }
+    out
+}
+
+fn evenly(v: &[Real], tol: Real) -> Option<Real> {
+    let s = v.get(1)? - v[0];
+    v.windows(2)
+        .all(|w| (w[1] - w[0] - s).abs() < tol)
+        .then_some(s)
+}
+
+fn grid_layout(pts: &[Point3], n: &Vector3, tol: Real) -> Option<Layout> {
+    let tol = 10.0 * tol;
+    // Candidate first directions: from the first point to each other one,
+    // the origin axes first.
+    let mut dirs: Vec<Vector3> = vec![Vector3::x(), Vector3::y(), Vector3::z()];
+    dirs.extend(
+        pts.iter()
+            .skip(1)
+            .filter_map(|p| (p - pts[0]).try_normalize(1e-12)),
+    );
+    for d in dirs {
+        let d1 = d - n * d.dot(n);
+        let Some(d1) = d1.try_normalize(1e-9) else {
+            continue;
+        };
+        if (d1.norm() - 1.0).abs() > 1e-9 || d.cross(&d1).norm() > 1e-9 {
+            continue; // not in the plane
+        }
+        let d2 = n.cross(&d1);
+        let a: Vec<Real> = pts.iter().map(|p| p.coords.dot(&d1)).collect();
+        let b: Vec<Real> = pts.iter().map(|p| p.coords.dot(&d2)).collect();
+        let (ua, ub) = (distinct(&a, tol), distinct(&b, tol));
+        if ua.len() * ub.len() != pts.len() {
+            continue;
+        }
+        let (Some(s1), s2) = (
+            evenly(&ua, tol).or((ua.len() == 1).then_some(0.0)),
+            evenly(&ub, tol).or((ub.len() == 1).then_some(0.0)),
+        ) else {
+            continue;
+        };
+        let Some(s2) = s2 else { continue };
+        // Every combination present.
+        let full = ua.iter().all(|x| {
+            ub.iter().all(|y| {
+                a.iter()
+                    .zip(&b)
+                    .any(|(p, q)| (p - x).abs() < tol && (q - y).abs() < tol)
+            })
+        });
+        if !full {
+            continue;
+        }
+        let first = a
+            .iter()
+            .zip(&b)
+            .position(|(p, q)| (p - ua[0]).abs() < tol && (q - ub[0]).abs() < tol)?;
+        // A single column runs along the first direction.
+        let (d1, n1, s1, d2, n2, s2) = if ua.len() == 1 {
+            (d2, ub.len(), s2, d1, 1, 0.0)
+        } else {
+            (d1, ua.len(), s1, d2, ub.len(), s2)
+        };
+        return Some(Layout::Grid {
+            first,
+            d1,
+            n1,
+            s1,
+            d2,
+            n2,
+            s2,
+        });
+    }
+    None
+}
+
+// ------------------------------------------------------------ proposal ---
+
+/// The part with the accepted groups modelled as features.
+#[derive(Clone, Debug)]
+pub struct Proposal {
+    /// The part with the new features (regenerated).
+    pub part: PartDocument,
+    /// Ids of the features added, in history order.
+    pub added: Vec<String>,
+    /// Groups left out, with the reason (index into [`Found::groups`]).
+    pub dropped: Vec<(usize, String)>,
+}
+
+/// Adds the features of groups `accepted` (indices into `found.groups`) to a
+/// copy of `part`: per body one Delete Face with Heal of their faces, then a
+/// Hole per group (`patterns`: one hole + a Pattern where the layout is one).
+/// Each group must rebuild the original body ([`verify`]); one that does not
+/// is left out and listed in [`Proposal::dropped`].
+pub fn propose(
+    part: &PartDocument,
+    found: &Found,
+    accepted: &[usize],
+    patterns: bool,
+) -> Result<Proposal, String> {
+    // Everything at once first; when that does not check, group by group.
+    let all = build(part, found, accepted, patterns);
+    if let Ok((p, added)) = &all
+        && verify(part, p).is_ok()
+    {
+        return Ok(Proposal {
+            part: p.clone(),
+            added: added.clone(),
+            dropped: Vec::new(),
+        });
+    }
+    let mut good = Vec::new();
+    let mut dropped = Vec::new();
+    for &g in accepted {
+        match build(part, found, &[g], patterns).and_then(|(p, _)| verify(part, &p)) {
+            Ok(()) => good.push(g),
+            Err(e) => dropped.push((g, e)),
+        }
+    }
+    if good.is_empty() {
+        return Err(dropped
+            .first()
+            .map(|(_, e)| e.clone())
+            .unwrap_or_else(|| "nothing to recognise".into()));
+    }
+    let (p, added) = build(part, found, &good, patterns)?;
+    verify(part, &p)?;
+    Ok(Proposal {
+        part: p,
+        added,
+        dropped,
+    })
+}
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+fn build(
+    part: &PartDocument,
+    found: &Found,
+    groups: &[usize],
+    patterns: bool,
+) -> Result<(PartDocument, Vec<String>), String> {
+    let mut p = part.clone();
+    let mut added = Vec::new();
+    // Fill the holes in, body by body.
+    let mut bodies: Vec<&str> = Vec::new();
+    for &g in groups {
+        let grp = found.groups.get(g).ok_or("no such group")?;
+        for &i in &grp.holes {
+            let b = found.holes[i].body.as_str();
+            if !bodies.contains(&b) {
+                bodies.push(b);
+            }
+        }
+    }
+    for b in bodies {
+        let mut op = DeleteFaceOp::new();
+        op.heal = true;
+        for &g in groups {
+            for &i in &found.groups[g].holes {
+                let h = &found.holes[i];
+                if h.body == b {
+                    op.faces.extend(h.faces.iter().cloned());
+                }
+            }
+        }
+        let mut f = BodyOpFeature::new(BodyOp::DeleteFace(op));
+        f.name = "Recognized Holes".into();
+        let id = p.add_body_op(f).map_err(err)?;
+        if let Some(h) = p.feature_health.get(&id) {
+            return Err(format!("the holes cannot be filled in: {h}"));
+        }
+        added.push(id);
+    }
+    // Cut them again.
+    for &g in groups {
+        let grp = &found.groups[g];
+        let first = &found.holes[grp.holes[0]];
+        let (centres, pattern) = match (&grp.layout, patterns) {
+            (Layout::Grid { first: k, .. } | Layout::Circle { first: k, .. }, true) => {
+                (vec![found.holes[grp.holes[*k]].center], true)
+            }
+            _ => (
+                grp.holes.iter().map(|&i| found.holes[i].center).collect(),
+                false,
+            ),
+        };
+        let (si, ids) = p
+            .create_hole_sketch(&first.entry.face, &centres)
+            .map_err(err)?;
+        let mut def = HoleFeature::new(first.spec.clone());
+        def.sketch = p.sketches[si].id.clone();
+        def.centers = ids.into_iter().map(HoleCenter::Point).collect();
+        def.solids = vec![first.body.clone()];
+        let hole = p.add_hole(def).map_err(err)?;
+        if let Some(h) = p.feature_health.get(&hole) {
+            return Err(format!("the hole does not rebuild: {h}"));
+        }
+        added.push(hole.clone());
+        if pattern {
+            added.extend(add_pattern(&mut p, &grp.layout, &hole)?);
+        }
+    }
+    Ok((p, added))
+}
+
+/// A work axis (hidden, Fixed) or an origin axis along `d` through `at`.
+fn axis_ref(
+    p: &mut PartDocument,
+    at: &Point3,
+    d: &Vector3,
+    through_origin: bool,
+    added: &mut Vec<String>,
+) -> Result<(LineRef, bool), String> {
+    for k in 0..3 {
+        let c = d[k];
+        let others = (0..3).filter(|&j| j != k).all(|j| d[j].abs() < 1e-9);
+        if others && c.abs() > 0.5 {
+            let on = !through_origin || {
+                let v = at.coords;
+                (v - Vector3::ith(k, 1.0) * v[k]).norm() < 1e-6
+            };
+            if on {
+                return Ok((LineRef::Origin(k), c < 0.0));
+            }
+        }
+    }
+    let mut w = WorkFeature::new(WorkDef::Axis(WorkAxisDef::Fixed {
+        origin: [at.x, at.y, at.z],
+        dir: [d.x, d.y, d.z],
+    }));
+    w.visible = false;
+    let id = p.add_work(w).map_err(err)?;
+    added.push(id.clone());
+    Ok((LineRef::Work(id), false))
+}
+
+fn add_pattern(p: &mut PartDocument, layout: &Layout, hole: &str) -> Result<Vec<String>, String> {
+    let mut added = Vec::new();
+    let mut def = match layout {
+        Layout::Grid {
+            d1,
+            n1,
+            s1,
+            d2,
+            n2,
+            s2,
+            ..
+        } => {
+            let o = Point3::origin();
+            let mut first = PatternDirection::new();
+            let (l1, f1) = axis_ref(p, &o, d1, false, &mut added)?;
+            first.dir = Some(PullRef::Line(l1));
+            first.flip = f1;
+            first.count = *n1 as u32;
+            first.spacing = *s1;
+            let second = if *n2 > 1 {
+                let (l2, f2) = axis_ref(p, &o, d2, false, &mut added)?;
+                let mut s = PatternDirection::new();
+                s.dir = Some(PullRef::Line(l2));
+                s.flip = f2;
+                s.count = *n2 as u32;
+                s.spacing = *s2;
+                Some(s)
+            } else {
+                None
+            };
+            let mut def = PatternFeature::rectangular();
+            def.kind = PatternKind::Rectangular { first, second };
+            def
+        }
+        Layout::Circle {
+            center, axis, n, ..
+        } => {
+            let (line, _) = axis_ref(p, center, axis, true, &mut added)?;
+            let mut def = PatternFeature::circular();
+            def.kind = PatternKind::Circular {
+                axis: Some(line),
+                flip: false,
+                count: *n as u32,
+                angle: std::f64::consts::TAU,
+                fitted: true,
+                midplane: false,
+            };
+            def
+        }
+        Layout::Centres => return Ok(added),
+    };
+    def.features = vec![hole.to_owned()];
+    let id = p.add_pattern(def).map_err(err)?;
+    if let Some(h) = p.feature_health.get(&id) {
+        return Err(format!("the pattern does not rebuild: {h}"));
+    }
+    added.push(id);
+    Ok(added)
+}
+
+// -------------------------------------------------------------- verify ---
+
+fn triangles(part: &PartDocument) -> Vec<[Point3; 3]> {
+    let mut v = Vec::new();
+    for (_, f) in part.body.faces() {
+        if let Some(m) = &f.mesh {
+            v.extend(
+                m.triangles
+                    .iter()
+                    .map(|t| t.map(|i| m.positions[i as usize])),
+            );
+        }
+    }
+    v
+}
+
+fn volume(tris: &[[Point3; 3]]) -> Real {
+    tris.iter()
+        .map(|[p, q, s]| p.coords.dot(&q.coords.cross(&s.coords)) / 6.0)
+        .sum()
+}
+
+/// Whether `rebuilt` is the body of `original`: the same volume within
+/// `1e-4 · V` and no material only one side has (distances both ways within
+/// `1e-4 ·` the part size, at least 0.02 mm: the display meshes' own sag).
+pub fn verify(original: &PartDocument, rebuilt: &PartDocument) -> Result<(), String> {
+    if !rebuilt.feature_health.is_empty() {
+        let (id, h) = rebuilt
+            .feature_health
+            .iter()
+            .next()
+            .map(|(a, b)| (a.clone(), b.clone()))
+            .unwrap_or_default();
+        return Err(format!("{id}: {h}"));
+    }
+    let (a, b) = (triangles(original), triangles(rebuilt));
+    let (va, vb) = (volume(&a), volume(&b));
+    if (va - vb).abs() > 1e-4 * va.abs() {
+        return Err(format!(
+            "the rebuilt body is not the same (volume {vb:.3} instead of {va:.3} mm³)"
+        ));
+    }
+    let size = size_of(&original.body);
+    // The display meshes stand up to 0.01 mm off the exact faces.
+    let tol = (1e-4 * size).max(0.02);
+    let c = crate::kernel::exact::distance::compare(&a, &b, tol, (size / 100.0).max(0.25));
+    if c.a_to_b.area <= 0.0 || c.b_to_a.area <= 0.0 {
+        return Err("the bodies could not be compared".into());
+    }
+    let worst = c.a_to_b.max.max(c.b_to_a.max);
+    if worst > tol {
+        return Err(format!(
+            "the rebuilt body is not the same ({} mm apart)",
+            super::hole::num(worst, 3)
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "recognize_tests.rs"]
+mod tests;
