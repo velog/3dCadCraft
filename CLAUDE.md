@@ -985,7 +985,7 @@ screenshot and measure first (crop + `-scale 300%` to locate small dots).
   Parting Line sketch is the feature's `Feature::sketch()` (consumed, cache key).
 - **Automatic Blending** = `DraftFeature::faces_with_blends`: tangent cylinders *along the
   pull* next to a picked face join it (they become cones, still tangent). Without them the
-  kernel refuses (an upright round next to a tilted wall).
+  kernel refused until SolidCraft 2bddc67; now it builds the part with the rounds left out of the draft.
 - **Command flow:** dialogs keep only the active selector key and rebuild `Flow` each
   frame from the definition. While a flow command is open, Enter/Space must not repeat
   the last command (it restarted Face Draft). Selector prompts must not contain `": "`

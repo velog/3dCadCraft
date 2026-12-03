@@ -305,16 +305,25 @@ fn automatic_blending_drafts_the_rounds() {
     let (before, v0) = (p.features.len(), volume(&p));
     let mut off = d.clone();
     off.blending = false;
-    // Without blending the rounds stay upright: the kernel refuses, the
-    // part is unchanged.
-    let r = p.clone().add_draft(off);
-    assert!(r.is_err(), "{r:?}");
-    p.add_draft(d).unwrap();
+    // Without blending the rounds are not drafted with the sides: the kernel
+    // refused that until SolidCraft 2bddc67; now it builds a valid part whose
+    // rounds meet the tilted sides another way (21207 mm3 against 21335 with
+    // blending).
+    let mut q = p.clone();
+    let without = q.add_draft(off).ok().map(|_| volume(&q));
     let kk = k(5.0);
     let area = |z: Real| {
         let d = z * kk;
         (40.0 - 2.0 * d) * (30.0 - 2.0 * d) - (4.0 - PI) * (5.0 - d) * (5.0 - d)
     };
+    if let Some(v) = without {
+        let want = simpson(&area, 0.0, 20.0);
+        assert!(
+            (v - want).abs() > 1e-3 * want,
+            "blending made no difference: {v}"
+        );
+    }
+    p.add_draft(d).unwrap();
     check(&p, simpson(&area, 0.0, 20.0), 1e-3);
     assert_eq!(p.features.len(), before + 1);
     assert!(v0 > volume(&p));
