@@ -171,7 +171,7 @@ fn normal_at(body: &BRep, g: FaceId, p: &Point3) -> Option<Vector3> {
 
 /// A face whose surface says plane but whose mesh leaves it: a free-form
 /// face the kernel gave a placeholder plane.
-fn free_form(body: &BRep, f: FaceId) -> bool {
+pub(super) fn free_form(body: &BRep, f: FaceId) -> bool {
     let Some(Surface::Plane(pl)) = surface_of(body, f) else {
         return false;
     };
@@ -185,7 +185,7 @@ fn free_form(body: &BRep, f: FaceId) -> bool {
 }
 
 impl Ctx<'_> {
-    fn other_face(&self, e: crate::kernel::EdgeId, f: FaceId) -> Option<FaceId> {
+    pub(super) fn other_face(&self, e: crate::kernel::EdgeId, f: FaceId) -> Option<FaceId> {
         self.edge_faces.get(&e)?.iter().copied().find(|&g| g != f)
     }
 

@@ -311,6 +311,10 @@ Before each step: verify its rows against the Inventor 2027 help (spec §7).
      planes found and proposed (Delete Face with Heal + Fillet / Chamfer), corner patches, setbacks and
      variable rounds left alone with the reason; healing over curved neighbours is the kernel's to give.
   3. Pockets, slots and bosses as Extrude Cut / Join of an exact profile to a depth.
+     2026-12-03: pockets (closed, open: slots and steps; islands up to the edge), through pockets and bosses
+     with walls of planes and cylinders found and proposed (sketch of lines / arcs with H / V / tangent, Extrude
+     Cut / Join; healed by Delete Face, else filled / cut off); spline outlines, rounds at a floor or an
+     entry, lower islands left alone.
   4. The base as Extrude or Revolve (all faces of revolution about one axis), sketches with constraints and
      dimensions.
   5. Direct editing (above) for what stays unrecognised.

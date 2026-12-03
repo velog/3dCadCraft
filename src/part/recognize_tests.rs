@@ -880,3 +880,264 @@ fn where_three_rounds_meet() {
         assert!(verify(&q, &prop.part).is_ok());
     }
 }
+
+// ------------------------------------------------------------- stage 3 ---
+
+/// A sketch on `face` drawn by `f` (world points at height `z`), its region holding `seed`
+/// extruded `depth` (Cut: into the body, Join: out of it).
+fn sketched(
+    p: &mut PartDocument,
+    face: &str,
+    z: Real,
+    f: impl FnOnce(&mut crate::sketch::Sketch, &dyn Fn(Real, Real) -> Point2),
+    seed: (Real, Real),
+    (op, extent, depth): (crate::part::Operation, crate::part::Extent, Real),
+) -> String {
+    let o = SketchOptions {
+        auto_project_origin: false,
+        auto_reference_edges: false,
+        ..Default::default()
+    };
+    let i = p.create_sketch(SketchPlacement::on_face(face), &o).unwrap();
+    let sk = &mut p.sketches[i].sketch;
+    let plane = sk.plane.clone();
+    let at = move |x: Real, y: Real| {
+        let q = plane.project(&Point3::new(x, y, z));
+        Point2::new(q.x, q.y)
+    };
+    f(sk, &at);
+    let s = at(seed.0, seed.1);
+    let r = sk.regions();
+    let reg = r.iter().find(|x| x.contains(s)).expect("the region");
+    let mut e = ExtrudeFeature::new(vec![ProfileRef::of(reg, reg.interior_point())], depth);
+    e.operation = op;
+    e.extent = extent;
+    if op == crate::part::Operation::Cut {
+        e.direction = crate::part::ExtentDirection::Flipped;
+    }
+    let id = p.add_extrude(i, e).unwrap();
+    assert!(p.feature_health.is_empty(), "{:?}", p.feature_health);
+    id
+}
+
+fn rect_on(
+    sk: &mut crate::sketch::Sketch,
+    at: &dyn Fn(Real, Real) -> Point2,
+    x0: Real,
+    y0: Real,
+    x1: Real,
+    y1: Real,
+) {
+    sk.add_rectangle_two_point(at(x0, y0), at(x1, y1)).unwrap();
+}
+
+/// Found and proposed with every item; the proposal checked.
+fn shapes_of(p: &PartDocument) -> (Found, Proposal) {
+    let q = imported(p);
+    let found = find(&q, Standards::global());
+    assert!(!found.shapes.is_empty(), "no shape: {:?}", found.left);
+    let all: Vec<usize> = (0..found.items()).collect();
+    let prop = propose(&q, &found, &all, true).unwrap();
+    assert!(prop.dropped.is_empty(), "{:?}", prop.dropped);
+    assert!(verify(&q, &prop.part).is_ok());
+    (found, prop)
+}
+
+fn extrudes(p: &PartDocument) -> Vec<&ExtrudeFeature> {
+    p.features
+        .iter()
+        .filter_map(|f| match f {
+            Feature::Extrude(e) => Some(e),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_pocket_becomes_a_sketch_and_a_cut() {
+    use crate::part::{Extent, Operation};
+    let mut p = plate(80.0, 60.0, 20.0);
+    sketched(
+        &mut p,
+        "Extrusion1:End",
+        20.0,
+        |sk, at| rect_on(sk, at, 20.0, 15.0, 50.0, 40.0),
+        (30.0, 30.0),
+        (Operation::Cut, Extent::Distance, 8.0),
+    );
+    let (found, prop) = shapes_of(&p);
+    let s = &found.shapes[0];
+    assert_eq!(found.shapes.len(), 1);
+    assert_eq!(s.kind, ShapeKind::Pocket);
+    assert!(!s.open && near(s.depth, 8.0) && s.loops.len() == 1 && s.loops[0].len() == 4);
+    assert_eq!(s.label(), "Pocket 30 × 25, 8 deep");
+    // Healed away with the Delete Face, then one Extrude Cut.
+    assert!(
+        prop.part
+            .features
+            .iter()
+            .any(|f| f.name() == "Recognized Shapes")
+    );
+    let e = extrudes(&prop.part);
+    assert_eq!(e.len(), 1);
+    assert_eq!(e[0].operation, Operation::Cut);
+    assert!(near(e[0].distance, 8.0));
+    // The sketch: four lines, horizontal and vertical.
+    let sk = &prop
+        .part
+        .sketches
+        .iter()
+        .find(|x| x.id == e.last().unwrap().sketch)
+        .unwrap()
+        .sketch;
+    assert_eq!(sk.entities().count(), 4);
+    assert_eq!(sk.constraints().count(), 4, "H / V of every line");
+}
+
+#[test]
+fn a_slot_and_a_step_run_out_of_the_body() {
+    use crate::part::{Extent, Operation};
+    let mut p = plate(80.0, 60.0, 20.0);
+    sketched(
+        &mut p,
+        "Extrusion1:End",
+        20.0,
+        |sk, at| rect_on(sk, at, 20.0, -5.0, 30.0, 40.0),
+        (25.0, 20.0),
+        (Operation::Cut, Extent::Distance, 8.0),
+    );
+    let (found, _) = shapes_of(&p);
+    assert!(
+        found.shapes[0].open && found.shapes[0].label().starts_with("Open pocket 40 × 10"),
+        "{:?}",
+        found.shapes
+    );
+    let mut p = plate(80.0, 60.0, 20.0);
+    sketched(
+        &mut p,
+        "Extrusion1:End",
+        20.0,
+        |sk, at| rect_on(sk, at, -5.0, -5.0, 30.0, 70.0),
+        (10.0, 30.0),
+        (Operation::Cut, Extent::Distance, 5.0),
+    );
+    let (found, _) = shapes_of(&p);
+    assert!(found.shapes[0].open && near(found.shapes[0].depth, 5.0));
+}
+
+#[test]
+fn a_through_pocket_and_a_boss() {
+    use crate::part::{Extent, Operation};
+    let mut p = plate(80.0, 60.0, 20.0);
+    sketched(
+        &mut p,
+        "Extrusion1:End",
+        20.0,
+        |sk, at| rect_on(sk, at, 20.0, 15.0, 50.0, 40.0),
+        (30.0, 30.0),
+        (Operation::Cut, Extent::ThroughAll, 8.0),
+    );
+    let (found, prop) = shapes_of(&p);
+    assert_eq!(found.shapes[0].kind, ShapeKind::Through);
+    assert!(matches!(
+        extrudes(&prop.part).last().unwrap().extent,
+        Extent::ThroughAll
+    ));
+    let mut p = plate(80.0, 60.0, 20.0);
+    sketched(
+        &mut p,
+        "Extrusion1:End",
+        20.0,
+        |sk, at| rect_on(sk, at, 20.0, 15.0, 50.0, 40.0),
+        (30.0, 30.0),
+        (Operation::Join, Extent::Distance, 8.0),
+    );
+    let (found, prop) = shapes_of(&p);
+    assert_eq!(found.shapes[0].kind, ShapeKind::Boss);
+    assert!(near(found.shapes[0].depth, 8.0));
+    assert_eq!(
+        extrudes(&prop.part).last().unwrap().operation,
+        Operation::Join
+    );
+}
+
+#[test]
+fn a_rounded_slot_with_tangent_ends() {
+    use crate::part::{Extent, Operation};
+    let mut p = plate(80.0, 60.0, 20.0);
+    sketched(
+        &mut p,
+        "Extrusion1:End",
+        20.0,
+        |sk, at| {
+            sk.add_slot_center_to_center(at(25.0, 30.0), at(55.0, 30.0), 12.0)
+                .unwrap();
+        },
+        (40.0, 30.0),
+        (Operation::Cut, Extent::Distance, 6.0),
+    );
+    let (found, prop) = shapes_of(&p);
+    let s = &found.shapes[0];
+    // The round ends are the pocket's, not "full rounds" left alone.
+    assert!(found.left.is_empty(), "{:?}", found.left);
+    assert!(
+        s.loops[0].iter().any(|x| matches!(x, Seg::Arc { .. })),
+        "{:?}",
+        s.loops
+    );
+    // Round ends: no separate fillets of the corners.
+    assert!(found.blends.is_empty(), "{:?}", found.blends);
+    let e = extrudes(&prop.part);
+    let sk = &prop
+        .part
+        .sketches
+        .iter()
+        .find(|x| x.id == e.last().unwrap().sketch)
+        .unwrap()
+        .sketch;
+    let tangents = sk
+        .constraints()
+        .filter(|(_, c)| c.name() == "Tangent")
+        .count();
+    assert!(tangents >= 4, "{tangents}");
+}
+
+#[test]
+fn a_pocket_with_an_island_and_holes_in_its_floor() {
+    use crate::part::{Extent, Operation};
+    let mut p = plate(100.0, 70.0, 20.0);
+    sketched(
+        &mut p,
+        "Extrusion1:End",
+        20.0,
+        |sk, at| {
+            rect_on(sk, at, 10.0, 10.0, 90.0, 60.0);
+            rect_on(sk, at, 40.0, 25.0, 60.0, 45.0);
+        },
+        (20.0, 20.0),
+        (Operation::Cut, Extent::Distance, 8.0),
+    );
+    let floor = p
+        .features
+        .last()
+        .map(|f| format!("{}:End", f.id()))
+        .unwrap();
+    holes_on(
+        &mut p,
+        &floor,
+        through(6.6),
+        &[Point3::new(20.0, 20.0, 12.0), Point3::new(80.0, 20.0, 12.0)],
+    );
+    let (found, prop) = shapes_of(&p);
+    let s = &found.shapes[0];
+    assert_eq!(s.loops.len(), 2, "the island");
+    assert!(s.label().ends_with("1 island"));
+    assert_eq!(found.groups.len(), 1);
+    // The holes go on the cut's floor.
+    assert!(
+        prop.part
+            .features
+            .iter()
+            .any(|f| matches!(f, Feature::Hole(_)))
+    );
+}

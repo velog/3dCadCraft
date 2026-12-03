@@ -135,6 +135,32 @@ const TABLE: &[(&str, &str)] = &[
     ),
     ("its entry face has no name", "входната стена няма име"),
     (
+        "Pockets, slots, steps and bosses with straight walls (spec 7.7b stage 3)",
+        "Джобове, канали, стъпала и издатини с прави стени (spec 7.7b, етап 3)",
+    ),
+    (
+        "it runs out over a curved face (not recognised yet)",
+        "излиза навън през извита стена (още не се разпознава)",
+    ),
+    (
+        "a spline edge in its outline (not recognised yet)",
+        "сплайн ръб в контура му (още не се разпознава)",
+    ),
+    (
+        "something is cut into its floor (not recognised yet)",
+        "нещо е изрязано в дъното му (още не се разпознава)",
+    ),
+    (
+        "an island in it is lower than its edge (not recognised yet)",
+        "остров в него е по-нисък от ръба му (още не се разпознава)",
+    ),
+    ("its outline is too small", "контурът му е твърде малък"),
+    ("its base face has no name", "основната стена няма име"),
+    (
+        "something is cut into its top (not recognised yet)",
+        "нещо е изрязано в горната му стена (още не се разпознава)",
+    ),
+    (
         "its rails do not run along it",
         "ръбовете на допиране не вървят по него",
     ),

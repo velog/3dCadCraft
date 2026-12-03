@@ -224,43 +224,64 @@ pub struct Found {
     pub groups: Vec<HoleGroup>,
     /// Chains of rounds and chamfers (stage 2).
     pub blends: Vec<FoundBlend>,
+    /// Pockets, slots, steps and bosses (stage 3).
+    pub shapes: Vec<FoundShape>,
     /// What is left alone.
     pub left: Vec<LeftAlone>,
 }
 
+/// One item of [`Found::items`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Item {
+    /// A hole group.
+    Group(usize),
+    /// A chain of rounds or chamfers.
+    Blend(usize),
+    /// A pocket, slot, step or boss.
+    Shape(usize),
+}
+
 impl Found {
-    /// How many items there are to accept: the hole groups, then the blends
-    /// (an item `i ≥ groups.len()` is blend `i - groups.len()`).
+    /// How many items there are to accept: the hole groups, then the blends,
+    /// then the shapes (see [`Found::item`]).
     pub fn items(&self) -> usize {
-        self.groups.len() + self.blends.len()
+        self.groups.len() + self.blends.len() + self.shapes.len()
+    }
+
+    /// What item `i` is.
+    pub fn item(&self, i: usize) -> Option<Item> {
+        let (g, b) = (self.groups.len(), self.blends.len());
+        if i < g {
+            Some(Item::Group(i))
+        } else if i < g + b {
+            Some(Item::Blend(i - g))
+        } else {
+            (i < self.items()).then(|| Item::Shape(i - g - b))
+        }
     }
 
     /// The faces of item `i` (lit in the view).
     pub fn item_faces(&self, i: usize) -> Vec<String> {
-        match self.groups.get(i) {
-            Some(g) => g
+        let refs: Vec<&FaceRef> = match self.item(i) {
+            Some(Item::Group(g)) => self.groups[g]
                 .holes
                 .iter()
                 .flat_map(|&h| self.holes[h].faces.iter())
-                .map(|f| f.face.clone())
                 .collect(),
-            None => self
-                .blends
-                .get(i - self.groups.len())
-                .map(|b| b.faces.iter().map(|f| f.face.clone()).collect())
-                .unwrap_or_default(),
-        }
+            Some(Item::Blend(b)) => self.blends[b].faces.iter().collect(),
+            Some(Item::Shape(k)) => self.shapes[k].faces.iter().collect(),
+            None => Vec::new(),
+        };
+        refs.into_iter().map(|f| f.face.clone()).collect()
     }
 
     /// Item `i`'s text.
     pub fn item_label(&self, i: usize) -> String {
-        match self.groups.get(i) {
-            Some(g) => g.label(self),
-            None => self
-                .blends
-                .get(i - self.groups.len())
-                .map(FoundBlend::label)
-                .unwrap_or_default(),
+        match self.item(i) {
+            Some(Item::Group(g)) => self.groups[g].label(self),
+            Some(Item::Blend(b)) => self.blends[b].label(),
+            Some(Item::Shape(k)) => self.shapes[k].label(),
+            None => String::new(),
         }
     }
 }
@@ -684,6 +705,23 @@ pub fn find(part: &PartDocument, tables: &Standards) -> Found {
     }
     found.groups = group(&found.holes, ctx.tol, body);
     blends::find_blends(&ctx, &imported, &seen, &mut found);
+    shapes::find_shapes(&ctx, &imported, &seen, &mut found);
+    // A round inside a pocket (a corner along its walls) is part of the pocket's outline.
+    let in_shapes: HashSet<&str> = found
+        .shapes
+        .iter()
+        .flat_map(|s| s.faces.iter().map(|f| f.face.as_str()))
+        .collect();
+    let blends = std::mem::take(&mut found.blends);
+    found.blends = blends
+        .into_iter()
+        .filter(|b| !b.faces.iter().any(|f| in_shapes.contains(f.face.as_str())))
+        .collect();
+    let left = std::mem::take(&mut found.left);
+    found.left = left
+        .into_iter()
+        .filter(|l| !l.faces.iter().all(|f| in_shapes.contains(f.face.as_str())))
+        .collect();
     found
 }
 
@@ -1501,19 +1539,30 @@ pub fn propose(
     accepted: &[usize],
     patterns: bool,
 ) -> Result<Proposal, String> {
-    let mixed = accepted.iter().any(|&i| i < found.groups.len())
-        && accepted.iter().any(|&i| i >= found.groups.len());
+    let mixed = accepted
+        .iter()
+        .any(|&i| matches!(found.item(i), Some(Item::Group(_))))
+        && accepted
+            .iter()
+            .any(|&i| matches!(found.item(i), Some(Item::Blend(_))));
     let orders: &[bool] = if mixed { &[false, true] } else { &[false] };
     let attempt =
         |items: &[usize], flips: &HashSet<usize>| -> Result<(PartDocument, Vec<String>), String> {
+            let shapes = items
+                .iter()
+                .any(|&i| matches!(found.item(i), Some(Item::Shape(_))));
+            // Pockets and bosses healed away with the rest, else filled / cut off.
+            let fills: &[bool] = if shapes { &[false, true] } else { &[false] };
             let mut first = None;
-            for &blends_first in orders {
-                match build(part, found, items, patterns, blends_first, flips)
-                    .and_then(|(p, added)| verify(part, &p).map(|()| (p, added)))
-                {
-                    Ok(x) => return Ok(x),
-                    Err(e) => {
-                        first.get_or_insert(e);
+            for &fill in fills {
+                for &blends_first in orders {
+                    match build(part, found, items, patterns, blends_first, fill, flips)
+                        .and_then(|(p, added)| verify(part, &p).map(|()| (p, added)))
+                    {
+                        Ok(x) => return Ok(x),
+                        Err(e) => {
+                            first.get_or_insert(e);
+                        }
                     }
                 }
             }
@@ -1536,10 +1585,10 @@ pub fn propose(
             Ok(_) => good.push(g),
             Err(e) => {
                 // A two-distance chamfer may have its distances the other way round.
-                let flippable = g
-                    .checked_sub(found.groups.len())
-                    .and_then(|b| found.blends.get(b))
-                    .is_some_and(FoundBlend::can_flip);
+                let flippable = match found.item(g) {
+                    Some(Item::Blend(b)) => found.blends[b].can_flip(),
+                    _ => false,
+                };
                 let flipped: HashSet<usize> = [g].into();
                 if flippable && attempt(&[g], &flipped).is_ok() {
                     flips.insert(g);
@@ -1574,19 +1623,29 @@ fn build(
     items: &[usize],
     patterns: bool,
     blends_first: bool,
+    fill: bool,
     flips: &HashSet<usize>,
 ) -> Result<(PartDocument, Vec<String>), String> {
     let mut p = part.clone();
     let mut added = Vec::new();
-    let groups: Vec<usize> = items
-        .iter()
-        .copied()
-        .filter(|&i| i < found.groups.len())
-        .collect();
-    let blends: Vec<usize> = items
-        .iter()
-        .filter_map(|&i| i.checked_sub(found.groups.len()))
-        .collect();
+    let pick = |f: fn(Item) -> Option<usize>| -> Vec<usize> {
+        items
+            .iter()
+            .filter_map(|&i| found.item(i).and_then(f))
+            .collect()
+    };
+    let groups = pick(|x| match x {
+        Item::Group(g) => Some(g),
+        _ => None,
+    });
+    let blends = pick(|x| match x {
+        Item::Blend(b) => Some(b),
+        _ => None,
+    });
+    let shapes = pick(|x| match x {
+        Item::Shape(k) => Some(k),
+        _ => None,
+    });
     // Fill the holes in and take the blends back to their edges, body by body.
     let mut bodies: Vec<&str> = Vec::new();
     let mut faces: HashMap<&str, Vec<FaceRef>> = HashMap::new();
@@ -1613,12 +1672,30 @@ fn build(
             .or_default()
             .extend(bl.faces.iter().cloned());
     }
-    let title = match (groups.is_empty(), blends.is_empty()) {
-        (false, true) => "Recognized Holes",
-        (true, false) => "Recognized Blends",
+    if !fill {
+        for &k in &shapes {
+            let sh = found.shapes.get(k).ok_or("no such shape")?;
+            if !bodies.contains(&sh.body.as_str()) {
+                bodies.push(&sh.body);
+            }
+            faces
+                .entry(&sh.body)
+                .or_default()
+                .extend(sh.faces.iter().cloned());
+        }
+    }
+    let healed_shapes = !fill && !shapes.is_empty();
+    let title = match (groups.is_empty(), blends.is_empty(), healed_shapes) {
+        (false, true, false) => "Recognized Holes",
+        (true, false, false) => "Recognized Blends",
+        (true, true, true) => "Recognized Shapes",
         _ => "Recognized Features",
     };
+    let size = size_of(&part.body);
     for b in bodies {
+        if faces.get(b).is_none_or(Vec::is_empty) {
+            continue;
+        }
         let mut op = DeleteFaceOp::new();
         op.heal = true;
         op.faces = faces.remove(b).unwrap_or_default();
@@ -1643,11 +1720,50 @@ fn build(
         }
         added.push(id);
     }
+    // Pockets and bosses: taken off the base, then made again, a shape on the
+    // floor / top of another after it.
+    let mut renames: HashMap<String, String> = HashMap::new();
+    let mut todo: Vec<&FoundShape> = shapes.iter().map(|&k| &found.shapes[k]).collect();
+    while !todo.is_empty() {
+        let k = (0..todo.len())
+            .find(|&k| {
+                !todo
+                    .iter()
+                    .any(|o| o.end_face.as_deref() == Some(todo[k].sketch_face.as_str()))
+            })
+            .unwrap_or(0);
+        let s = todo.remove(k);
+        let face = renames
+            .get(&s.sketch_face)
+            .cloned()
+            .unwrap_or_else(|| s.sketch_face.clone());
+        let face = if fill {
+            let id = shapes::remove(&mut p, s, &face, 1e-6)?;
+            name_feature(&mut p, &id, "Recognized Shape Removal");
+            added.push(id.clone());
+            // The fill's cap may have taken the entry face's place.
+            if p.body
+                .faces()
+                .any(|(_, x)| x.name.as_deref() == Some(face.as_str()))
+            {
+                face
+            } else {
+                format!("{id}:Start")
+            }
+        } else {
+            face
+        };
+        let id = shapes::make(&mut p, s, &face, (size * 0.01).max(0.5), 1e-6)?;
+        if let Some(e) = &s.end_face {
+            renames.insert(e.clone(), format!("{id}:End"));
+        }
+        added.push(id);
+    }
     if blends_first {
         add_blends(&mut p, found, &blends, flips, &mut added)?;
-        add_holes(&mut p, found, &groups, patterns, &mut added)?;
+        add_holes(&mut p, found, &groups, patterns, &renames, &mut added)?;
     } else {
-        add_holes(&mut p, found, &groups, patterns, &mut added)?;
+        add_holes(&mut p, found, &groups, patterns, &renames, &mut added)?;
         add_blends(&mut p, found, &blends, flips, &mut added)?;
     }
     Ok((p, added))
@@ -1693,6 +1809,7 @@ fn add_holes(
     found: &Found,
     groups: &[usize],
     patterns: bool,
+    renames: &HashMap<String, String>,
     added: &mut Vec<String>,
 ) -> Result<(), String> {
     // Faces that go with the holes and blends: no reference may lean on them.
@@ -1701,6 +1818,7 @@ fn add_holes(
         .iter()
         .flat_map(|h| h.faces.iter())
         .chain(found.blends.iter().flat_map(|b| b.faces.iter()))
+        .chain(found.shapes.iter().flat_map(|s| s.faces.iter()))
         .map(|f| f.face.clone())
         .collect();
     // Cut them again.
@@ -1742,7 +1860,10 @@ fn add_holes(
             _ => (all(), None, None),
         };
         let (si, ids) = p
-            .create_hole_sketch(&first.entry.face, &centres)
+            .create_hole_sketch(
+                renames.get(&first.entry.face).unwrap_or(&first.entry.face),
+                &centres,
+            )
             .map_err(err)?;
         let mut def = HoleFeature::new(first.spec.clone());
         def.sketch = p.sketches[si].id.clone();
@@ -2057,9 +2178,28 @@ pub fn verify(original: &PartDocument, rebuilt: &PartDocument) -> Result<(), Str
     Ok(())
 }
 
+/// Renames feature `id` to `title` (numbered when taken).
+fn name_feature(p: &mut PartDocument, id: &str, title: &str) {
+    if let Some(k) = p.features.iter().position(|f| f.id() == id) {
+        let taken = |n: &str| p.features.iter().any(|f| f.name() == n);
+        let name = (1..)
+            .map(|i| match i {
+                1 => title.to_owned(),
+                _ => format!("{title} {i}"),
+            })
+            .find(|n| !taken(n))
+            .unwrap_or_default();
+        let _ = p.rename_feature(k, &name);
+    }
+}
+
 #[path = "recognize_blends.rs"]
 mod blends;
 pub use blends::{BlendShape, FoundBlend};
+
+#[path = "recognize_shapes.rs"]
+mod shapes;
+pub use shapes::{FoundShape, Seg, ShapeKind};
 
 #[cfg(test)]
 #[path = "recognize_tests.rs"]
