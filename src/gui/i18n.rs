@@ -74,8 +74,8 @@ const TABLE: &[(&str, &str)] = &[
         "Отворите се търсят винаги (spec 7.7b, етап 1)",
     ),
     (
-        "Rounds of one radius and chamfers between planar faces (spec 7.7b stage 2)",
-        "Закръгления с един радиус и фаски между равнинни стени (spec 7.7b, етап 2)",
+        "Rounds of one radius and chamfers of straight and circular edges (spec 7.7b stage 2)",
+        "Закръгления с един радиус и фаски на прави и кръгови ръбове (spec 7.7b, етап 2)",
     ),
     ("Equal holes", "Еднакви отвори"),
     (
@@ -139,12 +139,12 @@ const TABLE: &[(&str, &str)] = &[
         "Джобове, канали, стъпала и издатини с прави стени (spec 7.7b, етап 3)",
     ),
     (
-        "What is left as a sketch + Extrude or Revolve about an origin axis, instead of the import (spec 7.7b stage 4)",
-        "Остатъкът като скица + Extrude или Revolve около ос на началото, вместо импорта (spec 7.7b, етап 4)",
+        "What is left as a sketch + Extrude or Revolve, instead of the import (spec 7.7b stage 4)",
+        "Остатъкът като скица + Extrude или Revolve, вместо импорта (spec 7.7b, етап 4)",
     ),
     (
-        "the base is neither a prism along an origin axis nor turned about one (not recognised yet)",
-        "основата не е призма по ос на началото, нито е завъртяна около такава (още не се разпознава)",
+        "the base is neither a prism nor a body of revolution (not recognised yet)",
+        "основата не е нито призма, нито ротационно тяло (още не се разпознава)",
     ),
     (
         "it runs out over a curved face (not recognised yet)",

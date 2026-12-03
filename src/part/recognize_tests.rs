@@ -1346,12 +1346,359 @@ fn a_turned_shaft_becomes_a_revolve() {
     let q = imported(&shaft());
     let (found, prop) = with_base(&q);
     let b = found.base.as_ref().unwrap();
-    assert_eq!((b.kind, b.axis), (BaseKind::Revolve, 2));
+    assert_eq!(
+        (b.kind, b.axis.is_origin_axis(1e-6)),
+        (BaseKind::Revolve, Some(2))
+    );
     assert_eq!(b.label, "Base: Revolve Ø40 × 60 about Z");
     assert!(matches!(prop.part.features[0], Feature::Revolve(_)));
     // The section: 7 lines of the outline and one on the axis.
     let sk = &prop.part.sketches[0].sketch;
     assert_eq!(sk.entities().count(), 8);
+}
+
+/// An L outline on `placement`, extruded 15.
+fn l_block(placement: SketchPlacement, p: &mut PartDocument) {
+    let i = p.create_sketch(placement, &opts()).unwrap();
+    let sk = &mut p.sketches[i].sketch;
+    let pts: Vec<_> = [
+        (0.0, 0.0),
+        (30.0, 0.0),
+        (30.0, 8.0),
+        (10.0, 8.0),
+        (10.0, 20.0),
+        (0.0, 20.0),
+    ]
+    .iter()
+    .map(|&(x, y)| sk.add_point(Point2::new(x + 3.0, y + 4.0)))
+    .collect();
+    for k in 0..pts.len() {
+        sk.add_line_between(pts[k], pts[(k + 1) % pts.len()])
+            .unwrap();
+    }
+    let r = sk.regions();
+    p.add_extrude(
+        i,
+        ExtrudeFeature::new(vec![ProfileRef::of(&r[0], r[0].interior_point())], 15.0),
+    )
+    .unwrap();
+    assert!(p.feature_health.is_empty(), "{:?}", p.feature_health);
+}
+
+#[test]
+fn a_prism_along_a_slanted_direction() {
+    use crate::part::work::{WorkFeature, WorkPlaneDef};
+    let mut p = PartDocument::default();
+    let (c, s) = (0.5_f64.cos(), 0.5_f64.sin());
+    let w = p
+        .add_work(WorkFeature::new(WorkDef::Plane(WorkPlaneDef::Fixed {
+            origin: [12.0, -7.0, 9.0],
+            normal: [0.0, -s, c],
+            x_axis: [1.0, 0.0, 0.0],
+        })))
+        .unwrap();
+    l_block(
+        SketchPlacement {
+            plane: crate::part::placement::PlaneRef::Work(w),
+            ..Default::default()
+        },
+        &mut p,
+    );
+    let q = imported(&p);
+    let found = find(&q, Standards::global());
+    let b = found.base.as_ref().expect("a base");
+    assert_eq!(b.kind, BaseKind::Extrude);
+    // Its step is a stage 3 item; what is left reads as a block.
+    assert!(b.label.starts_with("Base: Extrude"), "{}", b.label);
+    let i = (0..found.items())
+        .find(|&i| found.item(i) == Some(Item::Base))
+        .unwrap();
+    let prop = propose(&q, &found, &[i], true).unwrap();
+    assert!(prop.dropped.is_empty(), "{:?}", prop.dropped);
+    assert!(import_ids(&prop.part).is_empty());
+    fully_dimensioned(&prop.part);
+    let works: Vec<_> = prop
+        .part
+        .features
+        .iter()
+        .filter_map(|f| match f {
+            Feature::Work(w) => Some(w),
+            _ => None,
+        })
+        .collect();
+    assert!(works.len() == 1 && !works[0].visible);
+    assert!(near(extrudes(&prop.part)[0].distance, 15.0));
+}
+
+#[test]
+fn a_shaft_turned_about_an_axis_off_the_origin() {
+    use crate::part::revolve::{AxisRef, RevolveFeature};
+    use crate::part::work::{WorkFeature, WorkPlaneDef};
+    // A turned section in a plane through an axis along (0, 1, 1) / √2
+    // through (40, 10, 0).
+    let a = Vector3::new(0.0, 1.0, 1.0).normalize();
+    let o = Point3::new(40.0, 10.0, 0.0);
+    let u = Vector3::x();
+    let n = u.cross(&a);
+    let mut p = PartDocument::default();
+    let ax = p
+        .add_work(WorkFeature::new(WorkDef::Axis(WorkAxisDef::Fixed {
+            origin: [o.x, o.y, o.z],
+            dir: [a.x, a.y, a.z],
+        })))
+        .unwrap();
+    let w = p
+        .add_work(WorkFeature::new(WorkDef::Plane(WorkPlaneDef::Fixed {
+            origin: [o.x, o.y, o.z],
+            normal: [n.x, n.y, n.z],
+            x_axis: [u.x, u.y, u.z],
+        })))
+        .unwrap();
+    let i = p
+        .create_sketch(
+            SketchPlacement {
+                plane: crate::part::placement::PlaneRef::Work(w),
+                ..Default::default()
+            },
+            &opts(),
+        )
+        .unwrap();
+    let sk = &mut p.sketches[i].sketch;
+    let pts: Vec<_> = [
+        (0.0, 0.0),
+        (18.0, 0.0),
+        (20.0, 2.0),
+        (20.0, 30.0),
+        (12.0, 30.0),
+        (12.0, 58.0),
+        (10.0, 60.0),
+        (0.0, 60.0),
+    ]
+    .iter()
+    .map(|&(x, y)| sk.add_point(Point2::new(x, y)))
+    .collect();
+    for k in 0..pts.len() {
+        sk.add_line_between(pts[k], pts[(k + 1) % pts.len()])
+            .unwrap();
+    }
+    let r = sk.regions();
+    p.add_revolve(
+        i,
+        RevolveFeature::new(
+            vec![ProfileRef::of(&r[0], r[0].interior_point())],
+            AxisRef::Work(ax),
+        ),
+    )
+    .unwrap();
+    assert!(p.feature_health.is_empty(), "{:?}", p.feature_health);
+    let q = imported(&p);
+    let (found, prop) = with_base(&q);
+    let b = found.base.as_ref().unwrap();
+    assert_eq!(b.kind, BaseKind::Revolve);
+    // The sketch's origin is the part origin's foot on the plane, so the
+    // section lies 20 to 40 from the axis: a tube.
+    assert_eq!(b.label, "Base: Revolve Ø80 × 60 about its own axis");
+    assert!(b.axis.a.cross(&a).norm() < 1e-6);
+    assert!(
+        prop.part
+            .features
+            .iter()
+            .any(|f| matches!(f, Feature::Revolve(_)))
+    );
+    let hidden = prop
+        .part
+        .features
+        .iter()
+        .filter(|f| matches!(f, Feature::Work(w) if !w.visible))
+        .count();
+    assert_eq!(hidden, 2);
+}
+
+#[test]
+fn dimension_values_are_rounded_within_the_geometry() {
+    use super::shapes::rounded;
+    assert_eq!(rounded(59.99999), 60.0);
+    assert_eq!(rounded(12.500004), 12.5);
+    assert_eq!(rounded(-7.250001), -7.25);
+    let v = 8.0_f64.sqrt();
+    assert_eq!(rounded(v), v);
+    assert_eq!(rounded(0.1 + 0.2), 0.3);
+}
+
+/// The name of the planar face of `p` through `at` (within its box).
+fn plane_at(p: &PartDocument, at: [Real; 3]) -> String {
+    let q = Point3::new(at[0], at[1], at[2]);
+    p.body
+        .faces()
+        .find_map(|(f, x)| {
+            let pl = p.body.face_plane(f)?;
+            let m = x.mesh.as_ref()?;
+            let (mut lo, mut hi) = (q.coords, q.coords);
+            for v in &m.positions {
+                lo = lo.inf(&v.coords);
+                hi = hi.sup(&v.coords);
+            }
+            let inside = (0..3).all(|k| m.positions.iter().any(|v| v[k] <= q[k] + 1e-6))
+                && (0..3).all(|k| m.positions.iter().any(|v| v[k] >= q[k] - 1e-6));
+            ((q - pl.origin).dot(&pl.normal).abs() < 1e-6 && inside && lo != hi)
+                .then(|| x.name.clone())
+                .flatten()
+        })
+        .unwrap_or_else(|| panic!("no face at {at:?}"))
+}
+
+/// A plate with a pocket 40 × 30, 8 deep, its corners rounded R5 and its
+/// floor's edges R2 (`entry`: the rim rounded R1 too).
+fn rounded_pocket(entry: bool) -> PartDocument {
+    use crate::part::blend::{BlendFeature, EdgeRef};
+    use crate::part::{Extent, Operation};
+    let mut p = plate(80.0, 60.0, 20.0);
+    sketched(
+        &mut p,
+        "Extrusion1:End",
+        20.0,
+        |sk, at| rect_on(sk, at, 20.0, 15.0, 60.0, 45.0),
+        (30.0, 30.0),
+        (Operation::Cut, Extent::Distance, 8.0),
+    );
+    let e = |a: [Real; 3], b: [Real; 3], hint: [Real; 3]| EdgeRef {
+        faces: [plane_at(&p, a), plane_at(&p, b)],
+        hint,
+    };
+    let corners = vec![
+        e([20.0, 30.0, 16.0], [40.0, 15.0, 16.0], [20.0, 15.0, 16.0]),
+        e([60.0, 30.0, 16.0], [40.0, 15.0, 16.0], [60.0, 15.0, 16.0]),
+        e([60.0, 30.0, 16.0], [40.0, 45.0, 16.0], [60.0, 45.0, 16.0]),
+        e([20.0, 30.0, 16.0], [40.0, 45.0, 16.0], [20.0, 45.0, 16.0]),
+    ];
+    blended(&mut p, BlendFeature::fillet(corners, 5.0));
+    let floor = plane_at(&p, [40.0, 30.0, 12.0]);
+    let f = |w: [Real; 3], hint: [Real; 3]| EdgeRef {
+        faces: [floor.clone(), plane_at(&p, w)],
+        hint,
+    };
+    let floors = vec![
+        f([20.0, 30.0, 16.0], [20.0, 30.0, 12.0]),
+        f([60.0, 30.0, 16.0], [60.0, 30.0, 12.0]),
+        f([40.0, 15.0, 16.0], [40.0, 15.0, 12.0]),
+        f([40.0, 45.0, 16.0], [40.0, 45.0, 12.0]),
+    ];
+    blended(&mut p, BlendFeature::fillet(floors, 2.0));
+    if entry {
+        let top = plane_at(&p, [5.0, 5.0, 20.0]);
+        let t = |w: [Real; 3], hint: [Real; 3]| EdgeRef {
+            faces: [top.clone(), plane_at(&p, w)],
+            hint,
+        };
+        let mut rims = vec![
+            t([20.0, 30.0, 16.0], [20.0, 30.0, 20.0]),
+            t([60.0, 30.0, 16.0], [60.0, 30.0, 20.0]),
+            t([40.0, 15.0, 16.0], [40.0, 15.0, 20.0]),
+            t([40.0, 45.0, 16.0], [40.0, 45.0, 20.0]),
+        ];
+        // Round the corners too (one tangent chain all round).
+        let h = 5.0 - 5.0 * std::f64::consts::FRAC_1_SQRT_2;
+        for (x, y, sx, sy) in [
+            (20.0, 15.0, 1.0, 1.0),
+            (60.0, 15.0, -1.0, 1.0),
+            (60.0, 45.0, -1.0, -1.0),
+            (20.0, 45.0, 1.0, -1.0),
+        ] {
+            let at = Point3::new(x + sx * h, y + sy * h, 20.0);
+            let cyl = p
+                .body
+                .faces()
+                .filter(|(f, _)| {
+                    matches!(
+                        surface_of(&p.body, *f),
+                        Some(crate::kernel::Surface::Cylinder(_))
+                    )
+                })
+                .min_by(|a, b| {
+                    let d = |x: &crate::kernel::Face| {
+                        x.mesh.as_ref().map_or(Real::INFINITY, |m| {
+                            m.positions
+                                .iter()
+                                .map(|q| (q - at).norm())
+                                .fold(Real::INFINITY, Real::min)
+                        })
+                    };
+                    d(a.1).total_cmp(&d(b.1))
+                })
+                .and_then(|(_, x)| x.name.clone())
+                .unwrap();
+            rims.push(EdgeRef {
+                faces: [top.clone(), cyl],
+                hint: [at.x, at.y, at.z],
+            });
+        }
+        blended(&mut p, BlendFeature::fillet(rims, 1.0));
+    }
+    p
+}
+
+#[test]
+fn a_pocket_with_rounded_floor_edges() {
+    for entry in [false, true] {
+        let q = imported(&rounded_pocket(entry));
+        let found = find(&q, Standards::global());
+        assert_eq!(found.shapes.len(), 1, "{entry}: {:?}", found.left);
+        assert_eq!(found.shapes[0].label(), "Pocket 40 × 30, 8 deep", "{entry}");
+        // The four corners, the floor's chain (and the rim's).
+        let radii: Vec<String> = found.blends.iter().map(|b| b.label()).collect();
+        assert_eq!(radii.len(), 5 + usize::from(entry), "{radii:?}");
+        assert!(radii.contains(&"Fillet R2, 4 edges (inner)".to_owned()));
+        let all = but_base(&found);
+        let prop = propose(&q, &found, &all, true).unwrap();
+        assert!(prop.dropped.is_empty(), "{entry}: {:?}", prop.dropped);
+        assert!(verify(&q, &prop.part).is_ok());
+        fully_dimensioned(&prop.part);
+    }
+}
+
+#[test]
+fn a_chamfered_rim_of_a_cylinder() {
+    use crate::part::blend::{BlendFeature, EdgeRef};
+    let mut p = PartDocument::default();
+    let i = p
+        .create_sketch(SketchPlacement::on_origin_plane(OriginPlane::XY), &opts())
+        .unwrap();
+    let sk = &mut p.sketches[i].sketch;
+    sk.add_circle(Point2::new(0.0, 0.0), 15.0).unwrap();
+    let r = sk.regions();
+    p.add_extrude(
+        i,
+        ExtrudeFeature::new(vec![ProfileRef::of(&r[0], r[0].interior_point())], 30.0),
+    )
+    .unwrap();
+    let side = p
+        .body
+        .faces()
+        .find_map(|(f, x)| {
+            matches!(
+                surface_of(&p.body, f),
+                Some(crate::kernel::Surface::Cylinder(_))
+            )
+            .then(|| x.name.clone())
+            .flatten()
+        })
+        .unwrap();
+    let top = plane_at(&p, [0.0, 0.0, 30.0]);
+    blended(
+        &mut p,
+        BlendFeature::chamfer(
+            vec![EdgeRef {
+                faces: [top, side],
+                hint: [15.0, 0.0, 30.0],
+            }],
+            2.0,
+        ),
+    );
+    let q = imported(&p);
+    let found = find(&q, Standards::global());
+    assert_eq!(found.blends.len(), 1, "{:?}", found.left);
+    assert_eq!(found.blends[0].label(), "Chamfer 2, 1 edge (outer)");
+    recognise_all(&q, true);
 }
 
 #[test]

@@ -2,20 +2,23 @@
 //! (`docs/spec/7.7b-feature-recognition.md`, stage 4).
 //!
 //! What is left once the holes, blends, pockets and bosses are peeled off
-//! (the body after the Delete Face) is read in two ways, each about an
-//! origin axis:
+//! (the body after the Delete Face) is read in two ways:
 //!
-//! - a **prism** along the axis: every face either a wall along it (planes
-//!   and cylinders parallel to it) or one of two planar caps square to it at
-//!   the body's two ends; it becomes a sketch of the cap's outline on the
-//!   origin plane square to the axis (or a work plane offset from it, when
-//!   the body does not reach that plane) and an Extrude;
-//! - a **body of revolution** about the axis: every edge a circle about it
-//!   (or a seam in a plane through it) and every face's section a straight
-//!   line or an arc between its two rims (read from its display triangles,
-//!   so a cone or a torus the kernel gave without its analytic surface is
-//!   still recognised); the sections, closed along the axis, become a sketch
-//!   on an origin plane through the axis and a full Revolve.
+//! - a **prism** along a direction (the origin axes first, then the normals
+//!   of its planar faces and the axes of its cylinders): every face either a
+//!   wall along it (planes and cylinders parallel to it) or one of two planar
+//!   caps square to it at the body's two ends; it becomes a sketch of the
+//!   cap's outline and an Extrude: on the origin plane square to an origin
+//!   axis (or a work plane offset from it, when the body does not reach that
+//!   plane), else on a hidden work plane on the low cap;
+//! - a **body of revolution** about an axis (the origin axes, then the axes
+//!   of its circular edges): every edge a circle about it (or a seam in a
+//!   plane through it) and every face's section a straight line or an arc
+//!   between its two rims (read from its display triangles, so a cone or a
+//!   torus the kernel gave without its analytic surface is still
+//!   recognised); the sections, closed along the axis, become a sketch on an
+//!   origin plane through an origin axis, else on a hidden work plane
+//!   through a hidden work axis, and a full Revolve.
 //!
 //! The sketch is dimensioned from the part origin ([`super::shapes::dimension`]).
 //! The new base must be the peeled body (the same check as every other
@@ -30,13 +33,60 @@ use crate::part::revolve::{AxisRef, RevolveFeature};
 use crate::part::work::WorkPlaneDef;
 use crate::part::{ExtentDirection, ExtrudeFeature, SketchPlacement};
 
+/// Where a meridian's `(r, z)` lies in space.
+type ToWorld = Box<dyn Fn(Real, Real) -> Point3>;
+
 /// What the base becomes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BaseKind {
-    /// A sketch + Extrude along an origin axis.
+    /// A sketch + Extrude along a direction.
     Extrude,
-    /// A sketch + Revolve about an origin axis.
+    /// A sketch + Revolve about an axis.
     Revolve,
+}
+
+/// A line: the point of it nearest the part origin and a unit direction
+/// (its first non-zero component positive).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Line3 {
+    /// The point nearest the origin.
+    pub o: Point3,
+    /// Unit direction.
+    pub a: Vector3,
+}
+
+impl Line3 {
+    fn new(p: Point3, d: Vector3) -> Option<Self> {
+        let mut a = d.try_normalize(1e-12)?;
+        if let Some(k) = (0..3).find(|&k| a[k].abs() > 1e-9)
+            && a[k] < 0.0
+        {
+            a = -a;
+        }
+        let o = p - a * p.coords.dot(&a);
+        Some(Self { o, a })
+    }
+
+    /// The origin axis it is along (0 = X, 1 = Y, 2 = Z), if any.
+    pub fn origin_axis(&self) -> Option<usize> {
+        (0..3).find(|&k| self.a[k] > 1.0 - 1e-9)
+    }
+
+    /// An origin axis itself (through the origin).
+    pub fn is_origin_axis(&self, tol: Real) -> Option<usize> {
+        self.origin_axis().filter(|_| self.o.coords.norm() < tol)
+    }
+
+    fn same(&self, other: &Line3, tol: Real) -> bool {
+        self.a.cross(&other.a).norm() < 1e-9 && (self.o - other.o).norm() < tol
+    }
+
+    /// `(r, z)` of `p` about the line.
+    fn rz(&self, p: &Point3) -> (Real, Real) {
+        let v = p - self.o;
+        let z = v.dot(&self.a);
+        ((v - self.a * z).norm(), z)
+    }
 }
 
 /// The base of the part's one imported body.
@@ -51,13 +101,65 @@ pub struct FoundBase {
     /// How it is read on the original body (the proposal reads it again on
     /// the peeled body).
     pub kind: BaseKind,
-    /// The origin axis (0 = X, 1 = Y, 2 = Z).
-    pub axis: usize,
+    /// The direction of the prism / the axis of revolution.
+    pub axis: Line3,
     /// Its text: `Base: Extrude 80 × 60 along Z, 20 long`.
     pub label: String,
 }
 
 const AXES: [&str; 3] = ["X", "Y", "Z"];
+
+fn axis_name(l: &Line3, tol: Real) -> String {
+    match l.is_origin_axis(tol) {
+        Some(k) => AXES[k].to_owned(),
+        None => "its own axis".to_owned(),
+    }
+}
+
+/// The directions a prism may run along: the origin axes, then the normals
+/// of planar faces and the axes of cylinders among `faces`.
+fn directions(ctx: &Ctx, faces: &[FaceId]) -> Vec<Line3> {
+    let mut v: Vec<Line3> = [2, 1, 0]
+        .iter()
+        .filter_map(|&k| Line3::new(Point3::origin(), Vector3::ith(k, 1.0)))
+        .collect();
+    for &f in faces {
+        let d = match surface_of(ctx.body, f) {
+            Some(Surface::Cylinder(c)) => Some(c.axis.into_inner()),
+            _ => ctx.flat(f).map(|pl| pl.normal.into_inner()),
+        };
+        if let Some(l) = d.and_then(|d| Line3::new(Point3::origin(), d))
+            && !v.iter().any(|x| x.a.cross(&l.a).norm() < 1e-9)
+        {
+            v.push(l);
+        }
+    }
+    v
+}
+
+/// The axes a turned body may have: the origin axes, then the axes of the
+/// circular edges of `faces`.
+fn axes_of(ctx: &Ctx, faces: &[FaceId]) -> Vec<Line3> {
+    let tol = (ctx.tol * 10.0).max(1e-4);
+    let mut v: Vec<Line3> = [2, 1, 0]
+        .iter()
+        .filter_map(|&k| Line3::new(Point3::origin(), Vector3::ith(k, 1.0)))
+        .collect();
+    for &f in faces {
+        for e in face_edges(ctx.body, f) {
+            let Some(Curve::Circle(c)) = ctx.body.edge(e).and_then(|x| ctx.body.curve(x.curve))
+            else {
+                continue;
+            };
+            if let Some(l) = Line3::new(c.center, c.normal.into_inner())
+                && !v.iter().any(|x| x.same(&l, tol))
+            {
+                v.push(l);
+            }
+        }
+    }
+    v
+}
 
 /// Finds the base of a part made of one Import of one solid, from its faces
 /// no item in `found` takes; else a reason in `found.left`.
@@ -104,113 +206,160 @@ pub(super) fn find_base(part: &PartDocument, ctx: &Ctx, found: &mut Found) {
         .iter()
         .filter_map(|&f| face_ref(ctx.body, f))
         .collect();
-    let (lo, hi) = bounds(ctx.body, &faces);
-    let size = hi - lo;
-    for k in [2, 1, 0] {
-        if prism_faces(ctx, &faces, k).is_ok() {
-            let (a, b) = across(&size, k);
+    let tol = ctx.tol * 10.0;
+    for l in directions(ctx, &faces) {
+        if let Ok((_, h0, h1)) = prism_faces(ctx, &faces, &l.a) {
+            let u = super::perpendicular(&l.a);
+            let w = l.a.cross(&u);
+            let (a, b) = (spread(ctx.body, &faces, &u), spread(ctx.body, &faces, &w));
             found.base = Some(FoundBase {
                 body,
                 import: import.clone(),
                 faces: refs,
                 kind: BaseKind::Extrude,
-                axis: k,
                 label: format!(
                     "Base: Extrude {} × {} along {}, {} long",
-                    num(a),
-                    num(b),
-                    AXES[k],
-                    num(size[k])
+                    num(a.max(b)),
+                    num(a.min(b)),
+                    axis_name(&l, tol),
+                    num(h1 - h0)
                 ),
+                axis: l,
             });
             return;
         }
     }
-    for k in [2, 1, 0] {
-        if turned_faces(ctx, &faces, k) {
-            let r = faces
+    for l in axes_of(ctx, &faces) {
+        if turned_faces(ctx, &faces, &l) {
+            let mut refs = refs;
+            release_turned(ctx, &l, found, &mut refs);
+            let pts: Vec<(Real, Real)> = faces
                 .iter()
                 .filter_map(|&f| ctx.body.face(f)?.mesh.as_ref())
                 .flat_map(|m| m.positions.iter())
-                .map(|p| rz(p, k).0)
-                .fold(0.0, Real::max);
+                .map(|p| l.rz(p))
+                .collect();
+            let r = pts.iter().map(|x| x.0).fold(0.0, Real::max);
+            let (z0, z1) = min_max(&pts.iter().map(|x| x.1).collect::<Vec<_>>());
             found.base = Some(FoundBase {
                 body,
                 import: import.clone(),
                 faces: refs,
                 kind: BaseKind::Revolve,
-                axis: k,
                 label: format!(
                     "Base: Revolve Ø{} × {} about {}",
                     num(2.0 * r),
-                    num(size[k]),
-                    AXES[k]
+                    num(z1 - z0),
+                    axis_name(&l, tol)
                 ),
+                axis: l,
             });
             return;
         }
     }
     found.left.push(LeftAlone {
         faces: refs,
-        at: Point3::from((lo + hi) / 2.0),
-        reason: "the base is neither a prism along an origin axis nor turned about one (not recognised yet)"
-            .into(),
+        at: middle(ctx.body, &faces),
+        reason: "the base is neither a prism nor a body of revolution (not recognised yet)".into(),
     });
 }
 
-/// The two sizes across axis `k`, the longer first.
-fn across(size: &Vector3, k: usize) -> (Real, Real) {
-    let v: Vec<Real> = (0..3).filter(|&j| j != k).map(|j| size[j]).collect();
-    (v[0].max(v[1]), v[0].min(v[1]))
-}
-
-/// The box of the faces' display triangles.
-fn bounds(body: &BRep, faces: &[FaceId]) -> (Vector3, Vector3) {
-    let mut lo = Vector3::repeat(Real::INFINITY);
-    let mut hi = Vector3::repeat(Real::NEG_INFINITY);
-    for &f in faces {
-        if let Some(m) = body.face(f).and_then(|x| x.mesh.as_ref()) {
-            for p in &m.positions {
-                lo = lo.inf(&p.coords);
-                hi = hi.sup(&p.coords);
-            }
+/// Rounds and chamfers turned about the base's axis go into its section
+/// (the kernel's Delete Face cannot take a cone off a turned body), and so
+/// do shapes that border them (read only once they were taken off).
+fn release_turned(ctx: &Ctx, l: &Line3, found: &mut Found, refs: &mut Vec<FaceRef>) {
+    let by_name: HashMap<&str, FaceId> = ctx
+        .solid_of
+        .keys()
+        .filter_map(|&f| Some((ctx.body.face(f)?.name.as_deref()?, f)))
+        .collect();
+    let ids = |faces: &[FaceRef]| -> Vec<FaceId> {
+        faces
+            .iter()
+            .filter_map(|r| by_name.get(r.face.as_str()).copied())
+            .collect()
+    };
+    let mut freed: Vec<FaceId> = Vec::new();
+    let blends = std::mem::take(&mut found.blends);
+    for b in blends {
+        let f = ids(&b.faces);
+        if f.len() == b.faces.len() && turned_faces(ctx, &f, l) {
+            refs.extend(b.faces.iter().cloned());
+            freed.extend(f);
+        } else {
+            found.blends.push(b);
         }
     }
-    (lo, hi)
+    if freed.is_empty() {
+        return;
+    }
+    let shapes = std::mem::take(&mut found.shapes);
+    for s in shapes {
+        let f = ids(&s.faces);
+        let borders = f
+            .iter()
+            .any(|&g| ctx.neighbours(g).iter().any(|h| freed.contains(h)));
+        if borders && turned_faces(ctx, &f, l) {
+            refs.extend(s.faces.iter().cloned());
+        } else {
+            found.shapes.push(s);
+        }
+    }
 }
 
-/// `(r, z)` of `p` about origin axis `k`.
-fn rz(p: &Point3, k: usize) -> (Real, Real) {
-    let z = p[k];
-    let r = (0..3)
-        .filter(|&j| j != k)
-        .map(|j| p[j] * p[j])
-        .sum::<Real>()
-        .sqrt();
-    (r, z)
+/// The middle of the faces' display triangles' box.
+fn middle(body: &BRep, faces: &[FaceId]) -> Point3 {
+    let mut lo = Vector3::repeat(Real::INFINITY);
+    let mut hi = Vector3::repeat(Real::NEG_INFINITY);
+    for m in faces.iter().filter_map(|&f| body.face(f)?.mesh.as_ref()) {
+        for p in &m.positions {
+            lo = lo.inf(&p.coords);
+            hi = hi.sup(&p.coords);
+        }
+    }
+    Point3::from((lo + hi) / 2.0)
 }
 
-/// The caps of a prism along origin axis `k` made of `faces`: the planar
-/// face at the low end and the one at the high end (heights along the axis).
-fn prism_faces(ctx: &Ctx, faces: &[FaceId], k: usize) -> Result<(FaceId, Real, Real), String> {
-    let n = Vector3::ith(k, 1.0);
-    let (lo, hi) = bounds(ctx.body, faces);
-    let (h0, h1) = (lo[k], hi[k]);
+/// The extent of the faces' display triangles along `d`.
+fn spread(body: &BRep, faces: &[FaceId], d: &Vector3) -> Real {
+    let h: Vec<Real> = faces
+        .iter()
+        .filter_map(|&f| body.face(f)?.mesh.as_ref())
+        .flat_map(|m| m.positions.iter())
+        .map(|p| p.coords.dot(d))
+        .collect();
+    let (a, b) = min_max(&h);
+    b - a
+}
+
+/// The caps of a prism along unit `n` made of `faces`: the planar face at
+/// the low end and the heights of the two ends along `n`.
+fn prism_faces(ctx: &Ctx, faces: &[FaceId], n: &Vector3) -> Result<(FaceId, Real, Real), String> {
+    let h: Vec<Real> = faces
+        .iter()
+        .filter_map(|&f| ctx.body.face(f)?.mesh.as_ref())
+        .flat_map(|m| m.positions.iter())
+        .map(|p| p.coords.dot(n))
+        .collect();
+    if h.is_empty() {
+        return Err("it has no triangles".into());
+    }
+    let (h0, h1) = min_max(&h);
     let t = ctx.tol * 10.0;
     let mut low = Vec::new();
     let mut high = Vec::new();
     for &f in faces {
-        if ctx.along(f, &n) {
+        if ctx.along(f, n) {
             continue;
         }
         let pl = ctx
             .flat(f)
-            .filter(|pl| pl.normal.dot(&n).abs() > 1.0 - 1e-9)
+            .filter(|pl| pl.normal.dot(n).abs() > 1.0 - 1e-9)
             .ok_or("a face is neither a wall nor an end")?;
-        let h = pl.origin.coords.dot(&n);
-        if (h - h0).abs() < t && pl.normal.dot(&n) < 0.0 {
+        let hh = pl.origin.coords.dot(n);
+        if (hh - h0).abs() < t && pl.normal.dot(n) < 0.0 {
             low.push(f);
-        } else if (h - h1).abs() < t && pl.normal.dot(&n) > 0.0 {
+        } else if (hh - h1).abs() < t && pl.normal.dot(n) > 0.0 {
             high.push(f);
         } else {
             return Err("an end lies between the body's ends".into());
@@ -222,20 +371,20 @@ fn prism_faces(ctx: &Ctx, faces: &[FaceId], k: usize) -> Result<(FaceId, Real, R
     }
 }
 
-/// Whether every one of `faces` is turned about origin axis `k`: its
-/// triangles' `(r, z)` on one line or one circle.
-fn turned_faces(ctx: &Ctx, faces: &[FaceId], k: usize) -> bool {
+/// Whether every one of `faces` is turned about `l`: its triangles'
+/// `(r, z)` on one line or one circle.
+fn turned_faces(ctx: &Ctx, faces: &[FaceId], l: &Line3) -> bool {
     let tol = (ctx.tol * 10.0).max(1e-4);
     faces.iter().all(|&f| {
-        let pts = section_points(ctx.body, f, k);
+        let pts = section_points(ctx.body, f, l);
         !pts.is_empty() && section_curve(&pts, None, tol).is_some()
     })
 }
 
-fn section_points(body: &BRep, f: FaceId, k: usize) -> Vec<(Real, Real)> {
+fn section_points(body: &BRep, f: FaceId, l: &Line3) -> Vec<(Real, Real)> {
     body.face(f)
         .and_then(|x| x.mesh.as_ref())
-        .map(|m| m.positions.iter().map(|p| rz(p, k)).collect())
+        .map(|m| m.positions.iter().map(|p| l.rz(p)).collect())
         .unwrap_or_default()
 }
 
@@ -300,11 +449,11 @@ fn section_curve(
         .then_some(Some(((ux, uy), m)))
 }
 
-/// The meridian of a body turned about origin axis `k`: one closed loop (or
-/// more) of pieces in `(r, z)`, closed along the axis.
-fn meridian(ctx: &Ctx, k: usize) -> Result<Vec<Vec<Piece2>>, String> {
+/// The meridian of a body turned about `l`: one closed loop (or more) of
+/// pieces in `(r, z)`, closed along the axis.
+fn meridian(ctx: &Ctx, l: &Line3) -> Result<Vec<Vec<Piece2>>, String> {
     let body = ctx.body;
-    let a = Vector3::ith(k, 1.0);
+    let a = l.a;
     let tol = (ctx.tol * 10.0).max(1e-4);
     let mut pieces: Vec<Piece2> = Vec::new();
     for &f in ctx.solid_of.keys() {
@@ -313,11 +462,11 @@ fn meridian(ctx: &Ctx, k: usize) -> Result<Vec<Vec<Piece2>>, String> {
             let edge = body.edge(e).ok_or("an edge is missing")?;
             match body.curve(edge.curve).ok_or("a curve is missing")? {
                 Curve::Circle(c) => {
-                    let off = c.center.coords - a * c.center.coords.dot(&a);
-                    if c.normal.cross(&a).norm() > 1e-6 || off.norm() > tol {
+                    let (off, z) = l.rz(&c.center);
+                    if c.normal.cross(&a).norm() > 1e-6 || off > tol {
                         return Err("an edge is not round about the axis".into());
                     }
-                    let q = (c.radius, c.center.coords.dot(&a));
+                    let q = (c.radius, z);
                     if !rims.iter().any(|x| d2(*x, q) < tol) {
                         rims.push(q);
                     }
@@ -328,7 +477,7 @@ fn meridian(ctx: &Ctx, k: usize) -> Result<Vec<Vec<Piece2>>, String> {
                     else {
                         continue;
                     };
-                    let nrm = (p.point.coords).cross(&(q.point.coords - p.point.coords));
+                    let nrm = (p.point - l.o).cross(&(q.point - p.point));
                     if nrm.norm() > tol && nrm.normalize().dot(&a).abs() > 1e-6 {
                         return Err("an edge is not round about the axis".into());
                     }
@@ -336,7 +485,7 @@ fn meridian(ctx: &Ctx, k: usize) -> Result<Vec<Vec<Piece2>>, String> {
                 _ => return Err("an edge is not round about the axis".into()),
             }
         }
-        let pts = section_points(body, f, k);
+        let pts = section_points(body, f, l);
         let ends = match rims.as_slice() {
             [p, q] => (*p, *q),
             [p] => {
@@ -452,119 +601,228 @@ fn make_base(
         .map_err(err)?;
     let mut added = Vec::new();
     // Read again: the items left in the body may change what it is.
-    let (kind, axis) = std::iter::once(base.axis)
-        .chain([2, 1, 0])
-        .find_map(|k| prism_faces(&ctx, &faces, k).is_ok().then_some((BaseKind::Extrude, k)))
-        .or_else(|| {
-            std::iter::once(base.axis)
-                .chain([2, 1, 0])
-                .find_map(|k| meridian(&ctx, k).is_ok().then_some((BaseKind::Revolve, k)))
-        })
-        .ok_or("the base is neither a prism along an origin axis nor turned about one (not recognised yet)")?;
-    match kind {
-        BaseKind::Extrude => {
-            let (cap, h0, h1) = prism_faces(&ctx, &faces, axis)?;
-            let face = peeled.body.face(cap).ok_or("its end is missing")?;
-            let mut loops = Vec::new();
-            for l in std::iter::once(&face.outer).chain(face.inner.iter()) {
-                loops.push(ctx.segments(cap, l, &[])?);
+    let t = ctx.tol * 10.0;
+    let prism = std::iter::once(base.axis)
+        .chain(directions(&ctx, &faces))
+        .find_map(|l| prism_faces(&ctx, &faces, &l.a).ok().map(|x| (l, x)));
+    let turned = || {
+        std::iter::once(base.axis)
+            .chain(axes_of(&ctx, &faces))
+            .find_map(|l| meridian(&ctx, &l).ok().map(|m| (l, m)))
+    };
+    let hidden = |q: &mut PartDocument, def: WorkDef, added: &mut Vec<String>| {
+        let mut w = WorkFeature::new(def);
+        w.visible = false;
+        let id = q.add_work(w).map_err(err)?;
+        added.push(id.clone());
+        Ok::<String, String>(id)
+    };
+    if let Some((l, (cap, h0, h1))) = prism {
+        let face = peeled.body.face(cap).ok_or("its end is missing")?;
+        let mut loops = Vec::new();
+        for lp in std::iter::once(&face.outer).chain(face.inner.iter()) {
+            loops.push(ctx.segments(cap, lp, &[])?);
+        }
+        let on = |plane| SketchPlacement::on_origin_plane(plane);
+        let (placement, direction, distance, distance_b) = match l.origin_axis() {
+            Some(k) => {
+                let (plane, sign) = square_plane(k);
+                // Heights along the plane's normal.
+                let (lo, hi) = if sign > 0.0 { (h0, h1) } else { (-h1, -h0) };
+                if lo.abs() < t {
+                    (on(plane), ExtentDirection::Default, hi, 0.0)
+                } else if hi.abs() < t {
+                    (on(plane), ExtentDirection::Flipped, -lo, 0.0)
+                } else if lo < 0.0 && hi > 0.0 {
+                    if (hi + lo).abs() < t {
+                        (on(plane), ExtentDirection::Symmetric, hi - lo, 0.0)
+                    } else {
+                        (on(plane), ExtentDirection::Asymmetric, hi, -lo)
+                    }
+                } else {
+                    let id = hidden(
+                        &mut q,
+                        WorkDef::Plane(WorkPlaneDef::Offset {
+                            base: PlaneRef::Origin(plane),
+                            distance: lo,
+                        }),
+                        &mut added,
+                    )?;
+                    let pl = SketchPlacement {
+                        plane: PlaneRef::Work(id),
+                        ..Default::default()
+                    };
+                    (pl, ExtentDirection::Default, hi - lo, 0.0)
+                }
             }
-            let (plane, sign) = square_plane(axis);
-            // Heights along the plane's normal.
-            let (lo, hi) = if sign > 0.0 { (h0, h1) } else { (-h1, -h0) };
-            let t = ctx.tol * 10.0;
-            let (placement, direction, distance, distance_b) = if lo.abs() < t {
-                (
-                    SketchPlacement::on_origin_plane(plane),
-                    ExtentDirection::Default,
-                    hi,
-                    0.0,
-                )
-            } else if hi.abs() < t {
-                (
-                    SketchPlacement::on_origin_plane(plane),
-                    ExtentDirection::Flipped,
-                    -lo,
-                    0.0,
-                )
-            } else if lo < 0.0 && hi > 0.0 {
-                let dir = if (hi + lo).abs() < t {
-                    ExtentDirection::Symmetric
-                } else {
-                    ExtentDirection::Asymmetric
-                };
-                let d = if dir == ExtentDirection::Symmetric {
-                    hi - lo
-                } else {
-                    hi
-                };
-                (SketchPlacement::on_origin_plane(plane), dir, d, -lo)
-            } else {
-                let mut w = WorkFeature::new(WorkDef::Plane(WorkPlaneDef::Offset {
-                    base: PlaneRef::Origin(plane),
-                    distance: lo,
-                }));
-                w.visible = false;
-                let id = q.add_work(w).map_err(err)?;
-                added.push(id.clone());
+            None => {
+                // A plane of its own on the low end.
+                let o = Point3::origin() + l.a * h0;
+                let x = super::perpendicular(&l.a);
+                let id = hidden(
+                    &mut q,
+                    WorkDef::Plane(WorkPlaneDef::Fixed {
+                        origin: [o.x, o.y, o.z],
+                        normal: [l.a.x, l.a.y, l.a.z],
+                        x_axis: [x.x, x.y, x.z],
+                    }),
+                    &mut added,
+                )?;
                 let pl = SketchPlacement {
                     plane: PlaneRef::Work(id),
                     ..Default::default()
                 };
-                (pl, ExtentDirection::Default, hi - lo, 0.0)
-            };
-            let i = draw_on(&mut q, placement, &loops, None, tol)?;
-            let seed = interior(&peeled.body, cap).ok_or("its end has no triangles")?;
-            let prof = region_at(&q, i, &seed).ok_or("its outline makes no region")?;
-            let mut e = ExtrudeFeature::new(vec![prof], distance);
-            e.direction = direction;
-            e.distance_b = distance_b;
-            let id = q.add_extrude(i, e).map_err(err)?;
-            added.push(id);
-        }
-        BaseKind::Revolve => {
-            let loops2 = meridian(&ctx, axis)?;
-            let (plane, at) = meridian_plane(axis);
-            let loops: Vec<Vec<Seg>> = loops2
-                .iter()
-                .map(|l| {
-                    l.iter()
-                        .map(|p| match p.arc {
-                            None => Seg::Line {
-                                a: at(p.a.0, p.a.1),
-                                b: at(p.b.0, p.b.1),
-                                open: None,
-                            },
-                            Some((c, m)) => Seg::Arc {
-                                c: at(c.0, c.1),
-                                a: at(p.a.0, p.a.1),
-                                b: at(p.b.0, p.b.1),
-                                m: at(m.0, m.1),
-                            },
-                        })
-                        .collect()
-                })
-                .collect();
-            let i = draw_on(
-                &mut q,
-                SketchPlacement::on_origin_plane(plane),
-                &loops,
-                None,
-                tol,
-            )?;
-            // No seed: the largest region (the section with its voids).
-            let far = Point3::new(1e12, 1e12, 1e12);
-            let prof = region_at(&q, i, &far).ok_or("its section makes no region")?;
-            let def = RevolveFeature::new(vec![prof], AxisRef::Origin(axis));
-            let id = q.add_revolve(i, def).map_err(err)?;
-            added.push(id);
-        }
+                (pl, ExtentDirection::Default, h1 - h0, 0.0)
+            }
+        };
+        let i = draw_on(&mut q, placement, &loops, None, tol)?;
+        let seed = interior(&peeled.body, cap).ok_or("its end has no triangles")?;
+        let prof = region_at(&q, i, &seed).ok_or("its outline makes no region")?;
+        let mut e = ExtrudeFeature::new(vec![prof], distance);
+        e.direction = direction;
+        e.distance_b = distance_b;
+        let id = q.add_extrude(i, e).map_err(err)?;
+        added.push(id);
+    } else {
+        let (l, loops2) = turned()
+            .ok_or("the base is neither a prism nor a body of revolution (not recognised yet)")?;
+        let u = super::perpendicular(&l.a);
+        let (placement, axis, at): (SketchPlacement, AxisRef, ToWorld) = match l.is_origin_axis(t) {
+            Some(k) => {
+                let (plane, at) = meridian_plane(k);
+                (
+                    SketchPlacement::on_origin_plane(plane),
+                    AxisRef::Origin(k),
+                    Box::new(at),
+                )
+            }
+            None => {
+                let (o, a) = (l.o, l.a);
+                let ax = hidden(
+                    &mut q,
+                    WorkDef::Axis(WorkAxisDef::Fixed {
+                        origin: [o.x, o.y, o.z],
+                        dir: [a.x, a.y, a.z],
+                    }),
+                    &mut added,
+                )?;
+                let n = u.cross(&a);
+                let pl = hidden(
+                    &mut q,
+                    WorkDef::Plane(WorkPlaneDef::Fixed {
+                        origin: [o.x, o.y, o.z],
+                        normal: [n.x, n.y, n.z],
+                        x_axis: [u.x, u.y, u.z],
+                    }),
+                    &mut added,
+                )?;
+                (
+                    SketchPlacement {
+                        plane: PlaneRef::Work(pl),
+                        ..Default::default()
+                    },
+                    AxisRef::Work(ax),
+                    Box::new(move |r, z| o + u * r + a * z),
+                )
+            }
+        };
+        let loops: Vec<Vec<Seg>> = loops2
+            .iter()
+            .map(|lp| {
+                lp.iter()
+                    .map(|p| match p.arc {
+                        None => Seg::Line {
+                            a: at(p.a.0, p.a.1),
+                            b: at(p.b.0, p.b.1),
+                            open: None,
+                        },
+                        Some((c, m)) => Seg::Arc {
+                            c: at(c.0, c.1),
+                            a: at(p.a.0, p.a.1),
+                            b: at(p.b.0, p.b.1),
+                            m: at(m.0, m.1),
+                        },
+                    })
+                    .collect()
+            })
+            .collect();
+        let i = draw_on(&mut q, placement, &loops, None, tol)?;
+        // No seed: the largest region (the section with its voids).
+        let far = Point3::new(1e12, 1e12, 1e12);
+        let prof = region_at(&q, i, &far).ok_or("its section makes no region")?;
+        let def = RevolveFeature::new(vec![prof], axis);
+        let id = q.add_revolve(i, def).map_err(err)?;
+        added.push(id);
     }
     if let Some(h) = added.last().and_then(|id| q.feature_health.get(id)) {
         return Err(format!("the base does not rebuild: {h}"));
     }
     verify(peeled, &q).map_err(|e| format!("the base is not the body: {e}"))?;
     Ok((q, added))
+}
+
+/// The ring of a chamfered circle put back (`convex`: Join, else Cut): its
+/// triangle sketched on a hidden work plane through the axis and revolved a
+/// whole turn about a hidden work axis. Returns the ids added.
+pub(super) fn ring_fill(
+    q: &mut PartDocument,
+    ring: &super::BlendRing,
+    convex: bool,
+) -> Result<Vec<String>, String> {
+    let mut added = Vec::new();
+    let (o, a) = (ring.o, ring.k);
+    let u = super::perpendicular(&a);
+    let n = u.cross(&a);
+    let mut hidden = |q: &mut PartDocument, def: WorkDef| -> Result<String, String> {
+        let mut w = WorkFeature::new(def);
+        w.visible = false;
+        let id = q.add_work(w).map_err(err)?;
+        added.push(id.clone());
+        Ok(id)
+    };
+    let ax = hidden(
+        q,
+        WorkDef::Axis(WorkAxisDef::Fixed {
+            origin: [o.x, o.y, o.z],
+            dir: [a.x, a.y, a.z],
+        }),
+    )?;
+    let pl = hidden(
+        q,
+        WorkDef::Plane(WorkPlaneDef::Fixed {
+            origin: [o.x, o.y, o.z],
+            normal: [n.x, n.y, n.z],
+            x_axis: [u.x, u.y, u.z],
+        }),
+    )?;
+    let at = |(r, z): (Real, Real)| o + u * r + a * z;
+    let pts = ring.tri.map(at);
+    let tri: Vec<Seg> = (0..3)
+        .map(|i| Seg::Line {
+            a: pts[i],
+            b: pts[(i + 1) % 3],
+            open: None,
+        })
+        .collect();
+    let placement = SketchPlacement {
+        plane: PlaneRef::Work(pl),
+        ..Default::default()
+    };
+    let i = draw_on(q, placement, &[tri], None, 1e-6)?;
+    let seed = Point3::from((pts[0].coords + pts[1].coords + pts[2].coords) / 3.0);
+    let prof = region_at(q, i, &seed).ok_or("its ring makes no region")?;
+    let mut def = RevolveFeature::new(vec![prof], AxisRef::Work(ax));
+    def.operation = if convex {
+        crate::part::Operation::Join
+    } else {
+        crate::part::Operation::Cut
+    };
+    let id = q.add_revolve(i, def).map_err(err)?;
+    if let Some(h) = q.feature_health.get(&id) {
+        return Err(format!("the chamfer's ring does not rebuild: {h}"));
+    }
+    added.push(id);
+    Ok(added)
 }
 
 /// The middle of face `f`'s largest display triangle.
@@ -604,7 +862,7 @@ fn tri_dist(p: &Point3, [a, b, c]: &[Point3; 3]) -> Real {
 }
 
 /// Names of `from`'s faces → the names of `to`'s faces in the same place.
-fn face_map(from: &BRep, to: &BRep) -> HashMap<String, String> {
+pub(super) fn face_map(from: &BRep, to: &BRep) -> HashMap<String, String> {
     let tol = (size_of(from) * 1e-4).max(1e-3);
     let mut out = HashMap::new();
     let targets: Vec<(String, Vec<[Point3; 3]>)> = to

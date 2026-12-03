@@ -885,7 +885,15 @@ pub(super) fn dimension(
         }
     }
     let mut left = free(sk);
-    for c in cands {
+    for mut c in cands {
+        let angle = matches!(c, C::Angle { .. });
+        if let Some(v) = c.value_mut() {
+            *v = if angle {
+                rounded(v.to_degrees()).to_radians()
+            } else {
+                rounded(*v)
+            };
+        }
         if left == 0 {
             break;
         }
@@ -893,6 +901,25 @@ pub(super) fn dimension(
             left = free(sk);
         }
     }
+}
+
+/// Decimals of a recognised dimension (mm, degrees).
+const PRECISION: i32 = 4;
+
+/// How far a value read off the geometry may be from the rounded one (mm,
+/// degrees): the kernel's own vertices sit about 1e-6 off.
+const SNAP: Real = 2e-5;
+
+/// `v` with the fewest decimals (up to [`PRECISION`]) that it lies within
+/// [`SNAP`] of, else `v` itself: 59.99999 becomes 60, 2.8284271 stays.
+pub(super) fn rounded(v: Real) -> Real {
+    (0..=PRECISION)
+        .map(|d| {
+            let f = 10f64.powi(d);
+            (v * f).round() / f
+        })
+        .find(|r| (r - v).abs() < SNAP)
+        .unwrap_or(v)
 }
 
 /// Whether a line and an arc meet tangentially at a shared point.

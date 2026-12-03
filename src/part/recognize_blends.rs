@@ -44,6 +44,22 @@ pub struct FoundBlend {
     pub shape: BlendShape,
     /// Material taken away (an outer edge); else added (an inner corner).
     pub convex: bool,
+    /// A chamfer of a whole circle: taken off by a ring (the kernel's
+    /// Delete Face does not extend a cylinder over a cone).
+    pub ring: Option<BlendRing>,
+}
+
+/// The ring a chamfer of a circular edge leaves: the triangle between the
+/// sharp corner and the two rims in the plane through the axis, turned a
+/// whole turn about it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlendRing {
+    /// A point of the axis.
+    pub o: Point3,
+    /// The axis's direction (unit).
+    pub k: Vector3,
+    /// `(r, z)` of the corner and of the two rims.
+    pub tri: [(Real, Real); 3],
 }
 
 impl FoundBlend {
@@ -142,6 +158,8 @@ struct Strip {
     links: Vec<FaceId>,
     /// The sharp edge's two faces, the corner point and the setbacks (chamfer).
     edge: Result<(FaceId, FaceId, Point3, Real, Real, bool), String>,
+    /// A cone strip's ring.
+    ring: Option<BlendRing>,
 }
 
 const TANGENT: Real = 0.9998; // cos 1.1°
@@ -266,12 +284,20 @@ impl Ctx<'_> {
                 Some(Cand::Round {
                     radius: r2,
                     convex: c2,
-                    ..
+                    spine: s2,
                 }) => {
                     if (r2 - radius).abs() < self.tol && c2 == convex {
                         if !links.contains(&g) {
                             links.push(g);
                         }
+                    } else if rolls_along(&spine, radius, &s2, r2, self.tol) {
+                        // A round running along a corner round made before it:
+                        // that round is one of its faces.
+                        if !rails.iter().any(|(h, _)| *h == g) {
+                            rails.push((g, e));
+                        }
+                    } else if rolls_along(&s2, r2, &spine, radius, self.tol) {
+                        // A later round runs along this one: an end.
                     } else {
                         bad.get_or_insert_with(|| {
                             "rounds of different sizes run into one another (the order of the features is not known)".into()
@@ -316,6 +342,7 @@ impl Ctx<'_> {
             },
             links,
             edge,
+            ring: None,
         }
     }
 
@@ -434,9 +461,156 @@ impl Ctx<'_> {
                 cand: Cand::Chamfer,
                 links,
                 edge: Ok((ga, gc, x, da, dc, convex)),
+                ring: None,
             });
         }
         None
+    }
+}
+
+/// Whether a torus round (`ring`, minor radius `minor`) rolls round a
+/// corner round of another size (`axis`, radius `r`): the torus's centre
+/// circle about the cylinder's axis, as far from its wall as the torus's
+/// own radius (the floor round of a pocket round its corner radius).
+fn rolls_along(ring: &Spine, minor: Real, axis: &Spine, r: Real, tol: Real) -> bool {
+    let (Spine::Ring { c, k, major }, Spine::Axis { o, k: ka }) = (ring, axis) else {
+        return false;
+    };
+    let off = (c - o) - ka * (c - o).dot(ka);
+    k.cross(ka).norm() < 1e-6 && off.norm() < tol && ((r - major).abs() - minor).abs() < tol
+}
+
+impl Ctx<'_> {
+    /// A chamfer of a circular edge: a strip of a cone between two coaxial
+    /// circles, with a plane square to their axis across one and a cylinder
+    /// about it across the other (read from the display triangles: the
+    /// kernel may give a cone without its surface).
+    fn cone_strip(&self, f: FaceId) -> Option<Strip> {
+        let body = self.body;
+        let tol = (self.tol * 10.0).max(1e-4);
+        let mut circles: Vec<(crate::kernel::EdgeId, Point3, Vector3, Real)> = Vec::new();
+        let mut ends: Vec<crate::kernel::EdgeId> = Vec::new();
+        for e in face_edges(body, f) {
+            match body.curve(body.edge(e)?.curve)? {
+                Curve::Circle(c) => circles.push((e, c.center, c.normal.into_inner(), c.radius)),
+                Curve::Line(_) => ends.push(e),
+                _ => return None,
+            }
+        }
+        let (_, o, k, _) = *circles.first()?;
+        let rz = |p: &Point3| {
+            let v = p - o;
+            let z = v.dot(&k);
+            ((v - k * z).norm(), z)
+        };
+        // The two rims, each with the face across it.
+        let mut rims: Vec<((Real, Real), FaceId, crate::kernel::EdgeId)> = Vec::new();
+        for &(e, c, n, r) in &circles {
+            let (off, z) = rz(&c);
+            if n.cross(&k).norm() > 1e-6 || off > tol {
+                return None;
+            }
+            let g = self.other_face(e, f)?;
+            match rims
+                .iter()
+                .find(|x| (x.0.0 - r).abs() < tol && (x.0.1 - z).abs() < tol)
+            {
+                Some(x) if x.1 != g => return None,
+                Some(_) => {}
+                None => rims.push(((r, z), g, e)),
+            }
+        }
+        let [a, b] = rims.as_slice() else {
+            return None;
+        };
+        let ((ra, za), (rb, zb)) = (a.0, b.0);
+        if (ra - rb).abs() < tol || (za - zb).abs() < tol {
+            return None;
+        }
+        // Its section is straight between them.
+        let m = body.face(f)?.mesh.as_ref()?;
+        let len = ((ra - rb).powi(2) + (za - zb).powi(2)).sqrt();
+        let straight = m.positions.iter().all(|p| {
+            let (r, z) = rz(p);
+            ((rb - ra) * (z - za) - (zb - za) * (r - ra)).abs() / len < tol
+        });
+        if !straight {
+            return None;
+        }
+        // Across one rim a plane square to the axis, across the other a
+        // cylinder about it; the corner is where they meet.
+        let square = |g: FaceId| {
+            self.flat(g)
+                .is_some_and(|pl| pl.normal.cross(&k).norm() < 1e-6)
+        };
+        let round = |g: FaceId| match surface_of(body, g) {
+            Some(Surface::Cylinder(c)) => {
+                let (off, _) = rz(&c.origin);
+                c.axis.cross(&k).norm() < 1e-6 && off < tol
+            }
+            _ => false,
+        };
+        let (plane, cyl) = if square(a.1) && round(b.1) {
+            (a, b)
+        } else if square(b.1) && round(a.1) {
+            (b, a)
+        } else {
+            return None;
+        };
+        let (rc, zp) = (cyl.0.0, plane.0.1);
+        let (dp, dc) = ((plane.0.0 - rc).abs(), (cyl.0.1 - zp).abs());
+        // Small next to the faces it cuts into.
+        let reach = |g: FaceId, along_r: bool| -> Real {
+            let Some(m) = body.face(g).and_then(|x| x.mesh.as_ref()) else {
+                return 0.0;
+            };
+            let v: Vec<Real> = m
+                .positions
+                .iter()
+                .map(|p| {
+                    let (r, z) = rz(p);
+                    if along_r { r } else { z }
+                })
+                .collect();
+            let (lo, hi) = min_max(&v);
+            hi - lo
+        };
+        if dp < self.tol
+            || dc < self.tol
+            || dp > 0.5 * reach(plane.1, true).max(rc)
+            || dc > 0.5 * reach(cyl.1, false)
+        {
+            return None;
+        }
+        // The corner on the sharp circle, at the middle of a rim edge.
+        let q = mid_of_edge(body, cyl.2)?;
+        let u = {
+            let v = q - o;
+            (v - k * v.dot(&k)).try_normalize(1e-12)?
+        };
+        let x = o + k * zp + u * rc;
+        // Outer edge: the corner lies outside, along the faces' normals.
+        let out: Real = m
+            .positions
+            .iter()
+            .zip(&m.normals)
+            .map(|(p, n)| {
+                let v = p - o;
+                let w = (v - k * v.dot(&k)).try_normalize(1e-12).unwrap_or(u);
+                (o + k * zp + w * rc - p).dot(n)
+            })
+            .sum();
+        let links = ends.iter().filter_map(|&e| self.other_face(e, f)).collect();
+        Some(Strip {
+            cand: Cand::Chamfer,
+            links,
+            edge: Ok((plane.1, cyl.1, x, dp, dc, out > 0.0)),
+            ring: Some(BlendRing {
+                o,
+                k,
+                tri: [(rc, zp), plane.0, cyl.0],
+            }),
+        })
     }
 }
 
@@ -481,7 +655,7 @@ pub(super) fn find_blends(
                 convex,
             }) => Some(ctx.round_strip(f, radius, spine, convex)),
             Some(Cand::Chamfer) => ctx.chamfer_strip(f),
-            None => None,
+            None => ctx.cone_strip(f),
         };
         if let Some(s) = strip {
             strips.insert(f, s);
@@ -619,6 +793,20 @@ pub(super) fn find_blends(
             ),
         };
         let solid = ctx.solid_of[&chain[0]];
+        // A ring only when every strip is a piece of the same cone.
+        let ring = strips[&chain[0]].ring.clone().filter(|r| {
+            chain.iter().all(|g| {
+                strips[g].ring.as_ref().is_some_and(|x| {
+                    (x.o - r.o).cross(&r.k).norm() < ctx.tol
+                        && x.k.cross(&r.k).norm() < 1e-6
+                        && (0..3).all(|i| {
+                            let z = (x.o - r.o).dot(&r.k) * x.k.dot(&r.k);
+                            (x.tri[i].0 - r.tri[i].0).abs() < ctx.tol
+                                && (x.tri[i].1 * x.k.dot(&r.k) + z - r.tri[i].1).abs() < ctx.tol
+                        })
+                })
+            })
+        });
         found.blends.push(FoundBlend {
             body: body
                 .solid(solid)
@@ -628,6 +816,7 @@ pub(super) fn find_blends(
             edges,
             shape,
             convex,
+            ring,
         });
     }
 }

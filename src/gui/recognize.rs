@@ -109,11 +109,11 @@ impl CadCraftApp {
                     ui.add_enabled(false, egui::Checkbox::new(&mut on, "Holes"))
                         .on_disabled_hover_text(tr("Holes are always searched (spec 7.7b stage 1)"));
                     ui.checkbox(&mut r.blends, "Fillets and chamfers")
-                        .on_hover_text(tr("Rounds of one radius and chamfers between planar faces (spec 7.7b stage 2)"));
+                        .on_hover_text(tr("Rounds of one radius and chamfers of straight and circular edges (spec 7.7b stage 2)"));
                     ui.checkbox(&mut r.shapes, "Pockets and bosses")
                         .on_hover_text(tr("Pockets, slots, steps and bosses with straight walls (spec 7.7b stage 3)"));
                     ui.checkbox(&mut r.base, "Base (Extrude / Revolve)")
-                        .on_hover_text(tr("What is left as a sketch + Extrude or Revolve about an origin axis, instead of the import (spec 7.7b stage 4)"));
+                        .on_hover_text(tr("What is left as a sketch + Extrude or Revolve, instead of the import (spec 7.7b stage 4)"));
                 });
                 ui.horizontal(|ui| {
                     ui.label(tr("Equal holes"));

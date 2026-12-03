@@ -321,8 +321,11 @@ Before each step: verify its rows against the Inventor 2027 help (spec §7).
      Asymmetric, else from a hidden offset work plane) or a body of revolution (meridian of lines / arcs from
      the faces' triangles, Revolve about the origin axis), replaces the Import; the rest is built on its faces
      (names mapped by place). Every recognised sketch (base, pockets, bosses, hole centres) is dimensioned from
-     the origin to DOF 0 with nothing redundant, `d0`… names. Open: axes off the origin, spline sections, the
-     base with filled pockets.
+     the origin to DOF 0 with nothing redundant, `d0`… names. Later: prisms along any direction and turned
+     bodies about any axis (hidden Fixed work plane / axis), rounds and chamfers at a pocket's floor or rim
+     (the shapes read again on a healed copy, Fillets ordered and their faces mapped by place), chamfers of
+     circular edges (cone strips), dimension values rounded where the geometry allows. Open: spline sections,
+     the base with filled pockets.
   5. Direct editing (above) for what stays unrecognised.
   6. Relationships between the parts of an imported assembly: coaxial cylinders as Insert / axis Mate,
      touching opposed planes as Mate, coplanar as Flush, bolt stacks; a minimal set per pair, offered as a

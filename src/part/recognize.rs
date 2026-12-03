@@ -652,21 +652,7 @@ fn size_of(body: &BRep) -> Real {
 pub fn find(part: &PartDocument, tables: &Standards) -> Found {
     let body = &part.body;
     let imports = import_ids(part);
-    let imported = |f: FaceId| {
-        body.face(f)
-            .and_then(|x| x.name.as_deref())
-            .is_some_and(|n| {
-                // `Import1:F12`, or of a further body `Import1#2:F12`.
-                imports.iter().any(|id| {
-                    n.strip_prefix(id.as_str()).is_some_and(|r| {
-                        let r = r
-                            .strip_prefix('#')
-                            .map_or(r, |x| x.trim_start_matches(|c: char| c.is_ascii_digit()));
-                        r.starts_with(':')
-                    })
-                })
-            })
-    };
+    let imported = |f: FaceId| of_import(body, &imports, f);
     let ctx = Ctx::new(body);
     let mut found = Found::default();
     let mut seen: HashSet<FaceId> = HashSet::new();
@@ -777,8 +763,89 @@ pub fn find(part: &PartDocument, tables: &Standards) -> Found {
         .into_iter()
         .filter(|l| !l.faces.iter().all(|f| in_shapes.contains(f.face.as_str())))
         .collect();
+    if !found.blends.is_empty() {
+        shapes_after_blends(part, &imports, &mut found);
+    }
     base::find_base(part, &ctx, &mut found);
     found
+}
+
+/// Whether face `f` is one of the imports' own (`Import1:F12`, or of a
+/// further body `Import1#2:F12`).
+fn of_import(body: &BRep, imports: &[String], f: FaceId) -> bool {
+    body.face(f)
+        .and_then(|x| x.name.as_deref())
+        .is_some_and(|n| {
+            imports.iter().any(|id| {
+                n.strip_prefix(id.as_str()).is_some_and(|r| {
+                    let r = r
+                        .strip_prefix('#')
+                        .map_or(r, |x| x.trim_start_matches(|c: char| c.is_ascii_digit()));
+                    r.starts_with(':')
+                })
+            })
+        })
+}
+
+/// Rounds and chamfers along a pocket's floor or entry hide it from stage 3
+/// (its floor meets no walls): the shapes are read again on a copy of the
+/// part with the blends taken back to their edges (the Delete Face the
+/// proposal starts with), and the new ones added to `found`.
+fn shapes_after_blends(part: &PartDocument, imports: &[String], found: &mut Found) {
+    let mut p = part.clone();
+    let mut bodies: Vec<(&str, Vec<FaceRef>)> = Vec::new();
+    for b in &found.blends {
+        match bodies.iter_mut().find(|(n, _)| *n == b.body) {
+            Some((_, v)) => v.extend(b.faces.iter().cloned()),
+            None => bodies.push((&b.body, b.faces.clone())),
+        }
+    }
+    for (_, faces) in bodies {
+        let mut op = DeleteFaceOp::new();
+        op.heal = true;
+        op.faces = faces;
+        match p.add_body_op(BodyOpFeature::new(BodyOp::DeleteFace(op))) {
+            Ok(id) if !p.feature_health.contains_key(&id) => {}
+            _ => return,
+        }
+    }
+    let body = &p.body;
+    let ctx = Ctx::new(body);
+    let holes: HashSet<&str> = found
+        .holes
+        .iter()
+        .flat_map(|h| h.faces.iter().map(|f| f.face.as_str()))
+        .collect();
+    let taken: HashSet<FaceId> = ctx
+        .solid_of
+        .keys()
+        .copied()
+        .filter(|&f| {
+            body.face(f)
+                .and_then(|x| x.name.as_deref())
+                .is_some_and(|n| holes.contains(n))
+        })
+        .collect();
+    let mut more = Found::default();
+    shapes::find_shapes(&ctx, &|f| of_import(body, imports, f), &taken, &mut more);
+    let known: HashSet<String> = found
+        .shapes
+        .iter()
+        .flat_map(|s| s.faces.iter().map(|f| f.face.clone()))
+        .collect();
+    let new: Vec<FoundShape> = more
+        .shapes
+        .into_iter()
+        .filter(|s| !s.faces.iter().any(|f| known.contains(&f.face)))
+        .collect();
+    let names: HashSet<String> = new
+        .iter()
+        .flat_map(|s| s.faces.iter().map(|f| f.face.clone()))
+        .collect();
+    found
+        .left
+        .retain(|l| !l.faces.iter().all(|f| names.contains(&f.face)));
+    found.shapes.extend(new);
 }
 
 type Read = (FaceId, Point3, Vector3, HoleSpec, Option<String>);
@@ -1730,6 +1797,9 @@ fn build(
     }
     for &b in &blends {
         let bl = found.blends.get(b).ok_or("no such blend")?;
+        if bl.ring.is_some() {
+            continue;
+        }
         if !bodies.contains(&bl.body.as_str()) {
             bodies.push(&bl.body);
         }
@@ -1785,6 +1855,16 @@ fn build(
             p.rename_feature(k, &name).map_err(err)?;
         }
         added.push(id);
+    }
+    // Chamfers of whole circles: their rings put back.
+    for &b in &blends {
+        if let Some(r) = &found.blends[b].ring {
+            let ids = base::ring_fill(&mut p, r, found.blends[b].convex)?;
+            if let Some(id) = ids.last() {
+                name_feature(&mut p, id, "Recognized Chamfer Fill");
+            }
+            added.extend(ids);
+        }
     }
     // The base made again (stage 4): the import goes, the rest is built on
     // the new feature with the peeled body's names mapped onto it.
@@ -1842,11 +1922,11 @@ fn build(
         added.push(id);
     }
     if blends_first {
-        add_blends(&mut p, found, &blends, flips, &mut added)?;
+        add_blends(&mut p, &part.body, found, &blends, flips, &mut added)?;
         add_holes(&mut p, found, &groups, patterns, &renames, &mut added)?;
     } else {
         add_holes(&mut p, found, &groups, patterns, &renames, &mut added)?;
-        add_blends(&mut p, found, &blends, flips, &mut added)?;
+        add_blends(&mut p, &part.body, found, &blends, flips, &mut added)?;
     }
     Ok((p, added))
 }
@@ -1855,24 +1935,72 @@ fn build(
 /// into `found.blends`; `flips`: items whose two distances go the other way).
 fn add_blends(
     p: &mut PartDocument,
+    orig: &BRep,
     found: &Found,
     blends: &[usize],
     flips: &HashSet<usize>,
     added: &mut Vec<String>,
 ) -> Result<(), String> {
-    let mut sets: Vec<(&FoundBlend, bool, Vec<crate::part::blend::EdgeRef>)> = Vec::new();
+    type Set<'a> = (
+        &'a FoundBlend,
+        bool,
+        Vec<crate::part::blend::EdgeRef>,
+        HashSet<&'a str>,
+    );
+    let mut sets: Vec<Set> = Vec::new();
     for &b in blends {
         let bl = &found.blends[b];
         let flip = flips.contains(&(b + found.groups.len()));
+        let own = bl.faces.iter().map(|f| f.face.as_str());
         match sets
             .iter_mut()
-            .find(|(x, f, _)| x.body == bl.body && x.shape == bl.shape && *f == flip)
+            .find(|(x, f, _, _)| x.body == bl.body && x.shape == bl.shape && *f == flip)
         {
-            Some((_, _, e)) => e.extend(bl.edges.iter().cloned()),
-            None => sets.push((bl, flip, bl.edges.clone())),
+            Some((_, _, e, n)) => {
+                e.extend(bl.edges.iter().cloned());
+                n.extend(own);
+            }
+            None => sets.push((bl, flip, bl.edges.clone(), own.collect())),
         }
     }
-    for (bl, flip, edges) in sets {
+    // The larger first (a pocket's corner rounds before its floor's, which
+    // end on them), and a round running along another one after it.
+    let size = |s: &Set| match s.0.shape {
+        BlendShape::Fillet { radius } => radius,
+        BlendShape::Chamfer { d1, d2 } => d1.max(d2),
+    };
+    sets.sort_by(|a, b| size(b).total_cmp(&size(a)));
+    let mut ordered: Vec<Set> = Vec::new();
+    while !sets.is_empty() {
+        let k = (0..sets.len())
+            .find(|&k| {
+                !sets.iter().enumerate().any(|(j, o)| {
+                    j != k
+                        && sets[k]
+                            .2
+                            .iter()
+                            .any(|e| e.faces.iter().any(|f| o.3.contains(f.as_str())))
+                })
+            })
+            .unwrap_or(0);
+        ordered.push(sets.remove(k));
+    }
+    for (bl, flip, mut edges, _) in ordered {
+        // Faces made again since (a pocket's walls and floor, a round this
+        // one runs along) are found by their place on the original body.
+        let present = |n: &str| p.body.faces().any(|(_, x)| x.name.as_deref() == Some(n));
+        if edges.iter().any(|e| e.faces.iter().any(|f| !present(f))) {
+            let map = base::face_map(orig, &p.body);
+            for e in &mut edges {
+                for f in &mut e.faces {
+                    if !present(f)
+                        && let Some(n) = map.get(f.as_str())
+                    {
+                        *f = n.clone();
+                    }
+                }
+            }
+        }
         let mut def = bl.feature(flip);
         def.edges = edges;
         let what = def.command();
@@ -2278,7 +2406,7 @@ fn name_feature(p: &mut PartDocument, id: &str, title: &str) {
 
 #[path = "recognize_blends.rs"]
 mod blends;
-pub use blends::{BlendShape, FoundBlend};
+pub use blends::{BlendRing, BlendShape, FoundBlend};
 
 #[path = "recognize_shapes.rs"]
 mod shapes;
