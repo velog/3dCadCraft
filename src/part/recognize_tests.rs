@@ -98,7 +98,7 @@ fn near(a: Real, b: Real) -> bool {
 /// Recognises everything, proposes everything, checks the rebuild.
 fn recognise_all(q: &PartDocument, patterns: bool) -> (Found, Proposal) {
     let found = find(q, Standards::global());
-    let all: Vec<usize> = (0..found.groups.len()).collect();
+    let all: Vec<usize> = (0..found.items()).collect();
     let prop = propose(q, &found, &all, patterns).unwrap();
     assert!(prop.dropped.is_empty(), "{:?}", prop.dropped);
     (found, prop)
@@ -384,4 +384,499 @@ fn counterbores_at_the_corners_of_a_plate() {
             .iter()
             .any(|f| f.name() == "Recognized Holes")
     );
+}
+
+/// The pattern features of a proposal.
+fn patterns_of(p: &PartDocument) -> Vec<&PatternFeature> {
+    p.features
+        .iter()
+        .filter_map(|f| match f {
+            Feature::Pattern(x) => Some(x),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_grid_with_empty_places_suppresses_their_copies() {
+    let mut p = plate(100.0, 60.0, 8.0);
+    let mut c = Vec::new();
+    for j in 0..2 {
+        for i in 0..4 {
+            // Two places empty: the third of the first row, the second of the second.
+            if (i, j) == (2, 0) || (i, j) == (1, 1) {
+                continue;
+            }
+            c.push((15.0 + 20.0 * i as Real, 15.0 + 30.0 * j as Real));
+        }
+    }
+    top(&mut p, through(6.6), &c, 8.0);
+    let q = imported(&p);
+    let found = find(&q, Standards::global());
+    assert_eq!(found.groups.len(), 1, "{:?}", found.groups);
+    let Layout::Grid {
+        n1, n2, missing, ..
+    } = &found.groups[0].layout
+    else {
+        panic!("{:?}", found.groups[0].layout)
+    };
+    assert_eq!((*n1, *n2), (4, 2));
+    assert_eq!(missing.len(), 2, "{missing:?}");
+    assert!(found.groups[0].label(&found).contains("2 places empty"));
+    let (_, prop) = recognise_all(&q, true);
+    let pats = patterns_of(&prop.part);
+    assert_eq!(pats.len(), 1);
+    assert_eq!(&pats[0].suppressed, missing);
+}
+
+#[test]
+fn holes_along_an_arc_and_with_a_gap() {
+    for (angles, n, missing) in [
+        (&[0.0, 30.0, 60.0, 90.0][..], 4, vec![]),
+        (&[20.0, 50.0, 110.0, 140.0][..], 5, vec![3]),
+    ] {
+        let mut p = flange(120.0, 40.0, 10.0);
+        let c: Vec<Point3> = angles
+            .iter()
+            .map(|a: &Real| {
+                let a = a.to_radians();
+                Point3::new(45.0 * a.cos(), 45.0 * a.sin(), 10.0)
+            })
+            .collect();
+        holes_on(&mut p, "Extrusion1:End", through(8.0), &c);
+        let q = imported(&p);
+        let found = find(&q, Standards::global());
+        let g = found
+            .groups
+            .iter()
+            .find(|g| g.holes.len() == angles.len())
+            .expect("the arc");
+        let Layout::Circle {
+            n: got,
+            angle,
+            missing: gaps,
+            ..
+        } = &g.layout
+        else {
+            panic!("{:?}", g.layout)
+        };
+        assert_eq!(*got, n, "{angles:?}");
+        assert!(near(angle.to_degrees(), 30.0 * (n - 1) as Real), "{angle}");
+        assert_eq!(gaps, &missing);
+        let (_, prop) = recognise_all(&q, true);
+        let pats = patterns_of(&prop.part);
+        assert_eq!(pats.len(), 1, "{angles:?}");
+        assert_eq!(pats[0].suppressed, missing);
+    }
+}
+
+#[test]
+fn holes_mirrored_across_the_middle_of_a_plate() {
+    let mut p = plate(100.0, 60.0, 8.0);
+    top(
+        &mut p,
+        through(6.0),
+        &[(10.0, 10.0), (27.0, 22.0), (90.0, 10.0), (73.0, 22.0)],
+        8.0,
+    );
+    let q = imported(&p);
+    let found = find(&q, Standards::global());
+    assert_eq!(found.groups.len(), 1, "{:?}", found.groups);
+    let Layout::Mirror {
+        normal,
+        point,
+        half,
+        ..
+    } = &found.groups[0].layout
+    else {
+        panic!("{:?}", found.groups[0].layout)
+    };
+    assert!(normal.x.abs() > 1.0 - 1e-9 && near(point.x, 50.0));
+    assert_eq!(half.len(), 2);
+    let (_, prop) = recognise_all(&q, true);
+    let pats = patterns_of(&prop.part);
+    // The half (two holes) is a row: Hole + Rectangular Pattern, then the Mirror of both.
+    assert_eq!(pats.len(), 2);
+    let PatternKind::Mirror { .. } = &pats[1].kind else {
+        panic!("{:?}", pats[1].kind)
+    };
+    assert_eq!(pats[1].features.len(), 2);
+    // The plane is the middle of the plate's ends, not a fixed one.
+    assert!(prop.part.features.iter().any(|f| matches!(
+        f,
+        Feature::Work(w) if matches!(w.def, WorkDef::Plane(super::super::work::WorkPlaneDef::Midplane { .. }))
+    )));
+}
+
+#[test]
+fn holes_mirrored_across_an_origin_plane() {
+    let mut p = flange(100.0, 20.0, 10.0);
+    let c: Vec<Point3> = [(30.0, 10.0), (-30.0, 10.0), (20.0, -25.0), (-20.0, -25.0)]
+        .iter()
+        .map(|&(x, y)| Point3::new(x, y, 10.0))
+        .collect();
+    holes_on(&mut p, "Extrusion1:End", through(6.0), &c);
+    let q = imported(&p);
+    let found = find(&q, Standards::global());
+    let g = found
+        .groups
+        .iter()
+        .find(|g| g.holes.len() == 4)
+        .expect("the four");
+    assert!(matches!(g.layout, Layout::Mirror { .. }), "{:?}", g.layout);
+    let (_, prop) = recognise_all(&q, true);
+    let mirror = patterns_of(&prop.part)
+        .into_iter()
+        .find(|x| matches!(x.kind, PatternKind::Mirror { .. }))
+        .expect("a mirror");
+    assert!(matches!(
+        &mirror.kind,
+        PatternKind::Mirror {
+            plane: Some(crate::part::placement::PlaneRef::Origin(OriginPlane::YZ))
+        }
+    ));
+}
+
+#[test]
+fn a_row_along_a_slanted_edge_follows_the_edge() {
+    let mut part = PartDocument::default();
+    let i = part
+        .create_sketch(SketchPlacement::on_origin_plane(OriginPlane::XY), &opts())
+        .unwrap();
+    let sk = &mut part.sketches[i].sketch;
+    sk.add_polygon(Point2::new(0.0, 0.0), Point2::new(60.0, 0.0), 6, true)
+        .unwrap();
+    let r = sk.regions();
+    part.add_extrude(
+        i,
+        ExtrudeFeature::new(vec![ProfileRef::of(&r[0], r[0].interior_point())], 10.0),
+    )
+    .unwrap();
+    // Along the edge from (60, 0) to (30, 52), 12 mm in from it.
+    let a = 120f64.to_radians();
+    let d = Vector3::new(a.cos(), a.sin(), 0.0);
+    let inward = Vector3::new(-(30f64.to_radians()).cos(), -0.5, 0.0);
+    let base = Point3::new(45.0, 25.98, 10.0) + inward * 12.0;
+    let c: Vec<Point3> = (-1..=1).map(|k| base + d * (12.0 * k as Real)).collect();
+    holes_on(&mut part, "Extrusion1:End", through(6.0), &c);
+    let q = imported(&part);
+    let (found, prop) = recognise_all(&q, true);
+    assert!(
+        found.blends.is_empty(),
+        "a hexagon's sides are no chamfers: {:?}",
+        found.blends
+    );
+    assert!(
+        matches!(found.groups[0].layout, Layout::Grid { n1: 3, n2: 1, .. }),
+        "{:?}",
+        found.groups[0].layout
+    );
+    let pats = patterns_of(&prop.part);
+    let PatternKind::Rectangular { first, .. } = &pats[0].kind else {
+        panic!("{:?}", pats[0].kind)
+    };
+    assert!(
+        matches!(&first.dir, Some(PullRef::Line(LineRef::Edge(_)))),
+        "{:?}",
+        first.dir
+    );
+    assert!(
+        !prop
+            .part
+            .features
+            .iter()
+            .any(|f| matches!(f, Feature::Work(_))),
+        "no work axis needed"
+    );
+}
+
+#[test]
+fn holes_on_two_bodies_of_one_import() {
+    let mut p = plate(60.0, 40.0, 10.0);
+    let i = p
+        .create_sketch(SketchPlacement::on_origin_plane(OriginPlane::XY), &opts())
+        .unwrap();
+    let sk = &mut p.sketches[i].sketch;
+    sk.add_rectangle_two_point(Point2::new(80.0, 0.0), Point2::new(140.0, 40.0))
+        .unwrap();
+    let r = sk.regions();
+    let mut e = ExtrudeFeature::new(vec![ProfileRef::of(&r[0], r[0].interior_point())], 10.0);
+    e.operation = crate::part::Operation::NewSolid;
+    p.add_extrude(i, e).unwrap();
+    top(&mut p, through(6.0), &[(15.0, 20.0), (45.0, 20.0)], 10.0);
+    let second = p
+        .body
+        .faces()
+        .find_map(|(f, x)| {
+            let pl = p.body.face_plane(f)?;
+            let m = x.mesh.as_ref()?;
+            (pl.normal.z > 0.99 && m.positions.iter().all(|q| q.x > 79.0))
+                .then(|| x.name.clone())?
+        })
+        .expect("the second plate's top");
+    holes_on(
+        &mut p,
+        &second,
+        HoleSpec::simple(5.0, 6.0),
+        &[Point3::new(110.0, 20.0, 10.0)],
+    );
+    let q = imported(&p);
+    let names: Vec<_> = q.body.solids().map(|(_, s)| s.name.clone()).collect();
+    println!("bodies {names:?}");
+    let (found, prop) = recognise_all(&q, true);
+    for h in &found.holes {
+        println!("hole {} at {:?}", h.body, h.center);
+    }
+    let bodies: HashSet<&str> = found.holes.iter().map(|h| h.body.as_str()).collect();
+    assert_eq!(bodies.len(), 2, "{names:?} {:?}", found.left);
+    let fills = prop
+        .part
+        .features
+        .iter()
+        .filter(|f| f.name().starts_with("Recognized Holes"))
+        .count();
+    assert_eq!(fills, 2, "one Delete Face per body");
+}
+
+// ---------------------------------------------------------- stage 2 ---
+
+use crate::part::blend::{BlendFeature, BlendKind, ChamferMethod, EdgeRef};
+
+/// A box 80 × 60 × 20 (`Box1:Top`, `Front` at y = 0, `Right` at x = 80…).
+fn block() -> PartDocument {
+    PartDocument::with_box("Box1", [80.0, 60.0, 20.0]).unwrap()
+}
+
+fn edge(a: &str, b: &str, hint: [Real; 3]) -> EdgeRef {
+    EdgeRef {
+        faces: [format!("Box1:{a}"), format!("Box1:{b}")],
+        hint,
+    }
+}
+
+fn blended(p: &mut PartDocument, def: BlendFeature) {
+    let id = p.add_blend(def).unwrap();
+    assert!(p.feature_health.is_empty(), "{id}: {:?}", p.feature_health);
+}
+
+fn blend_features(p: &PartDocument) -> Vec<&BlendFeature> {
+    p.features
+        .iter()
+        .filter_map(|f| match f {
+            Feature::Blend(b) => Some(b),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_rounded_edge_becomes_a_fillet() {
+    let mut p = block();
+    blended(
+        &mut p,
+        BlendFeature::fillet(vec![edge("Top", "Front", [40.0, 0.0, 20.0])], 5.0),
+    );
+    let q = imported(&p);
+    let found = find(&q, Standards::global());
+    assert!(found.holes.is_empty());
+    assert_eq!(found.blends.len(), 1, "{:?} {:?}", found.blends, found.left);
+    let b = &found.blends[0];
+    assert_eq!(b.shape, BlendShape::Fillet { radius: 5.0 });
+    assert!(b.convex);
+    assert_eq!(b.edges.len(), 1);
+    // The corner is the box's edge.
+    let h = b.edges[0].hint;
+    assert!(near(h[1], 0.0) && near(h[2], 20.0), "{h:?}");
+    assert!(found.item_label(0).starts_with("Fillet R5, 1 edge"));
+    let (_, prop) = recognise_all(&q, true);
+    let bl = blend_features(&prop.part);
+    assert_eq!(bl.len(), 1);
+    assert!(matches!(bl[0].kind, BlendKind::Fillet { radius } if near(radius, 5.0)));
+    assert!(
+        prop.part
+            .features
+            .iter()
+            .any(|f| f.name() == "Recognized Blends")
+    );
+}
+
+#[test]
+fn rounds_round_the_top_are_one_fillet() {
+    let mut p = block();
+    blended(
+        &mut p,
+        BlendFeature::fillet(
+            vec![
+                edge("Top", "Front", [40.0, 0.0, 20.0]),
+                edge("Top", "Back", [40.0, 60.0, 20.0]),
+                edge("Top", "Left", [0.0, 30.0, 20.0]),
+                edge("Top", "Right", [80.0, 30.0, 20.0]),
+            ],
+            3.0,
+        ),
+    );
+    let q = imported(&p);
+    let found = find(&q, Standards::global());
+    assert_eq!(found.blends.len(), 1, "{:?} {:?}", found.blends, found.left);
+    assert_eq!(found.blends[0].edges.len(), 4);
+    let (_, prop) = recognise_all(&q, true);
+    assert_eq!(blend_features(&prop.part).len(), 1);
+}
+
+#[test]
+fn chamfers_equal_and_of_two_distances() {
+    let mut p = block();
+    blended(
+        &mut p,
+        BlendFeature::chamfer(vec![edge("Top", "Front", [40.0, 0.0, 20.0])], 2.0),
+    );
+    let mut two = BlendFeature::chamfer(vec![edge("Top", "Back", [40.0, 60.0, 20.0])], 2.0);
+    two.kind = BlendKind::Chamfer {
+        method: ChamferMethod::TwoDistances,
+        distance: 2.0,
+        distance2: 4.0,
+        angle: std::f64::consts::FRAC_PI_4,
+        flip: false,
+    };
+    blended(&mut p, two);
+    let q = imported(&p);
+    let found = find(&q, Standards::global());
+    assert_eq!(found.blends.len(), 2, "{:?} {:?}", found.blends, found.left);
+    let mut sizes: Vec<(Real, Real)> = found
+        .blends
+        .iter()
+        .map(|b| match b.shape {
+            BlendShape::Chamfer { d1, d2 } => (d1.min(d2), d1.max(d2)),
+            s => panic!("{s:?}"),
+        })
+        .collect();
+    sizes.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    assert!(near(sizes[0].0, 2.0) && near(sizes[0].1, 2.0), "{sizes:?}");
+    assert!(near(sizes[1].0, 2.0) && near(sizes[1].1, 4.0), "{sizes:?}");
+    assert!(found.blends.iter().all(|b| b.convex));
+    let (_, prop) = recognise_all(&q, true);
+    assert_eq!(blend_features(&prop.part).len(), 2);
+}
+
+#[test]
+fn an_inner_corner_round_adds_material() {
+    // A plate with a block on it; the corner along the block's foot rounded.
+    let mut p = plate(80.0, 60.0, 10.0);
+    let i = p
+        .create_sketch(SketchPlacement::on_origin_plane(OriginPlane::XY), &opts())
+        .unwrap();
+    let sk = &mut p.sketches[i].sketch;
+    sk.add_rectangle_two_point(Point2::new(20.0, 20.0), Point2::new(60.0, 40.0))
+        .unwrap();
+    let r = sk.regions();
+    let mut e = ExtrudeFeature::new(vec![ProfileRef::of(&r[0], r[0].interior_point())], 25.0);
+    e.operation = crate::part::Operation::Join;
+    p.add_extrude(i, e).unwrap();
+    // The block's wall facing -Y meets the plate's top along y = 20, z = 10.
+    let wall = p
+        .body
+        .faces()
+        .filter_map(|(f, x)| {
+            let pl = p.body.face_plane(f)?;
+            let m = x.mesh.as_ref()?;
+            let on = m
+                .positions
+                .iter()
+                .all(|q| (q.y - 20.0).abs() < 1e-6 && q.z > 10.0 - 1e-6);
+            (pl.normal.y < -0.99 && on).then(|| x.name.clone())?
+        })
+        .next()
+        .unwrap_or_else(|| {
+            let walls: Vec<_> = p
+                .body
+                .faces()
+                .filter_map(|(f, x)| {
+                    let pl = p.body.face_plane(f)?;
+                    let (lo, hi) = x.mesh.as_ref().map_or((0.0, 0.0), |m| {
+                        m.positions
+                            .iter()
+                            .fold((1e9, -1e9), |(a, b), q| (q.z.min(a), q.z.max(b)))
+                    });
+                    (pl.normal.y < -0.99)
+                        .then(|| format!("{:?} {:?} z {lo}..{hi}", x.name, pl.origin))
+                })
+                .collect();
+            panic!("the block's front wall: {walls:?} {:?}", p.feature_health)
+        });
+    blended(
+        &mut p,
+        BlendFeature::fillet(
+            vec![EdgeRef {
+                faces: ["Extrusion1:End".into(), wall],
+                hint: [40.0, 20.0, 10.0],
+            }],
+            4.0,
+        ),
+    );
+    let q = imported(&p);
+    let found = find(&q, Standards::global());
+    assert_eq!(found.blends.len(), 1, "{:?} {:?}", found.blends, found.left);
+    assert!(!found.blends[0].convex, "an inner corner");
+    assert!(found.item_label(0).contains("(inner)"));
+    recognise_all(&q, true);
+}
+
+#[test]
+fn holes_and_rounds_together() {
+    let mut p = block();
+    blended(
+        &mut p,
+        BlendFeature::fillet(vec![edge("Top", "Front", [40.0, 0.0, 20.0])], 4.0),
+    );
+    holes_on(
+        &mut p,
+        "Box1:Top",
+        through(8.0),
+        &[Point3::new(30.0, 30.0, 20.0), Point3::new(50.0, 30.0, 20.0)],
+    );
+    let q = imported(&p);
+    let (found, prop) = recognise_all(&q, true);
+    assert_eq!(found.items(), 2, "{:?}", found.left);
+    assert!(
+        prop.part
+            .features
+            .iter()
+            .any(|f| f.name() == "Recognized Features")
+    );
+    assert_eq!(blend_features(&prop.part).len(), 1);
+}
+
+/// Three rounds meeting at a corner: whatever is proposed rebuilds the body.
+#[test]
+fn where_three_rounds_meet() {
+    let mut p = block();
+    let def = BlendFeature::fillet(
+        vec![
+            edge("Top", "Front", [40.0, 0.0, 20.0]),
+            edge("Top", "Right", [80.0, 30.0, 20.0]),
+            edge("Front", "Right", [80.0, 0.0, 10.0]),
+        ],
+        3.0,
+    );
+    if p.add_blend(def).is_err() || !p.feature_health.is_empty() {
+        return; // the kernel cannot round such a corner
+    }
+    let q = imported(&p);
+    let found = find(&q, Standards::global());
+    // The kernel's corner is a free-form patch: left alone, and so are the rounds running into it.
+    assert!(
+        found
+            .left
+            .iter()
+            .any(|l| l.reason.starts_with("a corner patch where rounds meet")),
+        "{:?}",
+        found.left
+    );
+    assert!(found.blends.is_empty(), "{:?}", found.blends);
+    let all: Vec<usize> = (0..found.items()).collect();
+    if !all.is_empty()
+        && let Ok(prop) = propose(&q, &found, &all, true)
+    {
+        assert!(verify(&q, &prop.part).is_ok());
+    }
 }

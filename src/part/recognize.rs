@@ -73,7 +73,7 @@ pub struct LeftAlone {
 pub enum Layout {
     /// The centres one by one (a Hole with several centres).
     Centres,
-    /// A full grid: `n1` along `d1` every `s1`, `n2` along `d2` every `s2`;
+    /// A grid: `n1` along `d1` every `s1`, `n2` along `d2` every `s2`;
     /// the original is the hole at `first`.
     Grid {
         /// Index of the original hole in the group.
@@ -90,20 +90,100 @@ pub enum Layout {
         n2: usize,
         /// Step along it (mm).
         s2: Real,
+        /// Places of the grid with no hole: the Pattern's copy numbers to
+        /// suppress (`PatternFeature::suppressed`, the original is 1).
+        missing: Vec<usize>,
     },
-    /// Equal angles round a whole circle.
+    /// Equal angles round a circle, or along an arc of it.
     Circle {
         /// Index of the original hole in the group.
         first: usize,
         /// The circle's centre.
         center: Point3,
-        /// Its axis (unit).
+        /// Its axis (unit); the copies follow it counter-clockwise.
         axis: Vector3,
-        /// Count.
+        /// Count of places (holes and gaps).
         n: usize,
         /// Radius (mm).
         radius: Real,
+        /// From the first place to the last (radians), a whole turn for a
+        /// full circle.
+        angle: Real,
+        /// Places with no hole: copy numbers to suppress.
+        missing: Vec<usize>,
     },
+    /// Half the holes, mirrored across a plane.
+    Mirror {
+        /// A point of the mirror plane.
+        point: Point3,
+        /// Its normal (unit).
+        normal: Vector3,
+        /// The half that is made (indices into the group's `holes`).
+        half: Vec<usize>,
+        /// How that half lies (its `first` indexes into `half`).
+        inner: Box<Layout>,
+    },
+}
+
+impl Layout {
+    /// The layout's text after the hole: ` - rectangular pattern 3 × 2, 20 × 15 mm`.
+    pub fn label(&self) -> String {
+        let gaps = |m: &[usize]| match m.len() {
+            0 => String::new(),
+            1 => ", 1 place empty".to_owned(),
+            k => format!(", {k} places empty"),
+        };
+        match self {
+            Layout::Centres => String::new(),
+            Layout::Grid {
+                n1,
+                s1,
+                n2,
+                s2,
+                missing,
+                ..
+            } => {
+                if *n2 > 1 {
+                    format!(
+                        " - rectangular pattern {n1} × {n2}, {} × {} mm{}",
+                        num(*s1),
+                        num(*s2),
+                        gaps(missing)
+                    )
+                } else {
+                    format!(
+                        " - rectangular pattern {n1}, {} mm{}",
+                        num(*s1),
+                        gaps(missing)
+                    )
+                }
+            }
+            Layout::Circle {
+                n,
+                radius,
+                angle,
+                missing,
+                ..
+            } => {
+                let full = (angle - std::f64::consts::TAU).abs() < 1e-9;
+                if full {
+                    format!(
+                        " - circular pattern {n} on Ø{}{}",
+                        num(2.0 * radius),
+                        gaps(missing)
+                    )
+                } else {
+                    format!(
+                        " - circular pattern {n} over {}° on Ø{}{}",
+                        num(angle.to_degrees()),
+                        num(2.0 * radius),
+                        gaps(missing)
+                    )
+                }
+            }
+            Layout::Mirror { inner, .. } => format!("{} - mirrored", inner.label()),
+        }
+    }
 }
 
 /// Equal holes drilled from one plane.
@@ -116,7 +196,7 @@ pub struct HoleGroup {
 }
 
 impl HoleGroup {
-    /// The row's text: `4 × Ø6.6 through — rectangular 2 × 2, 20 × 15 mm`.
+    /// The row's text: `4 × Ø6.6 through - rectangular pattern 2 × 2, 20 × 15 mm`.
     pub fn label(&self, found: &Found) -> String {
         let Some(h) = self.holes.first().map(|&i| &found.holes[i]) else {
             return String::new();
@@ -127,23 +207,7 @@ impl HoleGroup {
         } else {
             h.label()
         };
-        match &self.layout {
-            Layout::Centres => {}
-            Layout::Grid { n1, s1, n2, s2, .. } => {
-                if *n2 > 1 {
-                    s += &format!(
-                        " - rectangular pattern {n1} × {n2}, {} × {} mm",
-                        num(*s1),
-                        num(*s2)
-                    );
-                } else {
-                    s += &format!(" - rectangular pattern {n1}, {} mm", num(*s1));
-                }
-            }
-            Layout::Circle { n, radius, .. } => {
-                s += &format!(" - circular pattern {n} on Ø{}", num(2.0 * radius));
-            }
-        }
+        s += &self.layout.label();
         if let Some(t) = &h.standard {
             s += &format!(" ({t})");
         }
@@ -158,8 +222,47 @@ pub struct Found {
     pub holes: Vec<FoundHole>,
     /// Holes grouped by shape and plane, with their layout.
     pub groups: Vec<HoleGroup>,
+    /// Chains of rounds and chamfers (stage 2).
+    pub blends: Vec<FoundBlend>,
     /// What is left alone.
     pub left: Vec<LeftAlone>,
+}
+
+impl Found {
+    /// How many items there are to accept: the hole groups, then the blends
+    /// (an item `i ≥ groups.len()` is blend `i - groups.len()`).
+    pub fn items(&self) -> usize {
+        self.groups.len() + self.blends.len()
+    }
+
+    /// The faces of item `i` (lit in the view).
+    pub fn item_faces(&self, i: usize) -> Vec<String> {
+        match self.groups.get(i) {
+            Some(g) => g
+                .holes
+                .iter()
+                .flat_map(|&h| self.holes[h].faces.iter())
+                .map(|f| f.face.clone())
+                .collect(),
+            None => self
+                .blends
+                .get(i - self.groups.len())
+                .map(|b| b.faces.iter().map(|f| f.face.clone()).collect())
+                .unwrap_or_default(),
+        }
+    }
+
+    /// Item `i`'s text.
+    pub fn item_label(&self, i: usize) -> String {
+        match self.groups.get(i) {
+            Some(g) => g.label(self),
+            None => self
+                .blends
+                .get(i - self.groups.len())
+                .map(FoundBlend::label)
+                .unwrap_or_default(),
+        }
+    }
 }
 
 /// The ids of the part's Import features (their faces are `<id>:…`).
@@ -268,6 +371,36 @@ impl Ctx<'_> {
             }
         }
         v
+    }
+
+    /// Whether face `f` goes all the way round the axis (no gap of a quarter turn in its mesh).
+    fn full_turn(&self, f: FaceId, o: &Point3, k: &Vector3) -> bool {
+        let Some(m) = self.body.face(f).and_then(|x| x.mesh.as_ref()) else {
+            return false;
+        };
+        let x = Vector3::ith(
+            (0..3)
+                .min_by(|&i, &j| k[i].abs().total_cmp(&k[j].abs()))
+                .unwrap_or(0),
+            1.0,
+        );
+        let x = (x - k * x.dot(k)).normalize();
+        let y = k.cross(&x);
+        let mut a: Vec<Real> = m
+            .positions
+            .iter()
+            .map(|p| {
+                let v = p - o;
+                v.dot(&y).atan2(v.dot(&x))
+            })
+            .collect();
+        if a.len() < 3 {
+            return false;
+        }
+        a.sort_by(|p, q| p.total_cmp(q));
+        let wrap = a[0] + std::f64::consts::TAU - a[a.len() - 1];
+        let gap = a.windows(2).map(|w| w[1] - w[0]).fold(wrap, Real::max);
+        gap < std::f64::consts::FRAC_PI_2
     }
 
     /// A circle edge's radius when it is centred on the axis and square to it.
@@ -428,9 +561,14 @@ pub fn find(part: &PartDocument, tables: &Standards) -> Found {
         body.face(f)
             .and_then(|x| x.name.as_deref())
             .is_some_and(|n| {
+                // `Import1:F12`, or of a further body `Import1#2:F12`.
                 imports.iter().any(|id| {
-                    n.strip_prefix(id.as_str())
-                        .is_some_and(|r| r.starts_with(':'))
+                    n.strip_prefix(id.as_str()).is_some_and(|r| {
+                        let r = r
+                            .strip_prefix('#')
+                            .map_or(r, |x| x.trim_start_matches(|c: char| c.is_ascii_digit()));
+                        r.starts_with(':')
+                    })
                 })
             })
     };
@@ -467,7 +605,8 @@ pub fn find(part: &PartDocument, tables: &Standards) -> Found {
         };
         let k = c.axis.into_inner();
         let o = c.origin;
-        if !matches!(ctx.piece(f, &o, &k), Some(Piece::Bore { .. })) {
+        // A hole's bore goes all the way round; a strip of a cylinder is a round.
+        if !matches!(ctx.piece(f, &o, &k), Some(Piece::Bore { .. })) || !ctx.full_turn(f, &o, &k) {
             continue;
         }
         // Grow the hole over the faces of revolution about this axis.
@@ -544,6 +683,7 @@ pub fn find(part: &PartDocument, tables: &Standards) -> Found {
         }
     }
     found.groups = group(&found.holes, ctx.tol, body);
+    blends::find_blends(&ctx, &imported, &seen, &mut found);
     found
 }
 
@@ -958,43 +1098,192 @@ fn group(holes: &[FoundHole], tol: Real, body: &BRep) -> Vec<HoleGroup> {
 
 /// The layout of centres `pts` in a plane square to `n`.
 fn layout(pts: &[Point3], n: &Vector3, tol: Real, body: &BRep) -> Layout {
+    let l = pattern_layout(pts, n, tol, body);
+    if l != Layout::Centres {
+        return l;
+    }
+    mirror_layout(pts, n, tol, body).unwrap_or(Layout::Centres)
+}
+
+/// A grid or a circle through every centre, in this order: a whole circle
+/// round a cylinder of the body, a full grid, a whole circle, an arc round a
+/// cylinder of the body, a grid with empty places, an arc.
+fn pattern_layout(pts: &[Point3], n: &Vector3, tol: Real, body: &BRep) -> Layout {
     if pts.len() < 2 {
         return Layout::Centres;
     }
     let circle = circle_layout(pts, n, tol);
-    let grid = grid_layout(pts, n, tol);
-    match (circle, grid) {
-        // Four corners of a square are both: a circle only round a
-        // cylinder of the body (a flange's bore or rim).
-        (Some(c), Some(g)) => {
-            if let Layout::Circle { center, axis, .. } = &c
-                && coaxial_cylinder(body, center, axis, tol)
-            {
-                return c;
-            }
-            g
-        }
-        (Some(c), None) => c,
-        (None, Some(g)) => g,
-        (None, None) => Layout::Centres,
-    }
-}
-
-fn coaxial_cylinder(body: &BRep, c: &Point3, axis: &Vector3, tol: Real) -> bool {
-    body.faces().any(|(f, _)| match surface_of(body, f) {
-        Some(Surface::Cylinder(cy)) => {
-            let v = cy.origin - c;
-            cy.axis.cross(axis).norm() < 1e-6 && (v - axis * v.dot(axis)).norm() < tol
+    let round = |c: &Layout| match c {
+        Layout::Circle { center, axis, .. } => {
+            coaxial_cylinder(body, center, axis, tol, &HashSet::new()).is_some()
         }
         _ => false,
+    };
+    let whole = |c: &Layout| match c {
+        Layout::Circle { angle, missing, .. } => {
+            (angle - std::f64::consts::TAU).abs() < 1e-9 && missing.is_empty()
+        }
+        _ => false,
+    };
+    let (whole_c, arc) = match circle {
+        Some(c) if whole(&c) => (Some(c), None),
+        other => (None, other),
+    };
+    // Four corners of a square are both a grid and a circle: a circle only
+    // round a cylinder of the body (a flange's bore or rim).
+    if let Some(c) = &whole_c
+        && round(c)
+    {
+        return c.clone();
+    }
+    if let Some(g) = grid_layout(pts, n, tol, false) {
+        return g;
+    }
+    if let Some(c) = whole_c {
+        return c;
+    }
+    if let Some(c) = &arc
+        && round(c)
+    {
+        return c.clone();
+    }
+    if let Some(g) = grid_layout(pts, n, tol, true) {
+        return g;
+    }
+    arc.unwrap_or(Layout::Centres)
+}
+
+/// Half of the centres mirrored onto the other half across a plane square to
+/// the entry plane, no centre on it; the half's own layout inside. Planes
+/// are tried from the pairs of the first centre with each other one.
+fn mirror_layout(pts: &[Point3], n: &Vector3, tol: Real, body: &BRep) -> Option<Layout> {
+    if pts.len() < 2 || !pts.len().is_multiple_of(2) {
+        return None;
+    }
+    let tol10 = 10.0 * tol;
+    let mut best: Option<(u8, Layout)> = None;
+    for j in 1..pts.len() {
+        let d = pts[j] - pts[0];
+        let Some(m) = (d - n * d.dot(n)).try_normalize(1e-9) else {
+            continue;
+        };
+        let q = Point3::from((pts[0].coords + pts[j].coords) / 2.0);
+        let side = |p: &Point3| (p - q).dot(&m);
+        if pts.iter().any(|p| side(p).abs() < tol10) {
+            continue;
+        }
+        let image = |p: &Point3| p - m * (2.0 * side(p));
+        let paired = pts
+            .iter()
+            .all(|p| pts.iter().any(|r| (r - image(p)).norm() < tol10));
+        if !paired {
+            continue;
+        }
+        // The half on the side of the first centre is made.
+        let s0 = side(&pts[0]).signum();
+        let half: Vec<usize> = (0..pts.len())
+            .filter(|&i| side(&pts[i]).signum() == s0)
+            .collect();
+        let hp: Vec<Point3> = half.iter().map(|&i| pts[i]).collect();
+        let inner = pattern_layout(&hp, n, tol, body);
+        // A plane of the part's origin first, then a mid plane of two faces.
+        let rank = if mirror_origin_plane(&q, &m).is_some() {
+            0
+        } else if mid_faces(body, &q, &m, tol, &HashSet::new()).is_some() {
+            1
+        } else {
+            2
+        };
+        if best.as_ref().is_none_or(|(r, _)| rank < *r) {
+            best = Some((
+                rank,
+                Layout::Mirror {
+                    point: q,
+                    normal: m,
+                    half,
+                    inner: Box::new(inner),
+                },
+            ));
+        }
+    }
+    best.map(|(_, l)| l)
+}
+
+/// The origin plane through `q` with normal `±m`, if it is one.
+fn mirror_origin_plane(q: &Point3, m: &Vector3) -> Option<super::OriginPlane> {
+    use super::OriginPlane;
+    let k = (0..3).find(|&k| m[k].abs() > 1.0 - 1e-9)?;
+    if q[k].abs() > 1e-6 {
+        return None;
+    }
+    Some(match k {
+        0 => OriginPlane::YZ,
+        1 => OriginPlane::XZ,
+        _ => OriginPlane::XY,
     })
 }
 
+/// Two parallel planar faces of the body (not in `skip`) whose middle is the
+/// plane through `q` with normal `m`: the faces farthest out on either side.
+fn mid_faces(
+    body: &BRep,
+    q: &Point3,
+    m: &Vector3,
+    tol: Real,
+    skip: &HashSet<String>,
+) -> Option<(String, String)> {
+    let mut lo: Option<(Real, String)> = None;
+    let mut hi: Option<(Real, String)> = None;
+    for (f, face) in body.faces() {
+        let Some(Surface::Plane(pl)) = surface_of(body, f) else {
+            continue;
+        };
+        let Some(name) = face.name.clone() else {
+            continue;
+        };
+        if pl.normal.cross(m).norm() > 1e-9 || skip.contains(&name) {
+            continue;
+        }
+        let t = (pl.origin - q).dot(m);
+        if t < 0.0 && lo.as_ref().is_none_or(|(x, _)| t < *x) {
+            lo = Some((t, name));
+        } else if t > 0.0 && hi.as_ref().is_none_or(|(x, _)| t > *x) {
+            hi = Some((t, name));
+        }
+    }
+    let ((a, na), (b, nb)) = (lo?, hi?);
+    ((a + b).abs() < 10.0 * tol).then_some((nb, na))
+}
+
+/// A cylindrical face of the body (not named in `skip`) about the line
+/// through `c` along `axis`.
+fn coaxial_cylinder(
+    body: &BRep,
+    c: &Point3,
+    axis: &Vector3,
+    tol: Real,
+    skip: &HashSet<String>,
+) -> Option<String> {
+    body.faces()
+        .find_map(|(f, face)| match surface_of(body, f) {
+            Some(Surface::Cylinder(cy)) => {
+                let v = cy.origin - c;
+                let on = cy.axis.cross(axis).norm() < 1e-6 && (v - axis * v.dot(axis)).norm() < tol;
+                let name = face.name.clone()?;
+                (on && !skip.contains(&name)).then_some(name)
+            }
+            _ => None,
+        })
+}
+
+/// Centres on one circle at equal steps: round the whole of it, or along an
+/// arc (at least 3 centres) — the arc starts after the widest gap, and
+/// smaller gaps inside it are empty places.
 fn circle_layout(pts: &[Point3], n: &Vector3, tol: Real) -> Option<Layout> {
+    use std::f64::consts::TAU;
     if pts.len() < 3 {
         return None;
     }
-    // The circle through the first point and the two farthest from it.
     let (a, b, c) = (pts[0], pts[1], pts[2]);
     let (u, v) = (b - a, c - a);
     let w = u.cross(&v);
@@ -1014,31 +1303,78 @@ fn circle_layout(pts: &[Point3], n: &Vector3, tol: Real) -> Option<Layout> {
     }
     let x = (a - center) / radius;
     let y = n.cross(&x);
-    let mut ang: Vec<Real> = pts
-        .iter()
-        .map(|p| {
-            let d = p - center;
-            let t = d.dot(&y).atan2(d.dot(&x));
-            // The first point is at 0; a hair below it is 0 too, not a whole turn.
-            if t < -1e-9 {
-                t + std::f64::consts::TAU
-            } else {
-                t.max(0.0)
-            }
-        })
-        .collect();
-    ang.sort_by(|a, b| a.total_cmp(b));
-    let step = std::f64::consts::TAU / pts.len() as Real;
-    let even = ang
+    let ang_of = |p: &Point3| {
+        let d = p - center;
+        let t = d.dot(&y).atan2(d.dot(&x));
+        // The first point is at 0; a hair below it is 0 too, not a whole turn.
+        if t < -1e-9 { t + TAU } else { t.max(0.0) }
+    };
+    let mut order: Vec<(Real, usize)> = pts
         .iter()
         .enumerate()
-        .all(|(i, t)| (t - step * i as Real).abs() * radius < 10.0 * tol);
-    even.then_some(Layout::Circle {
-        first: 0,
+        .map(|(i, p)| (ang_of(p), i))
+        .collect();
+    order.sort_by(|p, q| p.0.total_cmp(&q.0));
+    let m = order.len();
+    let close = |t: Real, s: Real| (t - s).abs() * radius < 10.0 * tol;
+    // Whole circle, equal steps.
+    let step = TAU / m as Real;
+    if order
+        .iter()
+        .enumerate()
+        .all(|(i, (t, _))| close(*t, step * i as Real))
+    {
+        return Some(Layout::Circle {
+            first: 0,
+            center,
+            axis: *n,
+            n: m,
+            radius,
+            angle: TAU,
+            missing: Vec::new(),
+        });
+    }
+    // Gaps between neighbours, the last one round to the first.
+    let gap = |i: usize| {
+        let (t0, t1) = (order[i].0, order[(i + 1) % m].0);
+        if i + 1 == m { t1 + TAU - t0 } else { t1 - t0 }
+    };
+    let widest = (0..m).max_by(|&i, &j| gap(i).total_cmp(&gap(j)))?;
+    let g = (0..m)
+        .filter(|&i| i != widest)
+        .map(gap)
+        .fold(Real::INFINITY, Real::min);
+    if !g.is_finite() || g * radius <= 10.0 * tol {
+        return None;
+    }
+    let start = (widest + 1) % m;
+    let t0 = order[start].0;
+    let mut places = Vec::with_capacity(m);
+    for k in 0..m {
+        let t = (order[(start + k) % m].0 - t0).rem_euclid(TAU);
+        let slot = (t / g).round();
+        if !close(t, slot * g) {
+            return None;
+        }
+        places.push(slot as usize);
+    }
+    let count = places.last().copied()? + 1;
+    // The arc must stay short of the whole turn and be mostly holes.
+    if (count as Real - 1.0) * g >= TAU - g / 2.0 || count > 2 * m {
+        return None;
+    }
+    let missing: Vec<usize> = (0..count)
+        .filter(|s| !places.contains(s))
+        .map(|s| s + 1)
+        .collect();
+    Some(Layout::Circle {
+        first: order[start].1,
         center,
         axis: *n,
-        n: pts.len(),
+        n: count,
         radius,
+        angle: g * (count - 1) as Real,
+        missing,
     })
 }
 
@@ -1061,67 +1397,79 @@ fn evenly(v: &[Real], tol: Real) -> Option<Real> {
         .then_some(s)
 }
 
-fn grid_layout(pts: &[Point3], n: &Vector3, tol: Real) -> Option<Layout> {
+/// A grid through every centre, each row and column with a centre in it;
+/// `gaps`: places of the grid may be empty (at most half of them, the
+/// original's corner taken), else every place has a centre.
+fn grid_layout(pts: &[Point3], n: &Vector3, tol: Real, gaps: bool) -> Option<Layout> {
     let tol = 10.0 * tol;
-    // Candidate first directions: from the first point to each other one,
-    // the origin axes first.
-    let mut dirs: Vec<Vector3> = vec![Vector3::x(), Vector3::y(), Vector3::z()];
-    dirs.extend(
+    // Candidate first directions: the origin axes, then from the first point
+    // to each other one; both ways, so the original can be any corner.
+    let mut base: Vec<Vector3> = vec![Vector3::x(), Vector3::y(), Vector3::z()];
+    base.extend(
         pts.iter()
             .skip(1)
             .filter_map(|p| (p - pts[0]).try_normalize(1e-12)),
     );
+    let dirs = base.iter().flat_map(|d| [*d, -d]);
     for d in dirs {
         let d1 = d - n * d.dot(n);
         let Some(d1) = d1.try_normalize(1e-9) else {
             continue;
         };
-        if (d1.norm() - 1.0).abs() > 1e-9 || d.cross(&d1).norm() > 1e-9 {
+        if d.cross(&d1).norm() > 1e-9 {
             continue; // not in the plane
         }
         let d2 = n.cross(&d1);
         let a: Vec<Real> = pts.iter().map(|p| p.coords.dot(&d1)).collect();
         let b: Vec<Real> = pts.iter().map(|p| p.coords.dot(&d2)).collect();
         let (ua, ub) = (distinct(&a, tol), distinct(&b, tol));
-        if ua.len() * ub.len() != pts.len() {
+        let cells = ua.len() * ub.len();
+        if cells != pts.len() && !(gaps && cells > pts.len() && cells <= 2 * pts.len()) {
             continue;
         }
-        let (Some(s1), s2) = (
+        let (Some(s1), Some(s2)) = (
             evenly(&ua, tol).or((ua.len() == 1).then_some(0.0)),
             evenly(&ub, tol).or((ub.len() == 1).then_some(0.0)),
         ) else {
             continue;
         };
-        let Some(s2) = s2 else { continue };
-        // Every combination present.
-        let full = ua.iter().all(|x| {
-            ub.iter().all(|y| {
-                a.iter()
-                    .zip(&b)
-                    .any(|(p, q)| (p - x).abs() < tol && (q - y).abs() < tol)
-            })
-        });
-        if !full {
+        let at = |x: Real, y: Real| {
+            a.iter()
+                .zip(&b)
+                .position(|(p, q)| (p - x).abs() < tol && (q - y).abs() < tol)
+        };
+        // The original is the first corner.
+        let Some(first) = at(ua[0], ub[0]) else {
+            continue;
+        };
+        // A single column runs along the first direction.
+        let swap = ua.len() == 1;
+        let (d1, u1, s1, d2, u2, s2) = if swap {
+            (d2, &ub, s2, d1, &ua, 0.0)
+        } else {
+            (d1, &ua, s1, d2, &ub, s2)
+        };
+        let mut missing = Vec::new();
+        for (j, y) in u2.iter().enumerate() {
+            for (i, x) in u1.iter().enumerate() {
+                let (p, q) = if swap { (*y, *x) } else { (*x, *y) };
+                if at(p, q).is_none() {
+                    missing.push(j * u1.len() + i + 1);
+                }
+            }
+        }
+        if !gaps && !missing.is_empty() {
             continue;
         }
-        let first = a
-            .iter()
-            .zip(&b)
-            .position(|(p, q)| (p - ua[0]).abs() < tol && (q - ub[0]).abs() < tol)?;
-        // A single column runs along the first direction.
-        let (d1, n1, s1, d2, n2, s2) = if ua.len() == 1 {
-            (d2, ub.len(), s2, d1, 1, 0.0)
-        } else {
-            (d1, ua.len(), s1, d2, ub.len(), s2)
-        };
         return Some(Layout::Grid {
             first,
             d1,
-            n1,
+            n1: u1.len(),
             s1,
             d2,
-            n2,
+            n2: u2.len(),
             s2,
+            missing,
         });
     }
     None
@@ -1136,38 +1484,70 @@ pub struct Proposal {
     pub part: PartDocument,
     /// Ids of the features added, in history order.
     pub added: Vec<String>,
-    /// Groups left out, with the reason (index into [`Found::groups`]).
+    /// Items left out, with the reason (index as in [`Found::items`]).
     pub dropped: Vec<(usize, String)>,
 }
 
-/// Adds the features of groups `accepted` (indices into `found.groups`) to a
-/// copy of `part`: per body one Delete Face with Heal of their faces, then a
-/// Hole per group (`patterns`: one hole + a Pattern where the layout is one).
-/// Each group must rebuild the original body ([`verify`]); one that does not
-/// is left out and listed in [`Proposal::dropped`].
+/// Adds the features of items `accepted` (see [`Found::items`]: hole groups,
+/// then blends) to a copy of `part`: per body one Delete Face with Heal of
+/// their faces, then a Hole per group (`patterns`: one hole + a Pattern or a
+/// Mirror where the layout is one) and a Fillet / Chamfer per size of
+/// blend. Holes come before the blends; when that does not rebuild, the
+/// other way round. Each item must rebuild the original body ([`verify`]);
+/// one that does not is left out and listed in [`Proposal::dropped`].
 pub fn propose(
     part: &PartDocument,
     found: &Found,
     accepted: &[usize],
     patterns: bool,
 ) -> Result<Proposal, String> {
-    // Everything at once first; when that does not check, group by group.
-    let all = build(part, found, accepted, patterns);
-    if let Ok((p, added)) = &all
-        && verify(part, p).is_ok()
-    {
+    let mixed = accepted.iter().any(|&i| i < found.groups.len())
+        && accepted.iter().any(|&i| i >= found.groups.len());
+    let orders: &[bool] = if mixed { &[false, true] } else { &[false] };
+    let attempt =
+        |items: &[usize], flips: &HashSet<usize>| -> Result<(PartDocument, Vec<String>), String> {
+            let mut first = None;
+            for &blends_first in orders {
+                match build(part, found, items, patterns, blends_first, flips)
+                    .and_then(|(p, added)| verify(part, &p).map(|()| (p, added)))
+                {
+                    Ok(x) => return Ok(x),
+                    Err(e) => {
+                        first.get_or_insert(e);
+                    }
+                }
+            }
+            Err(first.unwrap_or_else(|| "nothing to recognise".into()))
+        };
+    // Everything at once first; when that does not check, item by item.
+    let mut flips = HashSet::new();
+    if let Ok((p, added)) = attempt(accepted, &flips) {
         return Ok(Proposal {
-            part: p.clone(),
-            added: added.clone(),
+            part: p,
+            added,
             dropped: Vec::new(),
         });
     }
     let mut good = Vec::new();
     let mut dropped = Vec::new();
     for &g in accepted {
-        match build(part, found, &[g], patterns).and_then(|(p, _)| verify(part, &p)) {
-            Ok(()) => good.push(g),
-            Err(e) => dropped.push((g, e)),
+        let one = HashSet::new();
+        match attempt(&[g], &one) {
+            Ok(_) => good.push(g),
+            Err(e) => {
+                // A two-distance chamfer may have its distances the other way round.
+                let flippable = g
+                    .checked_sub(found.groups.len())
+                    .and_then(|b| found.blends.get(b))
+                    .is_some_and(FoundBlend::can_flip);
+                let flipped: HashSet<usize> = [g].into();
+                if flippable && attempt(&[g], &flipped).is_ok() {
+                    flips.insert(g);
+                    good.push(g);
+                } else {
+                    dropped.push((g, e));
+                }
+            }
         }
     }
     if good.is_empty() {
@@ -1176,8 +1556,7 @@ pub fn propose(
             .map(|(_, e)| e.clone())
             .unwrap_or_else(|| "nothing to recognise".into()));
     }
-    let (p, added) = build(part, found, &good, patterns)?;
-    verify(part, &p)?;
+    let (p, added) = attempt(&good, &flips)?;
     Ok(Proposal {
         part: p,
         added,
@@ -1192,38 +1571,62 @@ fn err(e: impl std::fmt::Display) -> String {
 fn build(
     part: &PartDocument,
     found: &Found,
-    groups: &[usize],
+    items: &[usize],
     patterns: bool,
+    blends_first: bool,
+    flips: &HashSet<usize>,
 ) -> Result<(PartDocument, Vec<String>), String> {
     let mut p = part.clone();
     let mut added = Vec::new();
-    // Fill the holes in, body by body.
+    let groups: Vec<usize> = items
+        .iter()
+        .copied()
+        .filter(|&i| i < found.groups.len())
+        .collect();
+    let blends: Vec<usize> = items
+        .iter()
+        .filter_map(|&i| i.checked_sub(found.groups.len()))
+        .collect();
+    // Fill the holes in and take the blends back to their edges, body by body.
     let mut bodies: Vec<&str> = Vec::new();
-    for &g in groups {
+    let mut faces: HashMap<&str, Vec<FaceRef>> = HashMap::new();
+    for &g in &groups {
         let grp = found.groups.get(g).ok_or("no such group")?;
         for &i in &grp.holes {
-            let b = found.holes[i].body.as_str();
-            if !bodies.contains(&b) {
-                bodies.push(b);
+            let h = &found.holes[i];
+            if !bodies.contains(&h.body.as_str()) {
+                bodies.push(&h.body);
             }
+            faces
+                .entry(&h.body)
+                .or_default()
+                .extend(h.faces.iter().cloned());
         }
     }
+    for &b in &blends {
+        let bl = found.blends.get(b).ok_or("no such blend")?;
+        if !bodies.contains(&bl.body.as_str()) {
+            bodies.push(&bl.body);
+        }
+        faces
+            .entry(&bl.body)
+            .or_default()
+            .extend(bl.faces.iter().cloned());
+    }
+    let title = match (groups.is_empty(), blends.is_empty()) {
+        (false, true) => "Recognized Holes",
+        (true, false) => "Recognized Blends",
+        _ => "Recognized Features",
+    };
     for b in bodies {
         let mut op = DeleteFaceOp::new();
         op.heal = true;
-        for &g in groups {
-            for &i in &found.groups[g].holes {
-                let h = &found.holes[i];
-                if h.body == b {
-                    op.faces.extend(h.faces.iter().cloned());
-                }
-            }
-        }
+        op.faces = faces.remove(b).unwrap_or_default();
         let id = p
             .add_body_op(BodyOpFeature::new(BodyOp::DeleteFace(op)))
             .map_err(err)?;
         if let Some(h) = p.feature_health.get(&id) {
-            return Err(format!("the holes cannot be filled in: {h}"));
+            return Err(format!("the faces cannot be removed: {h}"));
         }
         // The browser says what it is for.
         if let Some(k) = p.features.iter().position(|f| f.id() == id) {
@@ -1231,8 +1634,8 @@ fn build(
             let taken = |n: &str| p.features.iter().any(|f| f.name() == n);
             let name = (1..)
                 .map(|i| match i {
-                    1 => "Recognized Holes".to_owned(),
-                    _ => format!("Recognized Holes {i}"),
+                    1 => title.to_owned(),
+                    _ => format!("{title} {i}"),
                 })
                 .find(|n| !taken(n))
                 .unwrap_or_default();
@@ -1240,18 +1643,103 @@ fn build(
         }
         added.push(id);
     }
+    if blends_first {
+        add_blends(&mut p, found, &blends, flips, &mut added)?;
+        add_holes(&mut p, found, &groups, patterns, &mut added)?;
+    } else {
+        add_holes(&mut p, found, &groups, patterns, &mut added)?;
+        add_blends(&mut p, found, &blends, flips, &mut added)?;
+    }
+    Ok((p, added))
+}
+
+/// One Fillet / Chamfer per body and size of the blends `blends` (indices
+/// into `found.blends`; `flips`: items whose two distances go the other way).
+fn add_blends(
+    p: &mut PartDocument,
+    found: &Found,
+    blends: &[usize],
+    flips: &HashSet<usize>,
+    added: &mut Vec<String>,
+) -> Result<(), String> {
+    let mut sets: Vec<(&FoundBlend, bool, Vec<crate::part::blend::EdgeRef>)> = Vec::new();
+    for &b in blends {
+        let bl = &found.blends[b];
+        let flip = flips.contains(&(b + found.groups.len()));
+        match sets
+            .iter_mut()
+            .find(|(x, f, _)| x.body == bl.body && x.shape == bl.shape && *f == flip)
+        {
+            Some((_, _, e)) => e.extend(bl.edges.iter().cloned()),
+            None => sets.push((bl, flip, bl.edges.clone())),
+        }
+    }
+    for (bl, flip, edges) in sets {
+        let mut def = bl.feature(flip);
+        def.edges = edges;
+        let what = def.command();
+        let id = p.add_blend(def).map_err(err)?;
+        if let Some(h) = p.feature_health.get(&id) {
+            return Err(format!("the {} does not rebuild: {h}", what.to_lowercase()));
+        }
+        added.push(id);
+    }
+    Ok(())
+}
+
+/// The Holes (and their Patterns / Mirrors) of hole groups `groups`.
+fn add_holes(
+    p: &mut PartDocument,
+    found: &Found,
+    groups: &[usize],
+    patterns: bool,
+    added: &mut Vec<String>,
+) -> Result<(), String> {
+    // Faces that go with the holes and blends: no reference may lean on them.
+    let gone: HashSet<String> = found
+        .holes
+        .iter()
+        .flat_map(|h| h.faces.iter())
+        .chain(found.blends.iter().flat_map(|b| b.faces.iter()))
+        .map(|f| f.face.clone())
+        .collect();
     // Cut them again.
     for &g in groups {
         let grp = &found.groups[g];
         let first = &found.holes[grp.holes[0]];
-        let (centres, pattern) = match (&grp.layout, patterns) {
+        let all = || {
+            grp.holes
+                .iter()
+                .map(|&i| found.holes[i].center)
+                .collect::<Vec<_>>()
+        };
+        let one = |k: usize| vec![found.holes[grp.holes[k]].center];
+        let is_pattern = |l: &Layout| matches!(l, Layout::Grid { .. } | Layout::Circle { .. });
+        let (centres, pattern, mirror) = match (&grp.layout, patterns) {
             (Layout::Grid { first: k, .. } | Layout::Circle { first: k, .. }, true) => {
-                (vec![found.holes[grp.holes[*k]].center], true)
+                (one(*k), Some(&grp.layout), None)
             }
-            _ => (
-                grp.holes.iter().map(|&i| found.holes[i].center).collect(),
-                false,
-            ),
+            (
+                Layout::Mirror {
+                    point,
+                    normal,
+                    half,
+                    inner,
+                },
+                true,
+            ) => match inner.as_ref() {
+                Layout::Grid { first: k, .. } | Layout::Circle { first: k, .. } => {
+                    (one(half[*k]), Some(inner.as_ref()), Some((point, normal)))
+                }
+                _ => (
+                    half.iter()
+                        .map(|&k| found.holes[grp.holes[k]].center)
+                        .collect(),
+                    None,
+                    Some((point, normal)),
+                ),
+            },
+            _ => (all(), None, None),
         };
         let (si, ids) = p
             .create_hole_sketch(&first.entry.face, &centres)
@@ -1265,26 +1753,37 @@ fn build(
             return Err(format!("the hole does not rebuild: {h}"));
         }
         added.push(hole.clone());
-        if pattern {
-            added.extend(add_pattern(&mut p, &grp.layout, &hole)?);
+        let mut made = vec![hole];
+        if let Some(l) = pattern.filter(|l| is_pattern(l)) {
+            let ids = add_pattern(p, l, &made[0], &gone)?;
+            if let Some(last) = ids.last() {
+                made.push(last.clone());
+            }
+            added.extend(ids);
+        }
+        if let Some((q, m)) = mirror {
+            added.extend(add_mirror(p, q, m, &made, &gone)?);
         }
     }
-    Ok((p, added))
+    Ok(())
 }
 
-/// A work axis (hidden, Fixed) or an origin axis along `d` through `at`.
+/// An origin axis along `±d` (through `at` when `through`), else a straight
+/// edge of the body along `±d` (a grid's direction needs no place), else a
+/// hidden Fixed work axis. The flag: the line runs against `d`.
 fn axis_ref(
     p: &mut PartDocument,
     at: &Point3,
     d: &Vector3,
-    through_origin: bool,
+    through: bool,
+    gone: &HashSet<String>,
     added: &mut Vec<String>,
 ) -> Result<(LineRef, bool), String> {
     for k in 0..3 {
         let c = d[k];
         let others = (0..3).filter(|&j| j != k).all(|j| d[j].abs() < 1e-9);
         if others && c.abs() > 0.5 {
-            let on = !through_origin || {
+            let on = !through || {
                 let v = at.coords;
                 (v - Vector3::ith(k, 1.0) * v[k]).norm() < 1e-6
             };
@@ -1292,6 +1791,9 @@ fn axis_ref(
                 return Ok((LineRef::Origin(k), c < 0.0));
             }
         }
+    }
+    if !through && let Some((line, flip)) = body_edge_along(p, d, gone) {
+        return Ok((line, flip));
     }
     let mut w = WorkFeature::new(WorkDef::Axis(WorkAxisDef::Fixed {
         origin: [at.x, at.y, at.z],
@@ -1303,7 +1805,67 @@ fn axis_ref(
     Ok((LineRef::Work(id), false))
 }
 
-fn add_pattern(p: &mut PartDocument, layout: &Layout, hole: &str) -> Result<Vec<String>, String> {
+/// A straight edge of the body along `±d` with a name of its own, between
+/// faces that stay (none in `gone`); the longest.
+fn body_edge_along(
+    p: &PartDocument,
+    d: &Vector3,
+    gone: &HashSet<String>,
+) -> Option<(LineRef, bool)> {
+    let body = &p.body;
+    let mut count: HashMap<&str, usize> = HashMap::new();
+    for (_, e) in body.edges() {
+        if let Some(n) = &e.name {
+            *count.entry(n.as_str()).or_default() += 1;
+        }
+    }
+    let mut best: Option<(Real, String, bool)> = None;
+    for (_, e) in body.edges() {
+        let Some(name) = &e.name else { continue };
+        if count.get(name.as_str()) != Some(&1) || edge_faces_named(name).any(|f| gone.contains(f))
+        {
+            continue;
+        }
+        let line = LineRef::Edge(name.clone());
+        let Ok((_, dir)) = line.resolve(body, &p.work) else {
+            continue;
+        };
+        if dir.cross(d).norm() > 1e-9 {
+            continue;
+        }
+        let len = match (body.vertex(e.start), body.vertex(e.end)) {
+            (Some(a), Some(b)) => (b.point - a.point).norm(),
+            _ => 0.0,
+        };
+        if best.as_ref().is_none_or(|(l, _, _)| len > *l + 1e-9) {
+            best = Some((len, name.clone(), dir.dot(d) < 0.0));
+        }
+    }
+    best.map(|(_, n, f)| (LineRef::Edge(n), f))
+}
+
+/// The face names in an edge's name `E[<a>|<b>]`.
+fn edge_faces_named(name: &str) -> impl Iterator<Item = &str> {
+    name.strip_prefix("E[")
+        .and_then(|r| r.split(']').next())
+        .into_iter()
+        .flat_map(|r| r.split('|'))
+}
+
+/// A unit vector square to `m`.
+fn perpendicular(m: &Vector3) -> Vector3 {
+    let k = (0..3)
+        .min_by(|&i, &j| m[i].abs().total_cmp(&m[j].abs()))
+        .unwrap_or(0);
+    m.cross(&Vector3::ith(k, 1.0)).normalize()
+}
+
+fn add_pattern(
+    p: &mut PartDocument,
+    layout: &Layout,
+    hole: &str,
+    gone: &HashSet<String>,
+) -> Result<Vec<String>, String> {
     let mut added = Vec::new();
     let mut def = match layout {
         Layout::Grid {
@@ -1313,17 +1875,18 @@ fn add_pattern(p: &mut PartDocument, layout: &Layout, hole: &str) -> Result<Vec<
             d2,
             n2,
             s2,
+            missing,
             ..
         } => {
             let o = Point3::origin();
             let mut first = PatternDirection::new();
-            let (l1, f1) = axis_ref(p, &o, d1, false, &mut added)?;
+            let (l1, f1) = axis_ref(p, &o, d1, false, gone, &mut added)?;
             first.dir = Some(PullRef::Line(l1));
             first.flip = f1;
             first.count = *n1 as u32;
             first.spacing = *s1;
             let second = if *n2 > 1 {
-                let (l2, f2) = axis_ref(p, &o, d2, false, &mut added)?;
+                let (l2, f2) = axis_ref(p, &o, d2, false, gone, &mut added)?;
                 let mut s = PatternDirection::new();
                 s.dir = Some(PullRef::Line(l2));
                 s.flip = f2;
@@ -1335,29 +1898,101 @@ fn add_pattern(p: &mut PartDocument, layout: &Layout, hole: &str) -> Result<Vec<
             };
             let mut def = PatternFeature::rectangular();
             def.kind = PatternKind::Rectangular { first, second };
+            def.suppressed = missing.clone();
             def
         }
         Layout::Circle {
-            center, axis, n, ..
+            center,
+            axis,
+            n,
+            angle,
+            missing,
+            ..
         } => {
-            let (line, _) = axis_ref(p, center, axis, true, &mut added)?;
+            // The axis of a cylinder of the body that stays, else a line.
+            let (line, flip) = match coaxial_cylinder(
+                &p.body,
+                center,
+                axis,
+                1e-6_f64.max(size_of(&p.body) * 1e-5),
+                gone,
+            ) {
+                Some(face) => {
+                    let mut w = WorkFeature::new(WorkDef::Axis(WorkAxisDef::RevolvedFace { face }));
+                    w.visible = false;
+                    let id = p.add_work(w).map_err(err)?;
+                    added.push(id.clone());
+                    let flip = p.work.axes.get(&id).is_some_and(|(_, d)| d.dot(axis) < 0.0);
+                    (LineRef::Work(id), flip)
+                }
+                None => axis_ref(p, center, axis, true, gone, &mut added)?,
+            };
             let mut def = PatternFeature::circular();
             def.kind = PatternKind::Circular {
                 axis: Some(line),
-                flip: false,
+                flip,
                 count: *n as u32,
-                angle: std::f64::consts::TAU,
+                angle: *angle,
                 fitted: true,
                 midplane: false,
             };
+            def.suppressed = missing.clone();
             def
         }
-        Layout::Centres => return Ok(added),
+        Layout::Centres | Layout::Mirror { .. } => return Ok(added),
     };
     def.features = vec![hole.to_owned()];
     let id = p.add_pattern(def).map_err(err)?;
     if let Some(h) = p.feature_health.get(&id) {
         return Err(format!("the pattern does not rebuild: {h}"));
+    }
+    added.push(id);
+    Ok(added)
+}
+
+/// A Mirror of `features` across the plane through `q` with normal `m`: an
+/// origin plane, else the mid plane of two faces of the body, else a hidden
+/// Fixed work plane.
+fn add_mirror(
+    p: &mut PartDocument,
+    q: &Point3,
+    m: &Vector3,
+    features: &[String],
+    gone: &HashSet<String>,
+) -> Result<Vec<String>, String> {
+    use super::placement::PlaneRef;
+    use super::work::WorkPlaneDef;
+    let mut added = Vec::new();
+    let tol = (size_of(&p.body) * 1e-5).max(1e-5);
+    let plane = if let Some(o) = mirror_origin_plane(q, m) {
+        PlaneRef::Origin(o)
+    } else {
+        let def = match mid_faces(&p.body, q, m, tol, gone) {
+            Some((a, b)) => WorkPlaneDef::Midplane {
+                a: PlaneRef::Face(a),
+                b: PlaneRef::Face(b),
+            },
+            None => {
+                let x = perpendicular(m);
+                WorkPlaneDef::Fixed {
+                    origin: [q.x, q.y, q.z],
+                    normal: [m.x, m.y, m.z],
+                    x_axis: [x.x, x.y, x.z],
+                }
+            }
+        };
+        let mut w = WorkFeature::new(WorkDef::Plane(def));
+        w.visible = false;
+        let id = p.add_work(w).map_err(err)?;
+        added.push(id.clone());
+        PlaneRef::Work(id)
+    };
+    let mut def = PatternFeature::mirror();
+    def.kind = PatternKind::Mirror { plane: Some(plane) };
+    def.features = features.to_vec();
+    let id = p.add_pattern(def).map_err(err)?;
+    if let Some(h) = p.feature_health.get(&id) {
+        return Err(format!("the mirror does not rebuild: {h}"));
     }
     added.push(id);
     Ok(added)
@@ -1421,6 +2056,10 @@ pub fn verify(original: &PartDocument, rebuilt: &PartDocument) -> Result<(), Str
     }
     Ok(())
 }
+
+#[path = "recognize_blends.rs"]
+mod blends;
+pub use blends::{BlendShape, FoundBlend};
 
 #[cfg(test)]
 #[path = "recognize_tests.rs"]

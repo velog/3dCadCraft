@@ -6,6 +6,7 @@
 use eframe::egui;
 
 use super::CadCraftApp;
+use super::i18n::tr;
 use super::icons::{self, Icon};
 use super::select::SelItem;
 use crate::part::recognize::{self, Found, Layout};
@@ -20,8 +21,10 @@ pub(super) struct RecognizeUi {
     pub open: bool,
     /// What the last search found.
     found: Option<Found>,
-    /// Accepted groups (by index into `found.groups`).
+    /// Accepted items (hole groups, then blends: `Found::items`).
     accept: Vec<bool>,
+    /// Rounds and chamfers are searched (stage 2).
+    blends: bool,
     /// One hole + a pattern where the centres make one (else a Hole with several centres).
     patterns: bool,
     /// The group whose faces are lit.
@@ -36,14 +39,16 @@ impl CadCraftApp {
     /// Opens the window and searches the active part.
     pub(super) fn recognize_start(&mut self) {
         if recognize::import_ids(self.part()).is_empty() {
-            self.file_status = Some(Err(format!(
-                "{CMD}: the part has no imported body (3D Model › Import)"
-            )));
+            self.file_status = Some(Err(tr(
+                "Recognize Features: the part has no imported body (3D Model › Import)",
+            )
+            .into_owned()));
             return;
         }
         let r = &mut self.recognize;
         r.open = true;
         r.patterns = true;
+        r.blends = true;
         r.note = None;
         self.recognize_find();
     }
@@ -51,7 +56,7 @@ impl CadCraftApp {
     fn recognize_find(&mut self) {
         let found = recognize::find(self.part(), Standards::global());
         let r = &mut self.recognize;
-        r.accept = vec![true; found.groups.len()];
+        r.accept = vec![true; found.items()];
         r.lit = None;
         r.found = Some(found);
     }
@@ -92,13 +97,14 @@ impl CadCraftApp {
         self.layout
             .place("recognize", ctx.content_rect(), true, win)
             .show(ctx, |ui| {
-                ui.label(egui::RichText::new("Feature types").strong());
+                ui.label(egui::RichText::new(tr("Feature types")).strong());
                 ui.horizontal_wrapped(|ui| {
                     let mut on = true;
                     ui.add_enabled(false, egui::Checkbox::new(&mut on, "Holes"))
-                        .on_disabled_hover_text("Stage 1: always searched (spec 7.7b 1.1-1.11)");
+                        .on_disabled_hover_text(tr("Holes are always searched (spec 7.7b stage 1)"));
+                    ui.checkbox(&mut r.blends, "Fillets and chamfers")
+                        .on_hover_text(tr("Rounds of one radius and chamfers between planar faces (spec 7.7b stage 2)"));
                     for (label, row) in [
-                        ("Fillets and chamfers", "spec 7.7b stage 2"),
                         ("Pockets and bosses", "spec 7.7b stage 3"),
                         ("Base (Extrude / Revolve)", "spec 7.7b stage 4"),
                     ] {
@@ -110,25 +116,34 @@ impl CadCraftApp {
                     }
                 });
                 ui.horizontal(|ui| {
-                    ui.label("Equal holes:");
+                    ui.label(tr("Equal holes"));
                     ui.radio_value(&mut r.patterns, true, "Hole + Pattern")
-                        .on_hover_text("One hole and a Rectangular / Circular Pattern where the centres make one");
+                        .on_hover_text(tr("One hole and a Rectangular / Circular Pattern or a Mirror where the centres make one"));
                     ui.radio_value(&mut r.patterns, false, "One Hole, several centres");
                 });
                 ui.separator();
                 let Some(found) = &r.found else {
                     return;
                 };
-                if found.groups.is_empty() && found.left.is_empty() {
-                    ui.label("No holes found on the imported bodies.");
+                if found.items() == 0 && found.left.is_empty() {
+                    ui.label(tr("Nothing to recognise was found on the imported bodies."));
                 }
                 egui::ScrollArea::vertical()
                     .max_height(320.0)
                     .show(ui, |ui| {
-                        for (g, grp) in found.groups.iter().enumerate() {
-                            let icon = match (&grp.layout, r.patterns) {
-                                (Layout::Grid { .. }, true) => Icon::PatternRect,
-                                (Layout::Circle { .. }, true) => Icon::PatternCirc,
+                        for g in 0..found.items() {
+                            let blend = g.checked_sub(found.groups.len()).and_then(|b| found.blends.get(b));
+                            if blend.is_some() && !r.blends {
+                                continue;
+                            }
+                            let icon = match (found.groups.get(g).map(|x| &x.layout), blend, r.patterns) {
+                                (_, Some(b), _) => match b.shape {
+                                    recognize::BlendShape::Fillet { .. } => Icon::FilletEdge,
+                                    recognize::BlendShape::Chamfer { .. } => Icon::ChamferEdge,
+                                },
+                                (Some(Layout::Grid { .. }), _, true) => Icon::PatternRect,
+                                (Some(Layout::Circle { .. }), _, true) => Icon::PatternCirc,
+                                (Some(Layout::Mirror { .. }), _, true) => Icon::Mirror,
                                 _ => Icon::Hole,
                             };
                             ui.horizontal(|ui| {
@@ -140,18 +155,11 @@ impl CadCraftApp {
                                     egui::Sense::hover(),
                                 );
                                 icons::paint(ui.painter(), rect, icon, &pal);
-                                let text = grp.label(found);
                                 let resp = ui.add(
-                                    egui::Label::new(text).sense(egui::Sense::click()),
+                                    egui::Label::new(found.item_label(g)).sense(egui::Sense::click()),
                                 );
                                 if resp.hovered() || resp.clicked() {
-                                    light = Some(
-                                        grp.holes
-                                            .iter()
-                                            .flat_map(|&i| found.holes[i].faces.iter())
-                                            .map(|f| f.face.clone())
-                                            .collect(),
-                                    );
+                                    light = Some(found.item_faces(g));
                                     r.lit = Some(g);
                                 }
                             });
@@ -167,7 +175,11 @@ impl CadCraftApp {
                                 icons::paint(ui.painter(), rect, Icon::Hole, &off);
                                 let resp = ui.add(
                                     egui::Label::new(
-                                        egui::RichText::new(format!("Left alone: {}", l.reason))
+                                        egui::RichText::new(format!(
+                                            "{}: {}",
+                                            tr("Left alone"),
+                                            tr(&l.reason)
+                                        ))
                                             .weak(),
                                     )
                                     .sense(egui::Sense::click()),
@@ -184,14 +196,19 @@ impl CadCraftApp {
                 }
                 ui.separator();
                 ui.horizontal(|ui| {
-                    if ui.button("Find Again").clicked() {
+                    if ui.button(tr("Find Again")).clicked() {
                         again = true;
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.button("Cancel").clicked() {
                             cancel = true;
                         }
-                        let any = r.accept.iter().any(|&a| a);
+                        let n_groups = found.groups.len();
+                        let any = r
+                            .accept
+                            .iter()
+                            .enumerate()
+                            .any(|(i, &a)| a && (r.blends || i < n_groups));
                         if ui
                             .add_enabled(any && !r.busy, egui::Button::new("OK"))
                             .clicked()
@@ -222,11 +239,13 @@ impl CadCraftApp {
         let Some(found) = r.found.clone() else {
             return;
         };
+        let n_groups = found.groups.len();
+        let blends = r.blends;
         let accepted: Vec<usize> = r
             .accept
             .iter()
             .enumerate()
-            .filter_map(|(i, &a)| a.then_some(i))
+            .filter_map(|(i, &a)| (a && (blends || i < n_groups)).then_some(i))
             .collect();
         let patterns = r.patterns;
         r.busy = true;
@@ -238,7 +257,7 @@ impl CadCraftApp {
                 let mut line = format!("{} feature(s) added", prop.added.len());
                 if !prop.dropped.is_empty() {
                     line += &format!(
-                        "; {} group(s) left out: {}",
+                        "; {} item(s) left out: {}",
                         prop.dropped.len(),
                         prop.dropped[0].1
                     );

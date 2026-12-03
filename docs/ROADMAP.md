@@ -303,9 +303,13 @@ Before each step: verify its rows against the Inventor 2027 help (spec §7).
   1. Holes (simple, counterbore, countersink, drill point, through / blind, tapped by the standards tables)
      and patterns of holes (rectangular, circular, mirror).
      2026-12-03: [spec 7.7b](spec/7.7b-feature-recognition.md) written; holes, rectangular and circular
-     patterns found, proposed and verified (`part::recognize`), window `RCF`; mirror and the visual check open.
+     patterns found, proposed and verified (`part::recognize`), window `RG`. Later the same day: grids with
+     empty places and arcs (suppressed copies), Mirror of a half, directions along the body's own edges,
+     several bodies; the visual check of these open.
   2. Fillets and chamfers (tangent cylinder / torus strips), removed from the body to uncover the sharp
-     edges; needs Delete Face healing over curved neighbours.
+     edges. 2026-12-03: constant rounds (outer / inner, chains) and equal / two-distance chamfers between
+     planes found and proposed (Delete Face with Heal + Fillet / Chamfer), corner patches, setbacks and
+     variable rounds left alone with the reason; healing over curved neighbours is the kernel's to give.
   3. Pockets, slots and bosses as Extrude Cut / Join of an exact profile to a depth.
   4. The base as Extrude or Revolve (all faces of revolution about one axis), sketches with constraints and
      dimensions.

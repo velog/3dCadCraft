@@ -844,7 +844,7 @@ pub static COMMANDS: &[Command] = &[
         .tip("Brings a STEP file's bodies into the part as a base feature (File → Open reads STEP too)")
         .at(&[M_CREATE]),
     c("part.recognize", "Recognize Features", "Разпознаване на елементи", Icon::Recognize)
-        .alias(&["RCF"])
+        .alias(&["RG"])
         .run(Action::App(AppCmd::RecognizeFeatures))
         .at(&[M_CREATE])
         .env(PART)
