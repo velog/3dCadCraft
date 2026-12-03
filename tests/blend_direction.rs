@@ -731,8 +731,8 @@ fn an_inclined_cut_is_an_exact_ellipse() {
     assert!(volume(&p) < before, "the chamfer must take material away");
 }
 
-/// `Body::edges` divides the edges without meshing a face: the same polylines, in the same order
-/// and direction, bit for bit, as those of the mesh.
+/// `Body::edges` divides the edges without meshing a face: the same edges as the mesh's, in the
+/// same order and direction, on the same curves.
 #[test]
 fn edges_without_a_mesh_are_those_of_the_mesh() {
     use solidcore_record::{Loop2, Plane, Region2, Vec2, Vec3};
@@ -771,13 +771,39 @@ fn edges_without_a_mesh_are_those_of_the_mesh() {
                 body.edges(tol).unwrap(),
             );
             assert_eq!(mesh.edges.len(), edges.len(), "{name}");
+            // The kernel now divides edges itself (`edge_points`), not through its mesher: the
+            // same edges in the same order and direction, the same ends, every point on the
+            // mesh's polyline within the chord tolerance (the divisions may differ).
+            let d = |a: &Vec3, b: &Vec3| {
+                ((a.x - b.x).powi(2) + (a.y - b.y).powi(2) + (a.z - b.z).powi(2)).sqrt()
+            };
+            let to_seg = |p: &Vec3, a: &Vec3, b: &Vec3| {
+                let (ab, ap) = (*b - *a, *p - *a);
+                let l2 = ab.x * ab.x + ab.y * ab.y + ab.z * ab.z;
+                let t = if l2 > 0.0 {
+                    ((ap.x * ab.x + ap.y * ab.y + ap.z * ab.z) / l2).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                d(p, &(*a + ab * t))
+            };
             for (m, e) in mesh.edges.iter().zip(&edges) {
-                assert_eq!(m.len(), e.points.len(), "{name}");
-                let bits = |p: &Vec3| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
+                let (Some(m0), Some(e0), Some(m1), Some(e1)) =
+                    (m.first(), e.points.first(), m.last(), e.points.last())
+                else {
+                    panic!("{name}: an empty edge");
+                };
                 assert!(
-                    m.iter().zip(&e.points).all(|(a, b)| bits(a) == bits(b)),
-                    "{name} at {tol}"
+                    d(m0, e0) <= 1e-9 && d(m1, e1) <= 1e-9,
+                    "{name} at {tol}: ends"
                 );
+                for p in &e.points {
+                    let off = m
+                        .windows(2)
+                        .map(|w| to_seg(p, &w[0], &w[1]))
+                        .fold(f64::MAX, f64::min);
+                    assert!(off <= tol, "{name} at {tol}: {off:e} off the mesh's edge");
+                }
             }
         }
     }
