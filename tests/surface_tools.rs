@@ -295,13 +295,57 @@ fn patch_rect(p: &mut PartDocument, a: (Real, Real), b: (Real, Real)) -> String 
 }
 
 /// The name of the face of the display body nearest `q`.
+/// The point of triangle `a b c` nearest `p` (Ericson, Real-Time Collision Detection, 5.1.5).
+fn closest_on_triangle(
+    p: cadcraft3d::kernel::Point3,
+    a: cadcraft3d::kernel::Point3,
+    b: cadcraft3d::kernel::Point3,
+    c: cadcraft3d::kernel::Point3,
+) -> cadcraft3d::kernel::Point3 {
+    let (ab, ac, ap) = (b - a, c - a, p - a);
+    let (d1, d2) = (ab.dot(&ap), ac.dot(&ap));
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return a;
+    }
+    let bp = p - b;
+    let (d3, d4) = (ab.dot(&bp), ac.dot(&bp));
+    if d3 >= 0.0 && d4 <= d3 {
+        return b;
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        return a + ab * (d1 / (d1 - d3));
+    }
+    let cp = p - c;
+    let (d5, d6) = (ab.dot(&cp), ac.dot(&cp));
+    if d6 >= 0.0 && d5 <= d6 {
+        return c;
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        return a + ac * (d2 / (d2 - d6));
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        return b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6)));
+    }
+    let den = 1.0 / (va + vb + vc);
+    a + ab * (vb * den) + ac * (vc * den)
+}
+
 fn face_near(p: &PartDocument, q: [Real; 3]) -> String {
     let q = cadcraft3d::kernel::Point3::new(q[0], q[1], q[2]);
+    // By the distance to the face's triangles: a flat wall comes as two
+    // triangles, whose corners are as near to a point mid-wall as the next
+    // wall's.
     let d = |f: &cadcraft3d::kernel::Face| {
         f.mesh.as_ref().map_or(Real::MAX, |m| {
-            m.positions
+            m.triangles
                 .iter()
-                .map(|x| (x - q).norm())
+                .map(|t| {
+                    let [a, b, c] = t.map(|i| m.positions[i as usize]);
+                    (closest_on_triangle(q, a, b, c) - q).norm()
+                })
                 .fold(Real::MAX, Real::min)
         })
     };

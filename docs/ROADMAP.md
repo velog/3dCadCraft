@@ -564,6 +564,17 @@ What agents driving SolidCraft's MCP server ran into (SolidCraft-Agent-Skills, s
 
 ## Next big step: catch up with SolidCraft (2026-10-31)
 
+### SolidCraft 2bddc67 (2026-12-03)
+
+The pin moved from `c7dcab1` to `2bddc670f` with solidcore through our fork (`velog/solidcore`,
+`solidcore-update4` = solidcore `6859c70` + our 11 fixes); `vendor/README.md` lists what was kept,
+dropped and adapted. Gained: five STEP regressions import now (`tests/step_corpus`), Face Draft
+without Automatic Blending builds instead of refusing, r1/grille's volume is exact. Open:
+
+- **Fillet of a round's floor arc** (`tests/fillet_tangent_rim.rs`, ignored): the tangent chain's
+  blend is not certified within solidcore's work allowed (1016 spans halved); it was built before.
+- Heavy and timed suites (`cargo xtask heavy`, `perf`) on the new pin: not run yet.
+
 ### solidcore probe (branch `solidcore-probe`, not merged)
 
 The pin moved to SolidCraft `c7dcab1` on solidcore `31eea8e`; SolidCraft itself is still on an older
