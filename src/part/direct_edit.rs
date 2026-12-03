@@ -79,7 +79,8 @@ pub enum DirectStep {
         /// How far (mm).
         distance: Real,
     },
-    /// Scale › Uniform of whole solids about `center`.
+    /// Scale of whole solids about `center`: Uniform by `factor`, Non Uniform by `axes` (X, Y, Z;
+    /// `factor` is then ignored).
     Scale {
         /// The solids (persistent names).
         solids: Vec<String>,
@@ -87,6 +88,9 @@ pub enum DirectStep {
         center: [Real; 3],
         /// The factor.
         factor: Real,
+        /// Non Uniform: a factor along each of X, Y and Z.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        axes: Option<[Real; 3]>,
     },
 }
 
@@ -199,7 +203,14 @@ impl DirectStep {
                     return Err("the angle is not a number".into());
                 }
             }
-            DirectStep::Scale { factor, .. } if !(factor.is_finite() && *factor > 0.0) => {
+            DirectStep::Scale { axes: Some(a), .. }
+                if !a.iter().all(|f| f.is_finite() && *f > 0.0) =>
+            {
+                return Err("each scale factor must be greater than 0".into());
+            }
+            DirectStep::Scale {
+                factor, axes: None, ..
+            } if !(factor.is_finite() && *factor > 0.0) => {
                 return Err("the scale factor must be greater than 0".into());
             }
             _ => {}
@@ -248,6 +259,17 @@ impl DirectEditOp {
             DirectStep::MoveSolids {
                 solids, distance, ..
             } => format!("Move {} solid(s) {distance} mm", solids.len()),
+            DirectStep::Scale {
+                solids,
+                axes: Some(a),
+                ..
+            } => format!(
+                "Scale {} solid(s) by {} x {} x {}",
+                solids.len(),
+                a[0],
+                a[1],
+                a[2]
+            ),
             DirectStep::Scale { solids, factor, .. } => {
                 format!("Scale {} solid(s) by {factor}", solids.len())
             }
@@ -434,13 +456,13 @@ fn resize(
             r.face
         )));
     };
-    // The material's side: just inside the wall towards the axis.
-    let foot = origin + axis * (at - origin).dot(&axis);
-    let to_axis = (foot - at)
-        .try_normalize(1e-12)
-        .unwrap_or_else(Vector3::zeros);
-    let boss = exact::contains(&s, at + to_axis * (r0 * 1e-3).max(1e-4));
-    if !boss && let Some(done) = rebore(&s, f, origin, axis, r0, radius, &r.face) {
+    let wall = Wall {
+        origin,
+        axis,
+        radius: r0,
+    };
+    let boss = !is_hole(&s, at, wall);
+    if !boss && let Some(done) = rebore(&s, f, wall, Vector3::zeros(), radius) {
         all[b] = done;
         return Ok(());
     }
@@ -450,20 +472,44 @@ fn resize(
     Ok(())
 }
 
-/// A through hole made again at radius `r1`: its wall deleted (healed), then a new cylinder cut
-/// along the same axis — far cheaper than the kernel's offset of a cylinder (spec 5.5a §6).
-/// `None` when the hole is not a whole turn open at both ends, or the result is not the volume
-/// it must be.
-fn rebore(
-    s: &ExactSolid,
-    f: usize,
+/// A cylinder face's axis and radius.
+#[derive(Clone, Copy)]
+struct Wall {
     origin: Point3,
     axis: Vector3,
-    r0: Real,
-    r1: Real,
-    name: &str,
-) -> Option<ExactSolid> {
+    radius: Real,
+}
+
+/// Whether the cylinder `w` of `s` through `at` is a hole's wall: no material just inside it.
+fn is_hole(s: &ExactSolid, at: Point3, w: Wall) -> bool {
+    let foot = w.origin + w.axis * (at - w.origin).dot(&w.axis);
+    let to_axis = (foot - at)
+        .try_normalize(1e-12)
+        .unwrap_or_else(Vector3::zeros);
+    !exact::contains(s, at + to_axis * (w.radius * 1e-3).max(1e-4))
+}
+
+/// A through hole made again at radius `r1`, its axis moved by `shift` (square to it): its wall
+/// deleted (healed), then a new cylinder cut — far cheaper than the kernel's offset or motion of a
+/// cylinder (spec 5.5a §6). The new wall takes the old wall's name (Hole's rule: every piece of
+/// one wall has one name). `None` when the hole is not a whole turn open at both ends, its pieces
+/// carry different names (the kernel's own operation keeps each), or the result is not the volume
+/// it must be.
+fn rebore(s: &ExactSolid, f: usize, wall: Wall, shift: Vector3, r1: Real) -> Option<ExactSolid> {
+    let Wall {
+        origin,
+        axis,
+        radius: r0,
+    } = wall;
     let faces = exact::same_surface(s, &[f]);
+    let names = s.names();
+    let name = names.get(f).cloned().flatten()?;
+    if faces
+        .iter()
+        .any(|&g| names.get(g).cloned().flatten().as_deref() != Some(name.as_str()))
+    {
+        return None;
+    }
     let areas = exact::face_areas(s, &faces).ok()?;
     let area: Real = areas.iter().map(|a| a.0).sum();
     if area <= 0.0 {
@@ -488,11 +534,11 @@ fn rebore(
     }
     let healed = exact::delete_faces(s, &faces, true).ok()?;
     let tool = exact::cylinder(
-        foot - axis * (len / 2.0 + margin),
+        foot + shift - axis * (len / 2.0 + margin),
         axis,
         r1,
         len + 2.0 * margin,
-        name,
+        &name,
     )
     .ok()?;
     let out = exact::boolean(&healed, &tool, ExactOp::Cut).ok()??;
@@ -542,6 +588,28 @@ fn apply(step: &DirectStep, all: &mut [ExactSolid]) -> Result<(), Fail> {
                     if (c.abs() - 1.0).abs() < 1e-9 {
                         all[b] = exact::offset_faces(&all[b], &[at], distance * c)
                             .map_err(kernel(step))?;
+                        continue;
+                    }
+                }
+                // A through hole moved sideways: cut again at its new place.
+                if let FaceShape::Cylinder {
+                    origin,
+                    axis,
+                    radius,
+                } = exact::face_shape(&all[b], f)
+                {
+                    let w = Wall {
+                        origin,
+                        axis,
+                        radius,
+                    };
+                    let t = dir * *distance;
+                    let shift = t - axis * t.dot(&axis);
+                    if shift.norm() > 1e-9
+                        && is_hole(&all[b], at, w)
+                        && let Some(done) = rebore(&all[b], f, w, shift, radius)
+                    {
+                        all[b] = done;
                         continue;
                     }
                 }
@@ -605,14 +673,21 @@ fn apply(step: &DirectStep, all: &mut [ExactSolid]) -> Result<(), Fail> {
             solids,
             center,
             factor,
+            axes,
         } => {
             let c = v3(center);
+            let k = axes.map_or(Vector3::repeat(*factor), |a| v3(&a));
             let m = nalgebra::Matrix4::new_translation(&c)
-                * nalgebra::Matrix4::new_scaling(*factor)
+                * nalgebra::Matrix4::new_nonuniform_scaling(&k)
                 * nalgebra::Matrix4::new_translation(&-c);
             for n in solids {
                 let i = solid(all, n)?;
-                all[i] = exact::similar(&all[i], &m).map_err(kernel(step))?;
+                all[i] = if axes.is_some() {
+                    exact::affine(&all[i], &m)
+                } else {
+                    exact::similar(&all[i], &m)
+                }
+                .map_err(kernel(step))?;
             }
         }
     }

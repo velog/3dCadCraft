@@ -304,6 +304,7 @@ fn move_and_scale_solids() {
             solids: vec![body],
             center: [0.0, 10.0, 0.0],
             factor: 2.0,
+            axes: None,
         },
         "Scale ×2",
     )
@@ -311,6 +312,50 @@ fn move_and_scale_solids() {
     let m = p.exact_bodies.0[0].measure_full().unwrap();
     near(m.volume, 24000.0 * 8.0, "Scale ×2");
     assert!((m.bbox.1.x - 80.0).abs() < 1e-6);
+}
+
+#[test]
+fn scale_a_solid_by_axes() {
+    let mut p = block();
+    let body = p.exact_bodies.0[0].name.clone().unwrap();
+    let (lo, hi) = p.exact_bodies.0[0].measure_full().unwrap().bbox;
+    edit(
+        &mut p,
+        DirectStep::Scale {
+            solids: vec![body],
+            center: [0.0, 0.0, 0.0],
+            factor: 1.0,
+            axes: Some([2.0, 1.0, 0.5]),
+        },
+        "Scale 2 x 1 x 0.5",
+    )
+    .unwrap();
+    let m = p.exact_bodies.0[0].measure_full().unwrap();
+    near(m.volume, 24000.0, "Scale 2 x 1 x 0.5");
+    for (k, f) in [2.0, 1.0, 0.5].into_iter().enumerate() {
+        assert!(
+            (m.bbox.1[k] - m.bbox.0[k] - (hi[k] - lo[k]) * f).abs() < 1e-6,
+            "axis {k}"
+        );
+    }
+    // A factor of zero flattens the solid: refused, nothing changes.
+    let mut q = block();
+    let body = q.exact_bodies.0[0].name.clone().unwrap();
+    let n = q.features.len();
+    assert!(
+        edit(
+            &mut q,
+            DirectStep::Scale {
+                solids: vec![body],
+                center: [0.0; 3],
+                factor: 1.0,
+                axes: Some([1.0, 0.0, 1.0]),
+            },
+            "Scale flat",
+        )
+        .is_err()
+    );
+    assert_eq!(q.features.len(), n);
 }
 
 #[test]
@@ -377,4 +422,64 @@ fn sample_file_when_asked() {
     let mut project = cadcraft3d::document::Project::new("DirectEdit");
     project.add_document("Part1", cadcraft3d::document::DocumentData::Part(p));
     project.save(std::path::Path::new(&path)).unwrap();
+}
+
+/// A hole made by the Hole command: its walls are named `Hole1:<role>:1`, and a moved or
+/// resized wall keeps that name, whichever kernel pieces carry it.
+#[test]
+fn a_reshaped_hole_keeps_its_names() {
+    use cadcraft3d::part::{HoleCenter, HoleFeature, HoleSpec};
+    let mut p = plate(80.0, 60.0, 10.0);
+    let (i, ids) = p
+        .create_hole_sketch("Extrusion1:End", &[Point3::new(30.0, 30.0, 10.0)])
+        .unwrap();
+    let mut def = HoleFeature::new(HoleSpec::simple(10.0, 10.0));
+    def.sketch = p.sketches[i].id.clone();
+    def.centers = ids.into_iter().map(HoleCenter::Point).collect();
+    p.add_hole(def).unwrap();
+    let names = |p: &PartDocument| {
+        let mut v: Vec<String> = p.body.faces().filter_map(|(_, f)| f.name.clone()).collect();
+        v.sort();
+        v.dedup();
+        v
+    };
+    let before = names(&p);
+    let wall = hole_wall(&p);
+    assert!(wall.face.starts_with("Hole1:"), "{}", wall.face);
+    let whole = 80.0 * 60.0 * 10.0;
+    let mut q = p.clone();
+    edit(
+        &mut q,
+        DirectStep::Radius {
+            faces: vec![wall.clone()],
+            radius: 7.0,
+        },
+        "Hole1 r 5 -> 7",
+    )
+    .unwrap();
+    near(solid_volume(&q), whole - PI * 49.0 * 10.0, "Hole1 r 5 -> 7");
+    assert_eq!(names(&q), before, "a resized hole keeps its names");
+    let mut q = p.clone();
+    let t = Instant::now();
+    edit(
+        &mut q,
+        DirectStep::Move {
+            faces: vec![wall],
+            direction: [1.0, 0.0, 0.0],
+            distance: 10.0,
+            blending: true,
+        },
+        "Hole1 +10 in X",
+    )
+    .unwrap();
+    let ms = t.elapsed().as_millis();
+    let m = q.exact_bodies.0[0].measure_full().unwrap();
+    near(m.volume, whole - PI * 25.0 * 10.0, "Hole1 +10 in X");
+    assert!((m.centroid.x - 40.0).abs() < 1e-3, "{}", m.centroid.x);
+    assert_eq!(names(&q), before, "a moved hole keeps its names");
+    // Rule 20: a moved hole is cut again at its new place, not reshaped by the kernel.
+    assert!(
+        ms < 2000 || std::env::var_os("CADCRAFT3D_NO_BUDGETS").is_some(),
+        "{ms} ms"
+    );
 }

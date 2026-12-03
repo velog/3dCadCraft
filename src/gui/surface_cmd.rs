@@ -738,7 +738,18 @@ impl CadCraftApp {
     /// OK of a surface command: the feature added (or, in Edit Feature, replaced). Returns
     /// whether the panel closes.
     pub(super) fn surface_ok(&mut self, d: &PartDialog) -> bool {
+        self.surface_commit(d, false)
+    }
+
+    /// Apply of Direct Edit: the edit is made, the panel stays for the next one.
+    pub(super) fn surface_apply(&mut self, d: &PartDialog) {
+        self.surface_commit(d, true);
+    }
+
+    /// OK (`keep_open` false) or Apply of a surface command's panel.
+    fn surface_commit(&mut self, d: &PartDialog, keep_open: bool) -> bool {
         let title = d.kind.title();
+        let direct = super::direct_edit::is_direct(d);
         let old = d.feature.and_then(|k| match self.part().features.get(k) {
             Some(Feature::BodyOp(b)) => Some(b.clone()),
             _ => None,
@@ -772,7 +783,22 @@ impl CadCraftApp {
                 Ok(_) => {
                     app.file_status = None;
                     app.scene_dirty = true;
+                    if keep_open {
+                        if let Some(p) = app.part_planned.as_mut() {
+                            p.applied();
+                        }
+                        return;
+                    }
                     app.part_planned = None;
+                    if direct {
+                        // Properties shows the feature just made (or edited).
+                        app.sel.clear();
+                        app.face_sel = None;
+                        app.edge_sel = None;
+                        app.selection = super::Selection::Feature(
+                            feature.unwrap_or(app.part().last_inserted()),
+                        );
+                    }
                     if fit {
                         // A new file is anywhere and any size.
                         app.fit_view();
@@ -900,6 +926,11 @@ impl CadCraftApp {
             }
             _ => return,
         };
+        // Direct Edit's picks are its faces / solids (drawn in the selector's colour, rule 23).
+        let direct_picks = match &b.op {
+            BodyOp::DirectEdit(o) => self.direct_edit_picks(o),
+            _ => Vec::new(),
+        };
         self.start_part_planned(kind);
         let Some(d) = self.part_planned.as_mut() else {
             return;
@@ -934,7 +965,7 @@ impl CadCraftApp {
                 d.set_index(0, "Condition", usize::from(o.tangent.is_some()));
             }
             BodyOp::Trim(o) => d.set_check(0, "Invert Selection", o.invert),
-            BodyOp::DirectEdit(o) => CadCraftApp::direct_fill(d, o),
+            BodyOp::DirectEdit(o) => CadCraftApp::direct_fill(d, o, direct_picks),
             BodyOp::Grill(_)
             | BodyOp::Boss(_)
             | BodyOp::Rest(_)

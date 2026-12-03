@@ -6631,6 +6631,8 @@ impl CadCraftApp {
         // Measure into a field takes the click first (`measure_pick`).
         if on_cube.is_none() {
             self.measure_pick_click(&mut response, rect);
+            // Direct Edit: its triad and glyphs take their clicks (`gui/direct_edit.rs`).
+            self.direct_view_click(&mut response, rect);
         }
         // --- picking a sketch plane ---
         let picking = matches!(self.mode, Mode::PickPlane(_));
@@ -7674,6 +7676,9 @@ impl CadCraftApp {
         if on_cube.is_none() {
             self.sk3_gizmo_input(&response, ui, rect);
         }
+        // --- Direct Edit: Snap values and the Move triad ---
+        self.direct_tick();
+        let direct_drag = on_cube.is_none() && self.direct_triad_input(&response, ui, rect);
         // --- manipulators (before sketch dragging and orbiting) ---
         let handles = self.handles();
         let hot_handle = match (&handles, pointer) {
@@ -7748,6 +7753,7 @@ impl CadCraftApp {
             && on_cube.is_none()
             && self.mouse == MousePreset::Inventor
             && self.part_planned_box_wanted()
+            && !direct_drag
             && !ui.input(|i| i.key_down(Key::F2) || i.key_down(Key::F3) || i.key_down(Key::F4))
             && let Some(press) = ui.input(|i| i.pointer.press_origin())
             && self.part_planned_item_at(press, rect).is_none()
@@ -8325,6 +8331,8 @@ impl CadCraftApp {
             self.draw_pattern_refs(&painter, rect);
             self.sk3_draw_plane(&painter, rect, pointer.filter(|_| on_cube.is_none()));
             self.sk3_draw_triad(&painter, rect, pointer.filter(|_| on_cube.is_none()));
+            self.direct_triad_draw(&painter, rect, pointer.filter(|_| on_cube.is_none()));
+            self.direct_glyphs_draw(&painter, rect, pointer.filter(|_| on_cube.is_none()));
             self.sk3_draw_align_hover(&painter, rect, pointer.filter(|_| on_cube.is_none()));
             self.draw_sketches3d(&painter, rect, pointer);
             self.sk3_draw_view(&painter, rect, pointer);
