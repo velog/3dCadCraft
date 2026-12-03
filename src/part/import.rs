@@ -68,6 +68,8 @@ pub struct FileBody {
     pub label: String,
     /// Its colour in the file (sRGB 0–1).
     pub color: Option<[f32; 3]>,
+    /// Its faces of a colour of their own in the file: persistent face name and colour.
+    pub faces: Vec<(String, [f32; 3])>,
 }
 
 /// [`FileBody`]s of an import's last read, shared by the clones of the part (a regeneration of a
@@ -555,10 +557,16 @@ impl ImportOp {
             if !(if b.closed { self.solids } else { self.surfaces }) {
                 continue;
             }
+            let names = b.solid.names();
             found.push(FileBody {
                 name: b.solid.name.clone().unwrap_or_default(),
                 label: b.label.trim().to_owned(),
                 color: b.color,
+                faces: b
+                    .face_colors
+                    .iter()
+                    .filter_map(|&(i, c)| Some((names.get(i)?.clone()?, c)))
+                    .collect(),
             });
             kept.push(self.renamed(b.solid));
         }
@@ -606,6 +614,7 @@ impl ImportOp {
                 name,
                 label: o.name,
                 color: None,
+                faces: Vec::new(),
             });
             kept.push(s);
         }
@@ -810,8 +819,9 @@ impl super::PartDocument {
         })
     }
 
-    /// The colours the file gives the bodies of import `id` as body appearances (document copies
-    /// named `Color RRGGBB`), where the body has none of its own yet; returns how many it set.
+    /// The colours the file gives the bodies of import `id` and their faces of their own colour as
+    /// body and face appearances (document copies named `Color RRGGBB`), where the body or face
+    /// has none of its own yet; returns how many it set.
     /// Called when the import is added: after that they are the user's to change.
     pub fn adopt_file_colors(&mut self, id: &str) -> usize {
         let found: Vec<FileBody> = self
@@ -827,6 +837,42 @@ impl super::PartDocument {
             })
             .unwrap_or_default();
         let mut n = 0;
+        let appearance = |looks: &mut super::appearance::Looks, c: [f32; 3]| {
+            let rgb = c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+            let name = format!("Color {:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]);
+            if !looks.appearances.iter().any(|a| a.name == name) {
+                looks.appearances.push(crate::materials::Appearance::custom(
+                    name.clone(),
+                    rgb,
+                    1.0,
+                ));
+            }
+            name
+        };
+        for fb in &found {
+            // Faces of their own colour (a face of the display body by its name, a point on it
+            // as the hint).
+            for (face, c) in &fb.faces {
+                if self.looks.faces.iter().any(|l| &l.face == face) {
+                    continue;
+                }
+                let Some(hint) = self
+                    .body
+                    .faces()
+                    .find(|(_, f)| f.name.as_deref() == Some(face.as_str()))
+                    .and_then(|(f, _)| super::appearance::face_hint(&self.body, f))
+                else {
+                    continue;
+                };
+                let name = appearance(&mut self.looks, *c);
+                self.looks.faces.push(super::appearance::FaceLook {
+                    face: face.clone(),
+                    hint,
+                    appearance: name,
+                });
+                n += 1;
+            }
+        }
         for fb in found {
             let Some(c) = fb.color else { continue };
             if self
@@ -837,13 +883,7 @@ impl super::PartDocument {
             {
                 continue;
             }
-            let rgb = c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
-            let name = format!("Color {:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]);
-            if !self.looks.appearances.iter().any(|a| a.name == name) {
-                self.looks
-                    .appearances
-                    .push(crate::materials::Appearance::custom(name.clone(), rgb, 1.0));
-            }
+            let name = appearance(&mut self.looks, c);
             self.looks.bodies.entry(fb.name).or_default().appearance = Some(name);
             n += 1;
         }

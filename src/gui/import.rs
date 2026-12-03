@@ -449,6 +449,13 @@ impl CadCraftApp {
             doc.name = stem;
             // An Inventor part's properties (spec 7.7a §6a).
             crate::part::inventor::apply_top(&job.text, &mut doc.properties);
+            if let crate::document::DocumentData::Part(part) = &mut doc.data {
+                crate::part::inventor::apply_material(
+                    part,
+                    &doc.properties,
+                    crate::materials::with_user(),
+                );
+            }
         }
         // Reference Model follows the file: Update brings its changes.
         let path = job.path.display().to_string();

@@ -563,11 +563,77 @@ pub(super) struct Items {
     pub solids: Vec<usize>,
     /// Surface models (`SHELL_BASED_SURFACE_MODEL`).
     pub surfaces: Vec<usize>,
+    /// How many of the faces of a colour of their own were written with it.
+    pub painted: usize,
+}
+
+/// The face of `body` (placed, mm) a point inside it, `p`, lies on: of the faces whose edges'
+/// box holds `p` (and whose plane passes through it, for a planar face), the one with the
+/// smallest box.
+fn face_at(body: &Body, p: P3) -> Option<usize> {
+    let size = body
+        .vertices
+        .iter()
+        .map(|v| norm(v.point))
+        .fold(1.0, f64::max);
+    let tol = 1e-6 * size + 1e-4;
+    let mut best: Option<(f64, usize)> = None;
+    for (k, f) in body.faces.iter().enumerate() {
+        if let Some(Surface::Plane { origin, normal, .. }) = body.surfaces.get(f.surface) {
+            let n = norm(*normal);
+            let d = sub(p, *origin);
+            if n > 0.0 && ((d[0] * normal[0] + d[1] * normal[1] + d[2] * normal[2]) / n).abs() > tol
+            {
+                continue;
+            }
+        }
+        let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        let mut grow = |q: P3| {
+            if finite(q) {
+                for i in 0..3 {
+                    lo[i] = lo[i].min(q[i]);
+                    hi[i] = hi[i].max(q[i]);
+                }
+            }
+        };
+        for ce in f.loops.iter().flatten() {
+            let Some(e) = body.edges.get(ce.edge) else {
+                continue;
+            };
+            for &v in &e.vertices {
+                if let Some(v) = body.vertices.get(v) {
+                    grow(v.point);
+                }
+            }
+            if let Some(c) = body.curves.get(e.curve) {
+                for i in 0..=16 {
+                    let t = e.t[0] + (e.t[1] - e.t[0]) * i as f64 / 16.0;
+                    grow(c.eval(t));
+                }
+            }
+        }
+        if !(0..3).all(|i| p[i] >= lo[i] - tol && p[i] <= hi[i] + tol) {
+            continue;
+        }
+        let diag = norm(sub(hi, lo));
+        if best.is_none_or(|b| diag < b.0) {
+            best = Some((diag, k));
+        }
+    }
+    best.map(|b| b.1)
 }
 
 /// Writes one body: its shape items (solids, or a surface model) and the notes on what was left
 /// out.
-pub(super) fn body(w: &mut Writer, body: &Body, name: &str, notes: &mut Vec<String>) -> Items {
+/// `face_colors`: points inside faces of a colour of their own (mm) with the colour; each face
+/// found is written with its own styled item.
+pub(super) fn body(
+    w: &mut Writer,
+    body: &Body,
+    name: &str,
+    face_colors: &[(P3, P3)],
+    notes: &mut Vec<String>,
+) -> Items {
     let body = placed(body);
     let mut curves: Vec<Option<usize>> = Vec::with_capacity(body.curves.len());
     let mut missing: std::collections::BTreeMap<String, usize> = Default::default();
@@ -654,8 +720,22 @@ pub(super) fn body(w: &mut Writer, body: &Body, name: &str, notes: &mut Vec<Stri
         return Items {
             solids: Vec::new(),
             surfaces: Vec::new(),
+            painted: 0,
         };
     }
+    // Faces of a colour of their own, each once.
+    let mut painted = std::collections::BTreeMap::new();
+    for &(p, c) in face_colors {
+        if let Some(k) = face_at(&body, p)
+            && let Some(id) = faces.get(k).copied().flatten()
+        {
+            painted.entry(id).or_insert(c);
+        }
+    }
+    for (&id, &c) in &painted {
+        w.styled(id, c);
+    }
+    let painted = painted.len();
     let solid = missing.is_empty() && body.is_solid();
     if !missing.is_empty() {
         notes.push(format!(
@@ -719,6 +799,7 @@ pub(super) fn body(w: &mut Writer, body: &Body, name: &str, notes: &mut Vec<Stri
         Items {
             solids: ids,
             surfaces: Vec::new(),
+            painted,
         }
     } else {
         let ss: Vec<usize> = shells
@@ -727,6 +808,7 @@ pub(super) fn body(w: &mut Writer, body: &Body, name: &str, notes: &mut Vec<Stri
             .collect();
         Items {
             solids: Vec::new(),
+            painted,
             surfaces: vec![w.add(format!(
                 "SHELL_BASED_SURFACE_MODEL('{name}',{})",
                 Writer::list(&ss)

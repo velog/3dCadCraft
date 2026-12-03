@@ -1,7 +1,9 @@
 //! Recognize Relationships (spec 7.7c): assemblies placed without relationships get Insert, Mate
 //! and Flush where their parts touch, a minimal set per pair, and solving them moves nothing.
 
-use cadcraft3d::assembly::recognize::{Options, Recognition, apply, keeps_places, recognize};
+use cadcraft3d::assembly::recognize::{
+    Options, Recognition, apply, keeps_places, recognize, recognize_among,
+};
 use cadcraft3d::assembly::tree::Linked;
 use cadcraft3d::assembly::{ConstraintKind, GeomRef};
 use cadcraft3d::document::{AssemblyDocument, DocRef, DocumentData, DocumentId, Project};
@@ -248,6 +250,64 @@ fn stacked_blocks_flush_on_two_sides_are_fixed() {
 }
 
 #[test]
+fn a_second_run_proposes_nothing_already_held() {
+    let mut b = assembly(
+        vec![
+            ("Base", block(10.0, 10.0, 10.0, 0.0), [0.0; 3]),
+            ("Top", block(10.0, 10.0, 5.0, 0.0), [0.0, 0.0, 10.0]),
+        ],
+        true,
+    );
+    let r = found(&b);
+    b.asm = holds(&b, &r);
+    let again = found(&b);
+    assert!(again.proposals.is_empty(), "{again:?}");
+    // Without one of the two Flush, only that freedom is proposed again.
+    let last = b.asm.constraints.pop().unwrap();
+    let again = found(&b);
+    assert_eq!(again.proposals.len(), 1, "{again:?}");
+    assert_eq!(again.proposals[0].constraint.kind, last.kind);
+}
+
+#[test]
+fn only_the_selected_components_and_their_contacts() {
+    // Base, a block on it and a block beside it; only the one on top is selected.
+    let b = assembly(
+        vec![
+            ("Base", block(10.0, 10.0, 10.0, 0.0), [0.0; 3]),
+            ("Top", block(10.0, 10.0, 5.0, 0.0), [0.0, 0.0, 10.0]),
+            ("Side", block(5.0, 10.0, 10.0, 0.0), [15.0, 0.0, 0.0]),
+        ],
+        true,
+    );
+    let ids: Vec<u32> = b.asm.occurrences.iter().map(|o| o.id).collect();
+    let all = found(&b);
+    // Base with Side is among them.
+    assert!(
+        all.proposals
+            .iter()
+            .any(|p| p.pair.contains(&ids[0]) && p.pair.contains(&ids[2])),
+        "{all:?}"
+    );
+    let r = recognize_among(
+        &b.project,
+        &Linked::new(),
+        b.top,
+        &b.asm,
+        &Options::default(),
+        &ids[1..2],
+    );
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    assert!(
+        r.proposals.iter().all(|p| p.pair.contains(&ids[1])),
+        "{r:?}"
+    );
+    assert!(!r.proposals.is_empty());
+    assert!(r.pairs < all.pairs, "Base with Side is left out: {r:?}");
+    holds(&b, &r);
+}
+
+#[test]
 fn blocks_apart_get_nothing() {
     let b = assembly(
         vec![
@@ -379,21 +439,33 @@ fn an_inventor_assembly_is_recognized_after_import() {
     holds(&b, &r);
 }
 
-/// Writes the bolt-through-two-plates assembly (no relationships, nothing grounded) to the file
-/// named by `CADCRAFT3D_RECOGNIZE_OUT`, for a check in the app; nothing without it.
+/// Writes a sample assembly (no relationships, nothing grounded) to the file named by
+/// `CADCRAFT3D_RECOGNIZE_OUT`, for a check in the app; nothing without it.
+/// `CADCRAFT3D_RECOGNIZE_CASE`: `pin` (standing out of a plate), `blocks` (stacked, and one
+/// beside), else a bolt through two plates.
 #[test]
 fn write_a_sample_for_the_app() {
     let Some(out) = std::env::var_os("CADCRAFT3D_RECOGNIZE_OUT") else {
         return;
     };
-    let mut b = assembly(
-        vec![
+    let case = std::env::var("CADCRAFT3D_RECOGNIZE_CASE").unwrap_or_default();
+    let parts = match case.as_str() {
+        "pin" => vec![
+            ("Plate", block(30.0, 20.0, 10.0, 4.0), [0.0; 3]),
+            ("Pin", pin(4.0, 30.0), [0.0, 0.0, -7.0]),
+        ],
+        "blocks" => vec![
+            ("Base", block(10.0, 10.0, 10.0, 0.0), [0.0; 3]),
+            ("Top", block(10.0, 10.0, 5.0, 0.0), [0.0, 0.0, 10.0]),
+            ("Side", block(5.0, 10.0, 10.0, 0.0), [15.0, 0.0, 0.0]),
+        ],
+        _ => vec![
             ("Lower", block(30.0, 20.0, 10.0, 4.0), [0.0; 3]),
             ("Upper", block(20.0, 20.0, 6.0, 4.0), [0.0, 0.0, 10.0]),
             ("Bolt", bolt(7.0, 5.0, 4.0, 16.0), [0.0, 0.0, 16.0]),
         ],
-        false,
-    );
+    };
+    let mut b = assembly(parts, false);
     b.project
         .add_document("Assembly", DocumentData::Assembly(b.asm.clone()));
     b.project.save(std::path::Path::new(&out)).unwrap();

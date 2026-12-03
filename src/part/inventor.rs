@@ -10,12 +10,11 @@
 //! Inventor's solver put them.
 //!
 //! The text's header also carries what STEP has no place for, as comments: each product's
-//! properties (Part Number, Description, … and the user's own) and each occurrence's Grounded and
-//! Visible flags; [`apply`] puts them on the documents an import made. Body colours are STEP's own
-//! styled items.
+//! properties (Part Number, Description, … and the user's own), its material, and each
+//! occurrence's Grounded, Visible and Suppressed flags; [`apply`] puts them on the documents an
+//! import made. Body and face colours are STEP's own styled items.
 //!
-//! What cannot be brought over (a face on a surface STEP cannot hold, a missing file, a suppressed
-//! occurrence) is a note: the text's header keeps the notes as comments, [`notes`] reads them
+//! What cannot be brought over (a face on a surface STEP cannot hold, a missing file) is a note: the text's header keeps the notes as comments, [`notes`] reads them
 //! back, and the import shows them with the reader's warnings. Nothing here may panic the program:
 //! every read runs under [`crate::diagnostics::crash::guard`].
 
@@ -40,8 +39,8 @@ pub fn notes(text: &str) -> Vec<String> {
 /// `<product>\t<name>\t<kind>\t<value>` (kind `T` text, `N` number, `B` yes / no, `D` date).
 const PROPERTY: &str = "/* Inventor property: ";
 /// The comment that starts each occurrence in the text's header:
-/// `<assembly>\t<component>\t<name>\t<grounded 0/1>\t<visible 0/1>`, in the order of the
-/// assembly's components.
+/// `<assembly>\t<component>\t<name>\t<grounded 0/1>\t<visible 0/1>\t<suppressed 0/1>`, in the
+/// order of the assembly's components (texts made before the last field have five).
 const OCCURRENCE: &str = "/* Inventor occurrence: ";
 
 /// A header comment's text: one line, no comment end.
@@ -81,8 +80,10 @@ pub struct OccurrenceFlags {
     pub name: String,
     /// Grounded in Inventor.
     pub grounded: bool,
-    /// Shown in Inventor (as far as its occurrence record says).
+    /// Shown in Inventor's active view representation.
     pub visible: bool,
+    /// Suppressed in Inventor (it comes in suppressed).
+    pub suppressed: bool,
 }
 
 /// The properties a text made by [`step_text`] carries.
@@ -112,8 +113,10 @@ pub fn properties(text: &str) -> Vec<Property> {
 pub fn occurrence_flags(text: &str) -> Vec<OccurrenceFlags> {
     header_items(text, OCCURRENCE)
         .filter_map(|f| {
-            let [assembly, component, name, grounded, visible] = f[..] else {
-                return None;
+            let (assembly, component, name, grounded, visible, suppressed) = match f[..] {
+                [a, c, n, g, v] => (a, c, n, g, v, "0"),
+                [a, c, n, g, v, s] => (a, c, n, g, v, s),
+                _ => return None,
             };
             Some(OccurrenceFlags {
                 assembly: assembly.to_owned(),
@@ -121,6 +124,7 @@ pub fn occurrence_flags(text: &str) -> Vec<OccurrenceFlags> {
                 name: name.to_owned(),
                 grounded: grounded == "1",
                 visible: visible == "1",
+                suppressed: suppressed == "1",
             })
         })
         .collect()
@@ -187,8 +191,8 @@ pub fn set_properties<'a>(
 
 /// Puts what the header of `text` carries beyond STEP on the documents an assembly import made
 /// (`made`: each document with the product it came from, [`crate::assembly::import::AssemblyImport::documents`]):
-/// the products' properties, and each assembly's occurrences' Grounded and Visible flags, matched
-/// in order with the components the file lists (all or none for one assembly).
+/// the products' properties (a part's material too, [`apply_material`]), and each assembly's occurrences' Grounded, Visible and Suppressed
+/// flags, matched in order with the components the file lists (all or none for one assembly).
 pub fn apply(
     text: &str,
     project: &mut crate::document::Project,
@@ -204,6 +208,9 @@ pub fn apply(
             &mut doc.properties,
             props.iter().filter(|p| &p.product == product),
         );
+        if let crate::document::DocumentData::Part(part) = &mut doc.data {
+            apply_material(part, &doc.properties, crate::materials::with_user());
+        }
         let crate::document::DocumentData::Assembly(a) = &mut doc.data else {
             continue;
         };
@@ -219,8 +226,30 @@ pub fn apply(
         for (f, o) in mine.iter().zip(a.occurrences.iter_mut()) {
             o.grounded = f.grounded;
             o.visible = f.visible;
+            o.suppressed = f.suppressed;
         }
     }
+}
+
+/// The part's material from its properties' `Material` (Inventor's material name), when the
+/// material library `lib` has one of that name ([`crate::materials::Library::material_like`]).
+/// Returns the library's name set.
+pub fn apply_material(
+    part: &mut crate::part::PartDocument,
+    props: &crate::document::iprops::IProperties,
+    lib: &crate::materials::Library,
+) -> Option<String> {
+    use crate::document::iprops::PropValue;
+    let name = props
+        .custom
+        .iter()
+        .find_map(|c| match (&c.name[..], &c.value) {
+            ("Material", PropValue::Text(t)) => Some(t.clone()),
+            _ => None,
+        })?;
+    let m = lib.material_like(&name)?.name.clone();
+    part.set_material(Some(&m), lib).ok()?;
+    Some(m)
 }
 
 /// The properties of the product `text` stands for, onto `props` (a part opened from an
@@ -546,7 +575,7 @@ mod imp {
             let hidden: Vec<[[f64; 3]; 2]> = f.hidden_ranges().unwrap_or_default();
             let looks = Looks::read(f);
             let mut bodies: Vec<Body> = Vec::new();
-            let mut colors: Vec<Option<[f64; 3]>> = Vec::new();
+            let mut colors: Vec<BodyLook> = Vec::new();
             for (i, r) in mitcad_ipt::read_bodies(&records).into_iter().enumerate() {
                 let place = records.get(i).map(|r| r.place()).unwrap_or_default();
                 match r {
@@ -571,13 +600,7 @@ mod imp {
                                     b.skipped_faces, b.unknown_edges
                                 ));
                             }
-                            let (color, own) = looks.of(&format!("{place}/{}", b.record));
-                            if own > 0 {
-                                self.notes.push(format!(
-                                    "{name}: {own} face(s) with an appearance of their own come in in the body's colour"
-                                ));
-                            }
-                            colors.push(color);
+                            colors.push(looks.of(&format!("{place}/{}", b.record)));
                             bodies.push(b.body);
                         }
                     }
@@ -587,23 +610,25 @@ mod imp {
             Ok(self.bodies_product(&name, &bodies, &colors))
         }
 
-        /// A part product holding `bodies`, each with its colour (`colors`, by index; missing =
+        /// A part product holding `bodies`, each with its colours (`colors`, by index; missing =
         /// none).
-        fn bodies_product(
-            &mut self,
-            name: &str,
-            bodies: &[Body],
-            colors: &[Option<[f64; 3]>],
-        ) -> Product {
+        fn bodies_product(&mut self, name: &str, bodies: &[Body], colors: &[BodyLook]) -> Product {
             let mut solids = Vec::new();
             let mut surfaces = Vec::new();
             for (k, b) in bodies.iter().enumerate() {
                 let label = format!("Solid{}", k + 1);
-                let items = step_out::body(&mut self.w, b, &label, &mut self.notes);
-                if let Some(c) = colors.get(k).copied().flatten() {
+                let look = colors.get(k).cloned().unwrap_or_default();
+                let items = step_out::body(&mut self.w, b, &label, &look.faces, &mut self.notes);
+                if let Some(c) = look.color {
                     for &item in items.solids.iter().chain(&items.surfaces) {
                         self.w.styled(item, c);
                     }
+                }
+                let lost = look.own.saturating_sub(items.painted);
+                if lost > 0 {
+                    self.notes.push(format!(
+                        "{name}: {lost} face(s) with an appearance of their own come in in the body's colour"
+                    ));
                 }
                 solids.extend(items.solids);
                 surfaces.extend(items.surfaces);
@@ -646,11 +671,14 @@ mod imp {
                 self.notes.push(format!("{name}: {wn}"));
             }
             let dir = path.parent().unwrap_or(Path::new("."));
+            let hidden = hidden_keys(f);
+            let suppressed = suppressed_keys(f, &a);
             // The components first (each file once), then this product's placements.
-            let mut placed: Vec<(String, Product, usize, bool, bool)> = Vec::new();
+            let mut placed: Vec<(String, Product, usize, [bool; 3])> = Vec::new();
             for o in &a.occurrences {
                 let r = o.reference.and_then(|id| a.reference(id));
                 let oname = o.name(r);
+                // Without a key it has no placement either (older files).
                 if o.suppressed() {
                     self.notes.push(format!(
                         "{name}: {oname} is suppressed in the file; left out"
@@ -680,21 +708,24 @@ mod imp {
                 };
                 let m = o.transform.unwrap_or(IDENTITY);
                 let axis = self.placement(&name, &oname, &m);
-                placed.push((oname, child, axis, o.grounded(), !o.hidden()));
+                let shown = !o.hidden() && !o.key.is_some_and(|k| hidden.contains(&k));
+                let off = o.key.is_some_and(|k| suppressed.contains(&k));
+                placed.push((oname, child, axis, [o.grounded(), shown, off]));
             }
             let origin = self.w.axis([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
             let axes: Vec<usize> = placed.iter().map(|p| p.2).collect();
             let me = self.product(&name, origin, &axes);
             let asm_name = plain(&name);
-            for (oname, child, axis, grounded, visible) in placed {
+            for (oname, child, axis, [grounded, visible, off]) in placed {
                 let component = self.names.get(&child.pd).cloned().unwrap_or_default();
                 self.extra.push(format!(
-                    "{OCCURRENCE}{}\t{}\t{}\t{}\t{} */",
+                    "{OCCURRENCE}{}\t{}\t{}\t{}\t{}\t{} */",
                     escaped(&asm_name),
                     escaped(&component),
                     escaped(&oname),
                     u8::from(grounded),
-                    u8::from(visible)
+                    u8::from(visible),
+                    u8::from(off)
                 ));
                 let w = &mut self.w;
                 let n = quoted(&oname);
@@ -766,6 +797,7 @@ mod imp {
                 (12, "Engr Approved By"),
                 (13, "Engr Date Approved"),
                 (17, "User Status"),
+                (20, "Material"),
                 (23, "Catalog Web Link"),
                 (29, "Description"),
                 (30, "Vendor"),
@@ -786,9 +818,128 @@ mod imp {
     /// The name every set gives itself in its dictionary (not a property).
     const SET_NAME: u32 = 255;
 
-    /// The appearances of a part's bodies: colour and faces with their own, by body source.
+    /// The design view segment of an assembly: its view representations.
+    const VIEW_SEGMENT: &str = "DesignViewSegment";
+    /// The record naming the active view representation.
+    const VIEW_ACTIVE: [u8; 16] = mitcad_ipt::dc::type_id("eac28f32d144c53ef05abeb87d4aabca");
+    /// A view representation (its name, then references to its overrides).
+    const VIEW_REP: [u8; 16] = mitcad_ipt::dc::type_id("41a2c29dd211cc99a0002aa976d456c9");
+    /// A view representation's hidden occurrence: a list of one entry whose last u32 is the
+    /// occurrence's key.
+    const VIEW_HIDDEN: [u8; 16] = mitcad_ipt::dc::type_id("2123c271d21187a9a0002ea976d456c9");
+
+    /// The records `bytes` refers to (`0x8000_0000 | n` names record `n - 1`).
+    fn refers(bytes: &[u8], len: usize) -> Vec<usize> {
+        bytes
+            .windows(4)
+            .filter_map(|w| {
+                let v = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+                let n = (v & 0x7fff_ffff) as usize;
+                (v & 0x8000_0000 != 0 && (1..=len).contains(&n)).then(|| n - 1)
+            })
+            .collect()
+    }
+
+    /// The keys of the occurrences the assembly's active view representation hides (Inventor
+    /// keeps visibility there, not in the occurrence's record). Nested paths (a list of more
+    /// than one entry) are left out.
+    fn hidden_keys(f: &IptFile) -> std::collections::HashSet<u32> {
+        let mut out = std::collections::HashSet::new();
+        let Ok(Some(d)) = f.segment_records(VIEW_SEGMENT) else {
+            return out;
+        };
+        let n = d.len();
+        let reps: Vec<usize> = d.of_type(&VIEW_REP).collect();
+        let active = d
+            .of_type(&VIEW_ACTIVE)
+            .flat_map(|i| refers(d.bytes(i), n))
+            .find(|r| reps.contains(r))
+            .or_else(|| (reps.len() == 1).then(|| reps[0]));
+        let Some(view) = active else {
+            return out;
+        };
+        let u32_at = |b: &[u8], at: usize| {
+            b.get(at..at + 4)
+                .map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]))
+        };
+        for r in refers(d.bytes(view), n) {
+            if d.type_of(r) != Some(&VIEW_HIDDEN) {
+                continue;
+            }
+            let b = d.bytes(r);
+            // Header (6 bytes), list marker, count 1, two u32, the key.
+            if u32_at(b, 6) == Some(0x3000_0002)
+                && u32_at(b, 10) == Some(1)
+                && let Some(k) = u32_at(b, 22)
+            {
+                out.insert(k);
+            }
+        }
+        out
+    }
+
+    /// The keys of the occurrences the assembly suppresses: in the occurrence table of the
+    /// `UFRxDoc` stream (file id, key, sequence, instance, then tagged properties) property 7 of
+    /// the occurrence's entry is set.
+    fn suppressed_keys(
+        f: &IptFile,
+        a: &mitcad_ipt::assembly::Assembly,
+    ) -> std::collections::HashSet<u32> {
+        let mut out = std::collections::HashSet::new();
+        let Ok(data) = f
+            .container
+            .read_path(mitcad_ipt::assembly::REFERENCES_STREAM)
+        else {
+            return out;
+        };
+        let bound = 16 * a.occurrences.len() as u32 + 64;
+        let u32_at = |at: usize| {
+            data.get(at..at + 4)
+                .map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]))
+        };
+        // Each occurrence's entry: the last place its head stands (the file list before the
+        // table can hold the same numbers).
+        let mut heads: Vec<(usize, u32)> = Vec::new();
+        for o in &a.occurrences {
+            let (Some(key), Some(file), Some(inst)) = (o.key, o.reference, o.instance) else {
+                continue;
+            };
+            let at = (0..data.len().saturating_sub(16)).rev().find(|&at| {
+                u32_at(at) == Some(file)
+                    && u32_at(at + 4) == Some(key)
+                    && u32_at(at + 8).is_some_and(|s| (1..=bound).contains(&s))
+                    && u32_at(at + 12) == Some(inst)
+            });
+            if let Some(at) = at {
+                heads.push((at, key));
+            }
+        }
+        heads.sort_unstable();
+        const TAG: [u8; 7] = [1, 7, 1, 0, 0, 0, 7];
+        for (k, &(at, key)) in heads.iter().enumerate() {
+            let stop = heads.get(k + 1).map_or(data.len(), |h| h.0);
+            let entry = &data[at + 16..stop.max(at + 16)];
+            if let Some(i) = entry.windows(TAG.len()).position(|w| w == TAG)
+                && entry.get(i + TAG.len()).is_some_and(|&v| v != 0)
+            {
+                out.insert(key);
+            }
+        }
+        out
+    }
+
+    /// A body's appearance: its colour, and its faces of a colour of their own (a point inside
+    /// each, mm in the part's coordinates, and the colour) with how many faces the file says.
+    #[derive(Clone, Debug, Default)]
+    struct BodyLook {
+        color: Option<[f64; 3]>,
+        faces: Vec<([f64; 3], [f64; 3])>,
+        own: usize,
+    }
+
+    /// The appearances of a part's bodies, by body source.
     struct Looks {
-        bodies: HashMap<String, (Option<[f64; 3]>, usize)>,
+        bodies: HashMap<String, BodyLook>,
     }
 
     impl Looks {
@@ -798,35 +949,52 @@ mod imp {
                 return Self { bodies };
             };
             let assets = data.assets.unwrap_or_default();
+            // An appearance's colour by its display name and asset id.
+            let color_of = |display: Option<&str>, asset: Option<&str>| {
+                // Inventor's own default appearance is no colour of the body's.
+                if display == Some("Default") {
+                    return None;
+                }
+                let id = asset?;
+                let def = assets.iter().find(|d| d.id.as_deref() == Some(id))?;
+                asset_color(def.properties.as_ref()?)
+            };
             for b in data.bodies.unwrap_or_default() {
                 let Some(source) = b.source.clone() else {
                     continue;
                 };
-                let color = b.appearance.as_ref().and_then(|a| {
-                    // Inventor's own default appearance is no colour of the body's.
-                    if a.display.as_deref() == Some("Default") {
-                        return None;
+                let mut look = BodyLook {
+                    color: b
+                        .appearance
+                        .as_ref()
+                        .and_then(|a| color_of(a.display.as_deref(), a.asset.as_deref())),
+                    ..BodyLook::default()
+                };
+                for f in b.faces.iter().flatten() {
+                    look.own += f.faces.as_ref().map_or(1, Vec::len);
+                    let color = f
+                        .appearance
+                        .as_ref()
+                        .and_then(|a| color_of(a.display.as_deref(), a.asset.as_deref()))
+                        .or_else(|| {
+                            f.color
+                                .map(|c| [c[0], c[1], c[2]].map(|v| v.clamp(0.0, 1.0)))
+                        });
+                    let Some(color) = color else { continue };
+                    for fp in f.faces.iter().flatten() {
+                        // The point inside the face, cm.
+                        if let Some(p) = fp.point_on_face {
+                            look.faces.push((p.map(|v| v * 10.0), color));
+                        }
                     }
-                    let id = a.asset.as_deref()?;
-                    let def = assets.iter().find(|d| d.id.as_deref() == Some(id))?;
-                    asset_color(def.properties.as_ref()?)
-                });
-                let own = b
-                    .faces
-                    .as_ref()
-                    .map(|fs| {
-                        fs.iter()
-                            .map(|f| f.faces.as_ref().map_or(1, Vec::len))
-                            .sum()
-                    })
-                    .unwrap_or(0);
-                bodies.insert(source, (color, own));
+                }
+                bodies.insert(source, look);
             }
             Self { bodies }
         }
 
-        fn of(&self, source: &str) -> (Option<[f64; 3]>, usize) {
-            self.bodies.get(source).copied().unwrap_or((None, 0))
+        fn of(&self, source: &str) -> BodyLook {
+            self.bodies.get(source).cloned().unwrap_or_default()
         }
     }
 

@@ -238,13 +238,109 @@ fn a_part_brings_its_properties_and_colour() {
     // The part's appearance (a blue of diffuse 76, 76, 250).
     let want = [76.0 / 255.0, 76.0 / 255.0, 250.0 / 255.0];
     assert!((0..3).all(|k| (c[k] - want[k]).abs() < 0.01), "{c:?}");
+    // Its top face has a red of its own: it comes in as that face's colour.
     assert!(
-        notes(&text)
+        !notes(&text)
             .iter()
             .any(|n| n.contains("appearance of their own")),
         "{:?}",
         notes(&text)
     );
+    let faces = &r.bodies[0].face_colors;
+    assert_eq!(faces.len(), 1, "{faces:?}");
+    let (p, _) = imported("props.ipt");
+    assert_eq!(p.looks.faces.len(), 1, "{:?}", p.looks.faces);
+    // The top (z = 10 mm).
+    assert!(
+        (p.looks.faces[0].hint[2] - 10.0).abs() < 1e-6,
+        "{:?}",
+        p.looks.faces
+    );
+}
+
+/// The material and face colours of `mat.ipt` (a 30 × 20 × 10 box of Aluminum 6061, its top face
+/// green) and the occurrences of `vis.iam` (three of it: the first grounded, the second hidden,
+/// the third suppressed).
+#[test]
+fn a_part_brings_its_material_and_face_colour() {
+    if !on() {
+        return;
+    }
+    use cadcraft3d::document::iprops::{IProperties, PropValue};
+    let text = text_of("mat.ipt");
+    let mut props = IProperties::default();
+    cadcraft3d::part::inventor::apply_top(&text, &mut props);
+    let material = props.custom.iter().find(|c| c.name == "Material");
+    assert_eq!(
+        material.map(|c| c.value.clone()),
+        Some(PropValue::Text("Aluminum 6061".into()))
+    );
+    let (mut p, solids) = imported("mat.ipt");
+    assert_eq!(solids.len(), 1);
+    assert!((solids[0].0 - 6000.0).abs() < 1e-3, "{solids:?}");
+    let m = cadcraft3d::part::inventor::apply_material(
+        &mut p,
+        &props,
+        cadcraft3d::materials::builtin(),
+    );
+    assert_eq!(m.as_deref(), Some("Aluminium 6061-T6"));
+    assert_eq!(p.material.as_deref(), Some("Aluminium 6061-T6"));
+    // The green top face (diffuse 76, 250, 76) is a face appearance of the part.
+    assert_eq!(p.looks.faces.len(), 1, "{:?}", p.looks.faces);
+    let f = &p.looks.faces[0];
+    assert!((f.hint[2] - 10.0).abs() < 1e-6, "{f:?}");
+    // Diffuse 76, 250, 76 (the asset stores it to a hundredth: 77 after rounding is as good).
+    let a = p
+        .looks
+        .appearances
+        .iter()
+        .find(|a| a.name == f.appearance)
+        .unwrap();
+    let want = [76, 250, 76];
+    assert!(
+        (0..3).all(|k| (i32::from(a.color[k]) - want[k]).abs() <= 2),
+        "{a:?}"
+    );
+}
+
+#[test]
+fn hidden_and_suppressed_occurrences_come_in_so() {
+    if !on() {
+        return;
+    }
+    let text = text_of("vis.iam");
+    let r = step_bodies(&text, "Import1").unwrap();
+    let mut p = Project::new("vis");
+    let out = step_project(&r, &text, "vis.iam", &mut p).unwrap();
+    cadcraft3d::part::inventor::apply(&text, &mut p, &out.documents);
+    let Some(DocumentData::Assembly(a)) = p.document(out.top.unwrap()).map(|d| &d.data) else {
+        panic!("no assembly");
+    };
+    let flags: Vec<(bool, bool, bool)> = a
+        .occurrences
+        .iter()
+        .map(|o| (o.grounded, o.visible, o.suppressed))
+        .collect();
+    assert_eq!(
+        flags,
+        vec![
+            (true, true, false),
+            (false, false, false),
+            (false, true, true)
+        ]
+    );
+    // The part: its material from the library, its green face kept in the assembly's copy.
+    let Some(DocumentData::Part(part)) = out
+        .documents
+        .iter()
+        .find(|(_, n)| n == "mat")
+        .and_then(|(id, _)| p.document(*id))
+        .map(|d| &d.data)
+    else {
+        panic!("no part");
+    };
+    assert_eq!(part.material.as_deref(), Some("Aluminium 6061-T6"));
+    assert_eq!(part.looks.faces.len(), 1, "{:?}", part.looks.faces);
 }
 
 #[test]
@@ -265,9 +361,8 @@ fn occurrences_keep_inventors_grounded_and_visible_flags() {
         .iter()
         .map(|o| (o.grounded, o.visible))
         .collect();
-    // The first free, the second grounded (the third is hidden in Inventor, which its occurrence
-    // record does not say: it comes in shown).
-    assert_eq!(flags, vec![(false, true), (true, true), (false, true)]);
+    // The first free, the second grounded, the third hidden (in the active view representation).
+    assert_eq!(flags, vec![(false, true), (true, true), (false, false)]);
     // The part's properties reach its document.
     let part = out
         .documents

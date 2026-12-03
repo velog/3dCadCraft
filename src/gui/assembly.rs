@@ -3480,6 +3480,12 @@ impl CadCraftApp {
             self.replace_from_library_start(ids);
             ui.close();
         }
+        // Rule 17: the selected components are its input.
+        if !ids.is_empty() && ui.button("Recognize Relationships...").clicked() {
+            self.asm.sel = ids.to_vec();
+            self.open_recognize();
+            ui.close();
+        }
         ui.separator();
         if ids.len() == 1 && ui.button("Edit").clicked() {
             self.edit_in_place(ids[0], Vec::new());

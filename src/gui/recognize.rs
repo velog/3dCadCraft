@@ -23,6 +23,10 @@ pub(super) struct RecWin {
     pub(super) hover: Option<usize>,
     /// How long the search took (ms).
     ms: u128,
+    /// The components selected when it opened.
+    selected: Vec<u32>,
+    /// Only those and their contacts.
+    only: bool,
 }
 
 /// A proposal's icon: Insert of circles, Mate of axes, Mate of planes, Flush.
@@ -39,19 +43,23 @@ impl CadCraftApp {
     /// Assemble › Recognize Relationships: searches the active assembly and opens the window.
     pub(super) fn open_recognize(&mut self) {
         let opts = self.recognize.as_ref().map(|w| w.opts).unwrap_or_default();
-        self.recognize = self.recognize_with(opts);
+        let selected = self.asm.sel.clone();
+        let only = !selected.is_empty();
+        self.recognize = self.recognize_with(opts, selected, only);
     }
 
-    fn recognize_with(&mut self, opts: Options) -> Option<RecWin> {
+    fn recognize_with(&mut self, opts: Options, selected: Vec<u32>, only: bool) -> Option<RecWin> {
         let asm = self.assembly()?.clone();
         let linked = self.linked();
         let t = std::time::Instant::now();
-        let found = recognize::recognize(
+        let among: &[u32] = if only { &selected } else { &[] };
+        let found = recognize::recognize_among(
             &self.project,
             &linked,
             DocRef::local(self.part_id),
             &asm,
             &opts,
+            among,
         );
         let ms = t.elapsed().as_millis();
         log::info!(
@@ -66,6 +74,8 @@ impl CadCraftApp {
             found,
             hover: None,
             ms,
+            selected,
+            only,
         })
     }
 
@@ -122,7 +132,18 @@ impl CadCraftApp {
                         "Ground the first component when none is",
                     )
                     .on_hover_text("Inventor grounds the first component placed");
-                    find = ui.button("Find").clicked();
+                    if !w.selected.is_empty()
+                    && ui
+                        .checkbox(
+                            &mut w.only,
+                            format!("Only the selected components ({})", w.selected.len()),
+                        )
+                        .on_hover_text("The components selected before the command, and their contacts with the rest")
+                        .changed()
+                {
+                    find = true;
+                }
+                find |= ui.button("Find").clicked();
                 });
                 ui.separator();
                 let f = &w.found;
@@ -183,7 +204,7 @@ impl CadCraftApp {
                     cancel = ui.button("Cancel").clicked();
                 });
             });
-        if find && let Some(n) = self.recognize_with(w.opts) {
+        if find && let Some(n) = self.recognize_with(w.opts, w.selected.clone(), w.only) {
             w = n;
         }
         if ok {

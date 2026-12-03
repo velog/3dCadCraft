@@ -653,6 +653,19 @@ pub fn recognize(
     asm: &AssemblyDocument,
     o: &Options,
 ) -> Recognition {
+    recognize_among(project, linked, top, asm, o, &[])
+}
+
+/// [`recognize`] for the first-level components `only` and their contacts with
+/// the rest (all components when `only` is empty).
+pub fn recognize_among(
+    project: &Project,
+    linked: &Linked,
+    top: DocRef,
+    asm: &AssemblyDocument,
+    o: &Options,
+    only: &[u32],
+) -> Recognition {
     let mut out = Recognition::default();
     // Parts placed, each part's geometry once.
     let mut geoms: HashMap<DocRef, std::rc::Rc<PartGeom>> = HashMap::new();
@@ -726,6 +739,11 @@ pub fn recognize(
                 queue.push_back(y);
             }
         }
+    }
+    // Only the selected components: their pairs (the order above still counts every contact).
+    if !only.is_empty() {
+        touching.retain(|(p, q), _| only.contains(p) || only.contains(q));
+        keys.retain(|k| touching.contains_key(k));
     }
     let order = |id: u32| {
         (
@@ -818,7 +836,28 @@ pub fn recognize(
                 group.occurrences.push(x);
             }
         }
+        // Relationships the assembly already has between them count first:
+        // a proposal must take away what they leave free.
         let mut dof = 6;
+        for c in &asm.constraints {
+            let ends = [c.a.occurrence(), c.b.occurrence()];
+            if !c.suppressed
+                && ends.contains(&moved)
+                && ends
+                    .iter()
+                    .all(|e| *e == moved || by_moved[&moved].iter().any(|(h, _)| h == e))
+            {
+                let mut c = c.clone();
+                c.id = group.constraints.len() as u32 + 1;
+                group.constraints.push(c);
+            }
+        }
+        if !group.constraints.is_empty() {
+            let s = solve::solve(&group, &resolve, None);
+            if s.converged && s.sick.is_empty() {
+                dof = s.dof.get(&moved).copied().unwrap_or(6);
+            }
+        }
         for (held, cand) in cands.into_iter().take(PER_PAIR) {
             if dof == 0 {
                 break;
