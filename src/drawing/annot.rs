@@ -253,6 +253,21 @@ pub struct Dimension {
     pub hide_ext: [bool; 2],
 }
 
+impl Dimension {
+    /// A Linear Diametric measured from an axis: one arrowhead, at the
+    /// outline, and no extension line at the axis. Between the two
+    /// silhouettes of one face ([`super::hlr::silhouette_face`]) it has both
+    /// ends.
+    pub fn on_axis(&self) -> bool {
+        self.dim == DimKind::LinearDiameter
+            && !self.b.as_ref().is_some_and(|b| {
+                let face = super::hlr::silhouette_face;
+                face(&self.a.edge).is_some_and(|f| face(&b.edge) == Some(f))
+                    && self.a.edge != b.edge
+            })
+    }
+}
+
 /// The layout of a diameter or radius dimension (Options of its menu).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -900,12 +915,8 @@ impl Draw<'_> {
         // Linear Diametric: the first point is on the axis, no arrowhead or
         // extension line there. Between the two silhouettes of one face (a
         // shaft seen from the side) it is the distance across with Ø.
-        let symmetric = d.dim == DimKind::LinearDiameter
-            && d.b.as_ref().is_some_and(|b| {
-                let face = super::hlr::silhouette_face;
-                face(&d.a.edge).is_some_and(|f| face(&b.edge) == Some(f)) && d.a.edge != b.edge
-            });
-        let on_axis = d.dim == DimKind::LinearDiameter && !symmetric;
+        let on_axis = d.on_axis();
+        let symmetric = d.dim == DimKind::LinearDiameter && !on_axis;
         // Direction u along the dimension, n square to it towards the text.
         let (u, value) = match d.dim {
             DimKind::Horizontal => ([1.0, 0.0], (qb[0] - qa[0]).abs()),

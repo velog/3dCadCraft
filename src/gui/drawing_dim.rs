@@ -95,7 +95,7 @@ impl CadCraftApp {
             }
         };
         let round = matches!(dim.dim, DimKind::Diameter | DimKind::Radius);
-        let one_end = dim.dim == DimKind::LinearDiameter;
+        let one_end = dim.on_axis();
         ui.menu_button("Options", |ui| {
             let mut check = |ui: &mut egui::Ui, on: bool, label: &str| {
                 let mut v = on;

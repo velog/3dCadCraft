@@ -3746,6 +3746,8 @@ fn silhouettes_of_a_revolved_part_take_dimensions() {
             shift: 0.0,
             c: None,
             arrows: Default::default(),
+            radial: Default::default(),
+            hide_ext: [false; 2],
             dim: kind,
             a: r(a.to_owned()),
             b: Some(r(b.to_owned())),
