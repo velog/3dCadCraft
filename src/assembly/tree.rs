@@ -276,7 +276,7 @@ pub fn leaves<'a>(
         stack: &mut stack,
         out: &mut out,
     };
-    w.walk(asm, top.library, Transform3::identity(), None);
+    w.walk(asm, top.library, Transform3::identity(), None, &[]);
     out
 }
 
@@ -299,7 +299,14 @@ pub fn leaves_in<'a>(
         stack: &mut stack,
         out: &mut out,
     };
-    w.walk(sub, component.library, Transform3::identity(), Some(holder));
+    let hide: Vec<&[u32]> = holder.hidden_inside.iter().map(Vec::as_slice).collect();
+    w.walk(
+        sub,
+        component.library,
+        Transform3::identity(),
+        Some(holder),
+        &hide,
+    );
     out
 }
 
@@ -312,15 +319,20 @@ struct Walk<'a, 'w> {
 }
 
 impl<'a> Walk<'a, '_> {
-    /// `holder`: the occurrence `asm` is placed by (its flexible places).
+    /// `holder`: the occurrence `asm` is placed by (its flexible places);
+    /// `hide`: paths of occurrence ids in `asm` an assembly above hides.
     fn walk(
         &mut self,
         asm: &'a AssemblyDocument,
         from: Option<LibraryId>,
         at: Transform3,
         holder: Option<&'a Occurrence>,
+        hide: &[&'a [u32]],
     ) {
         for o in asm.occurrences.iter().filter(|o| o.shown()) {
+            if hide.iter().any(|p| *p == [o.id]) {
+                continue;
+            }
             let world = at * holder.map_or(o.transform, |h| h.child_transform(o));
             let component = rebase(o.component, from);
             self.path.push(o.id);
@@ -329,7 +341,13 @@ impl<'a> Walk<'a, '_> {
                     let d = component.document;
                     if !self.stack.contains(&d) && self.stack.len() <= MAX_DEPTH {
                         self.stack.push(d);
-                        self.walk(sub, component.library, world, Some(o));
+                        let inner: Vec<&'a [u32]> = hide
+                            .iter()
+                            .filter(|p| p.len() > 1 && p[0] == o.id)
+                            .map(|p| &p[1..])
+                            .chain(o.hidden_inside.iter().map(Vec::as_slice))
+                            .collect();
+                        self.walk(sub, component.library, world, Some(o), &inner);
                         self.stack.pop();
                     }
                 }
@@ -397,6 +415,25 @@ mod tests {
         let want =
             top(&p, tid).find(2).unwrap().transform * Transform3::translation(20.0, 0.0, 0.0);
         assert!((l[3].world.translation.vector - want.translation.vector).norm() < 1e-12);
+    }
+
+    #[test]
+    fn a_part_hidden_inside_from_the_top_is_left_out() {
+        let (mut p, _, _, tid) = project();
+        if let Some(DocumentData::Assembly(a)) = p.document_mut(tid).map(|d| &mut d.data) {
+            a.find_mut(2).unwrap().hidden_inside.push(vec![1]);
+        }
+        let l = leaves(&p, none(), DocRef::local(tid), top(&p, tid));
+        let paths: Vec<Vec<u32>> = l.iter().map(|x| x.path.clone()).collect();
+        // Only the second Sub's first bolt; the first Sub shows both.
+        assert_eq!(paths, [vec![1, 1], vec![1, 2], vec![2, 2], vec![3]]);
+        let a = top(&p, tid);
+        let sid = a.find(2).unwrap().component;
+        let DocumentData::Assembly(sub) = &p.document(sid.document).unwrap().data else {
+            panic!("no subassembly");
+        };
+        let l = leaves_in(&p, none(), a.find(2).unwrap(), sid, sub);
+        assert_eq!(l.len(), 1);
     }
 
     #[test]

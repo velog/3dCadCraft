@@ -986,6 +986,42 @@ fn speed_budgets() {
             force: V3::new(0.0, 0.0, -1000.0),
             moment: V3::zeros(),
         });
+        // Recognize Relationships' Find on 300 blocks side by side (spec 7.7c).
+        {
+            use cadcraft3d::assembly::recognize::{Options, recognize};
+            use cadcraft3d::assembly::tree::Linked;
+            use cadcraft3d::document::{
+                AssemblyDocument, DocRef, DocumentData, DocumentId, Project,
+            };
+            let mut p = Project::new("grid");
+            let part = PartDocument::with_box("Box1", [20.0, 20.0, 10.0]).unwrap();
+            let id = p.add_document("Block", DocumentData::Part(part));
+            let mut a = AssemblyDocument::default();
+            for i in 0..15 {
+                for j in 0..20 {
+                    let t = cadcraft3d::kernel::Transform3::translation(
+                        20.0 * i as Real,
+                        20.0 * j as Real,
+                        0.0,
+                    );
+                    a.place(DocRef::local(id), "Block", t, i == 0 && j == 0);
+                }
+            }
+            let top = DocRef::local(DocumentId::new_random());
+            let linked = Linked::new();
+            let mut n = 0;
+            let ms = median_ms(3, || {
+                n = recognize(&p, &linked, top, &a, &Options::default())
+                    .proposals
+                    .len();
+            });
+            assert!(n >= 299, "every block related: {n}");
+            rows.push((
+                "assembly: Recognize Relationships' Find on 300 blocks side by side",
+                150.0,
+                ms,
+            ));
+        }
         rows.push((
             "frame analysis: static run of a grid of 312 beams",
             100.0,

@@ -459,14 +459,135 @@ fn write_a_sample_for_the_app() {
             ("Top", block(10.0, 10.0, 5.0, 0.0), [0.0, 0.0, 10.0]),
             ("Side", block(5.0, 10.0, 10.0, 0.0), [15.0, 0.0, 0.0]),
         ],
+        "tangent" => vec![
+            ("Plate", block(30.0, 20.0, 10.0, 0.0), [0.0; 3]),
+            ("A", pin(5.0, 20.0), [0.0, 0.0, 10.0]),
+            ("B", pin(5.0, 20.0), [10.0, 0.0, 10.0]),
+            ("Roller", pin(5.0, 40.0), [0.0; 3]),
+        ],
         _ => vec![
             ("Lower", block(30.0, 20.0, 10.0, 4.0), [0.0; 3]),
             ("Upper", block(20.0, 20.0, 6.0, 4.0), [0.0, 0.0, 10.0]),
             ("Bolt", bolt(7.0, 5.0, 4.0, 16.0), [0.0, 0.0, 16.0]),
         ],
     };
+    let roller = case == "tangent";
     let mut b = assembly(parts, false);
+    if roller {
+        b.asm.occurrences[3].transform = Transform3::new(
+            cadcraft3d::kernel::Vector3::new(-20.0, -12.0, 15.0),
+            cadcraft3d::kernel::Vector3::new(0.0, std::f64::consts::FRAC_PI_2, 0.0),
+        );
+    }
     b.project
         .add_document("Assembly", DocumentData::Assembly(b.asm.clone()));
     b.project.save(std::path::Path::new(&out)).unwrap();
+}
+
+#[test]
+fn a_roller_lying_on_a_plate_is_tangent_to_it() {
+    // Plate 60 × 40 × 10; a Ø10 roller 40 long lying on it along x.
+    let mut b = assembly(
+        vec![
+            ("Plate", block(30.0, 20.0, 10.0, 0.0), [0.0; 3]),
+            ("Roller", pin(5.0, 40.0), [0.0; 3]),
+        ],
+        true,
+    );
+    b.asm.occurrences[1].transform = Transform3::new(
+        cadcraft3d::kernel::Vector3::new(-20.0, 0.0, 15.0),
+        cadcraft3d::kernel::Vector3::new(0.0, std::f64::consts::FRAC_PI_2, 0.0),
+    );
+    let r = found(&b);
+    assert_eq!(kinds(&r), [ConstraintKind::Tangent], "{r:?}");
+    // On the plate it still rolls, slides both ways and turns about the plate's normal.
+    assert_eq!(r.dof[0].1, 4, "{r:?}");
+    holds(&b, &r);
+    // Off the plate's edge (its line beyond the plate) it is not tangent.
+    b.asm.occurrences[1].transform.translation.vector.x = 40.0;
+    assert!(found(&b).proposals.is_empty());
+}
+
+#[test]
+fn equal_pins_side_by_side_are_tangent_only_where_it_holds_more() {
+    // Two Ø10 pins standing on a plate, touching each other.
+    let b = assembly(
+        vec![
+            ("Plate", block(30.0, 20.0, 10.0, 0.0), [0.0; 3]),
+            ("A", pin(5.0, 20.0), [0.0, 0.0, 10.0]),
+            ("B", pin(5.0, 20.0), [10.0, 0.0, 10.0]),
+        ],
+        true,
+    );
+    let ids: Vec<u32> = b.asm.occurrences.iter().map(|o| o.id).collect();
+    let r = found(&b);
+    let of_b: Vec<ConstraintKind> = r
+        .proposals
+        .iter()
+        .filter(|p| p.pair[1] == ids[2])
+        .map(|p| p.constraint.kind)
+        .collect();
+    // B: on the plate (Mate), beside A (Tangent); flush tops with A would hold nothing more.
+    assert_eq!(
+        of_b,
+        [ConstraintKind::Mate, ConstraintKind::Tangent],
+        "{r:?}"
+    );
+    assert!(
+        !r.proposals
+            .iter()
+            .any(|p| p.constraint.kind == ConstraintKind::Flush && p.pair.contains(&ids[1])),
+        "{r:?}"
+    );
+    let dof_b = r.dof.iter().find(|d| d.0 == ids[2]).unwrap().1;
+    assert_eq!(dof_b, 2, "turns about its axis and rolls round A: {r:?}");
+    holds(&b, &r);
+}
+
+/// A grid of 150 blocks side by side, a pin through each: 300 components.
+fn grid() -> Built {
+    let mut project = Project::new("grid");
+    let block_id = project.add_document("Block", DocumentData::Part(block(10.0, 10.0, 10.0, 2.0)));
+    let pin_id = project.add_document("Pin", DocumentData::Part(pin(2.0, 30.0)));
+    let mut asm = AssemblyDocument::default();
+    for i in 0..15 {
+        for j in 0..10 {
+            let (x, y) = (20.0 * i as Real, 20.0 * j as Real);
+            let t = |z| Transform3::translation(x, y, z);
+            asm.place(DocRef::local(block_id), "Block", t(0.0), i == 0 && j == 0);
+            asm.place(DocRef::local(pin_id), "Pin", t(-10.0), false);
+        }
+    }
+    let top = DocRef::local(DocumentId::new_random());
+    Built { project, asm, top }
+}
+
+#[test]
+fn a_grid_of_300_components_is_recognized() {
+    let b = grid();
+    let t = std::time::Instant::now();
+    let r = found(&b);
+    let ms = t.elapsed().as_secs_f64() * 1e3;
+    eprintln!(
+        "Find on 300 components: {ms:.0} ms, {} proposals, {} pairs",
+        r.proposals.len(),
+        r.pairs
+    );
+    // Every pin held in its block's hole; every component but the grounded one related.
+    let pins: Vec<u32> = b
+        .asm
+        .occurrences
+        .iter()
+        .filter(|o| o.name.starts_with("Pin"))
+        .map(|o| o.id)
+        .collect();
+    for p in &pins {
+        assert!(
+            r.proposals
+                .iter()
+                .any(|x| x.pair[1] == *p && x.text.contains(" in ")),
+            "pin {p}: {r:?}"
+        );
+    }
+    assert_eq!(r.dof.len(), 299);
 }

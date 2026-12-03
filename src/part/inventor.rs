@@ -42,6 +42,10 @@ const PROPERTY: &str = "/* Inventor property: ";
 /// `<assembly>\t<component>\t<name>\t<grounded 0/1>\t<visible 0/1>\t<suppressed 0/1>`, in the
 /// order of the assembly's components (texts made before the last field have five).
 const OCCURRENCE: &str = "/* Inventor occurrence: ";
+/// The comment that names a part the assembly's view hides inside one of its subassemblies:
+/// `<assembly>\t<index>\t<index>...`, the occurrences' positions from the assembly down (as in
+/// the [`OCCURRENCE`] lines of each level).
+const HIDDEN_INSIDE: &str = "/* Inventor hidden inside: ";
 
 /// A header comment's text: one line, no comment end.
 #[cfg_attr(not(feature = "inventor"), allow(dead_code))]
@@ -105,6 +109,18 @@ pub fn properties(text: &str) -> Vec<Property> {
                 name: name.to_owned(),
                 value,
             })
+        })
+        .collect()
+}
+
+/// The paths the header hides inside subassemblies: (assembly product, positions from it down).
+pub fn hidden_inside(text: &str) -> Vec<(String, Vec<usize>)> {
+    header_items(text, HIDDEN_INSIDE)
+        .filter_map(|f| {
+            let (a, rest) = f.split_first()?;
+            let path: Option<Vec<usize>> = rest.iter().map(|x| x.parse().ok()).collect();
+            let path = path?;
+            (path.len() >= 2).then(|| ((*a).to_owned(), path))
         })
         .collect()
 }
@@ -229,6 +245,39 @@ pub fn apply(
             o.suppressed = f.suppressed;
         }
     }
+    // Parts hidden inside subassemblies: positions turned into the ids of each level.
+    for (product, path) in hidden_inside(text) {
+        let Some((top, _)) = made.iter().find(|(_, p)| *p == product) else {
+            continue;
+        };
+        let assembly_of = |id| match project.document(id).map(|d| &d.data) {
+            Some(crate::document::DocumentData::Assembly(a)) => Some(a),
+            _ => None,
+        };
+        let Some(first) = assembly_of(*top).and_then(|a| a.occurrences.get(path[0])) else {
+            continue;
+        };
+        let (holder, mut doc) = (first.id, first.component);
+        let mut ids = Vec::new();
+        for &k in &path[1..] {
+            let Some(o) = assembly_of(doc.document).and_then(|a| a.occurrences.get(k)) else {
+                ids.clear();
+                break;
+            };
+            ids.push(o.id);
+            doc = o.component;
+        }
+        if ids.is_empty() {
+            continue;
+        }
+        if let Some(crate::document::DocumentData::Assembly(a)) =
+            project.document_mut(*top).map(|d| &mut d.data)
+            && let Some(o) = a.find_mut(holder)
+            && !o.hidden_inside.contains(&ids)
+        {
+            o.hidden_inside.push(ids);
+        }
+    }
 }
 
 /// The part's material from its properties' `Material` (Inventor's material name), when the
@@ -301,7 +350,7 @@ mod imp {
     use mitcad_ipt::IptFile;
 
     use super::step_out::{self, Writer, real};
-    use super::{NOTE, OCCURRENCE, PROPERTY, escaped};
+    use super::{HIDDEN_INSIDE, NOTE, OCCURRENCE, PROPERTY, escaped};
 
     /// How deep subassemblies may nest (a file referring to itself stops long before).
     const MAX_DEPTH: usize = 32;
@@ -314,6 +363,9 @@ mod imp {
         sr: usize,
         origin: usize,
     }
+
+    /// An occurrence ready to write: name, product, placement, [grounded, shown, suppressed], key.
+    type PlacedOcc = (String, Product, usize, [bool; 3], Option<u32>);
 
     struct Doc {
         w: Writer,
@@ -329,6 +381,8 @@ mod imp {
         extra: Vec<String>,
         /// Each product's name by its definition.
         names: HashMap<usize, String>,
+        /// Each assembly product's occurrences by definition: (key, position, the product placed).
+        keys: HashMap<usize, Vec<(u32, usize, usize)>>,
         /// The design project a missing file is looked for in.
         search: Option<(crate::document::design_project::DesignProject, PathBuf)>,
     }
@@ -409,6 +463,7 @@ mod imp {
                 notes: Vec::new(),
                 extra: Vec::new(),
                 names: HashMap::new(),
+                keys: HashMap::new(),
                 search: None,
             }
         }
@@ -671,10 +726,10 @@ mod imp {
                 self.notes.push(format!("{name}: {wn}"));
             }
             let dir = path.parent().unwrap_or(Path::new("."));
-            let hidden = hidden_keys(f);
+            let (hidden, inside) = hidden_keys(f);
             let suppressed = suppressed_keys(f, &a);
             // The components first (each file once), then this product's placements.
-            let mut placed: Vec<(String, Product, usize, [bool; 3])> = Vec::new();
+            let mut placed: Vec<PlacedOcc> = Vec::new();
             for o in &a.occurrences {
                 let r = o.reference.and_then(|id| a.reference(id));
                 let oname = o.name(r);
@@ -710,13 +765,51 @@ mod imp {
                 let axis = self.placement(&name, &oname, &m);
                 let shown = !o.hidden() && !o.key.is_some_and(|k| hidden.contains(&k));
                 let off = o.key.is_some_and(|k| suppressed.contains(&k));
-                placed.push((oname, child, axis, [o.grounded(), shown, off]));
+                placed.push((oname, child, axis, [o.grounded(), shown, off], o.key));
             }
             let origin = self.w.axis([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
             let axes: Vec<usize> = placed.iter().map(|p| p.2).collect();
             let me = self.product(&name, origin, &axes);
             let asm_name = plain(&name);
-            for (oname, child, axis, [grounded, visible, off]) in placed {
+            let mine: Vec<(u32, usize, usize)> = placed
+                .iter()
+                .enumerate()
+                .filter_map(|(k, p)| Some((p.4?, k, p.1.pd)))
+                .collect();
+            // A key path hidden from here: the positions of each level.
+            for keys in &inside {
+                let mut level = &mine;
+                let mut at = Vec::new();
+                for (i, k) in keys.iter().enumerate() {
+                    let Some(&(_, pos, pd)) = level.iter().find(|x| x.0 == *k) else {
+                        at.clear();
+                        break;
+                    };
+                    at.push(pos.to_string());
+                    if i + 1 < keys.len() {
+                        match self.keys.get(&pd) {
+                            Some(l) => level = l,
+                            None => {
+                                at.clear();
+                                break;
+                            }
+                        }
+                    }
+                }
+                if at.is_empty() {
+                    self.notes.push(format!(
+                        "{name}: a part hidden inside a subassembly was not found; shown"
+                    ));
+                    continue;
+                }
+                self.extra.push(format!(
+                    "{HIDDEN_INSIDE}{}\t{} */",
+                    escaped(&asm_name),
+                    at.join("\t")
+                ));
+            }
+            self.keys.insert(me.pd, mine);
+            for (oname, child, axis, [grounded, visible, off], _) in placed {
                 let component = self.names.get(&child.pd).cloned().unwrap_or_default();
                 self.extra.push(format!(
                     "{OCCURRENCE}{}\t{}\t{}\t{}\t{}\t{} */",
@@ -843,10 +936,11 @@ mod imp {
     /// The keys of the occurrences the assembly's active view representation hides (Inventor
     /// keeps visibility there, not in the occurrence's record). Nested paths (a list of more
     /// than one entry) are left out.
-    fn hidden_keys(f: &IptFile) -> std::collections::HashSet<u32> {
+    fn hidden_keys(f: &IptFile) -> (std::collections::HashSet<u32>, Vec<Vec<u32>>) {
         let mut out = std::collections::HashSet::new();
+        let mut inside = Vec::new();
         let Ok(Some(d)) = f.segment_records(VIEW_SEGMENT) else {
-            return out;
+            return (out, inside);
         };
         let n = d.len();
         let reps: Vec<usize> = d.of_type(&VIEW_REP).collect();
@@ -856,7 +950,7 @@ mod imp {
             .find(|r| reps.contains(r))
             .or_else(|| (reps.len() == 1).then(|| reps[0]));
         let Some(view) = active else {
-            return out;
+            return (out, inside);
         };
         let u32_at = |b: &[u8], at: usize| {
             b.get(at..at + 4)
@@ -867,15 +961,24 @@ mod imp {
                 continue;
             }
             let b = d.bytes(r);
-            // Header (6 bytes), list marker, count 1, two u32, the key.
-            if u32_at(b, 6) == Some(0x3000_0002)
-                && u32_at(b, 10) == Some(1)
-                && let Some(k) = u32_at(b, 22)
-            {
-                out.insert(k);
+            // Header (6 bytes), list marker, the path's length, two u32, the keys from the
+            // assembly down (one: its own occurrence; more: a part inside a subassembly).
+            if u32_at(b, 6) != Some(0x3000_0002) {
+                continue;
+            }
+            let Some(len) = u32_at(b, 10).filter(|n| (1..=64).contains(n)) else {
+                continue;
+            };
+            let path: Option<Vec<u32>> = (0..len as usize).map(|i| u32_at(b, 22 + 4 * i)).collect();
+            match path {
+                Some(p) if p.len() == 1 => {
+                    out.insert(p[0]);
+                }
+                Some(p) => inside.push(p),
+                None => {}
             }
         }
-        out
+        (out, inside)
     }
 
     /// The keys of the occurrences the assembly suppresses: in the occurrence table of the

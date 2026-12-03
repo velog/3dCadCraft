@@ -29,12 +29,13 @@ pub(super) struct RecWin {
     only: bool,
 }
 
-/// A proposal's icon: Insert of circles, Mate of axes, Mate of planes, Flush.
+/// A proposal's icon: Insert of circles, Mate of axes, Mate of planes, Flush, Tangent.
 fn kind_icon(kind: ConstraintKind, axes: bool) -> Icon {
     match kind {
         ConstraintKind::Insert => Icon::Concentric,
         ConstraintKind::Mate if axes => Icon::Collinear,
         ConstraintKind::Flush => Icon::Parallel,
+        ConstraintKind::Tangent => Icon::Tangent,
         _ => Icon::Coincident,
     }
 }
@@ -127,6 +128,7 @@ impl CadCraftApp {
                     ui.checkbox(&mut w.opts.axes, "Mate of axes");
                     ui.checkbox(&mut w.opts.planes, "Mate of planes");
                     ui.checkbox(&mut w.opts.flush, "Flush");
+                    ui.checkbox(&mut w.opts.tangent, "Tangent");
                     ui.checkbox(
                         &mut w.opts.ground,
                         "Ground the first component when none is",

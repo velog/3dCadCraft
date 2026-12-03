@@ -49,6 +49,8 @@ pub struct Options {
     pub planes: bool,
     /// Propose Flush.
     pub flush: bool,
+    /// Propose Tangent (a round face lying on a plane, round faces side by side).
+    pub tangent: bool,
     /// Ground the first component when none is grounded.
     pub ground: bool,
 }
@@ -61,6 +63,7 @@ impl Default for Options {
             axes: true,
             planes: true,
             flush: true,
+            tangent: true,
             ground: true,
         }
     }
@@ -414,6 +417,119 @@ fn faces_overlap(a: &[[Point3; 3]], b: &[[Point3; 3]], n: &Vector3, eps: Real) -
     })
 }
 
+/// Whether some point of the segment `a`..`b` lies on the plane face `tris` (normal `n`).
+fn segment_on_face(tris: &[[Point3; 3]], n: &Vector3, a: Point3, b: Point3, eps: Real) -> bool {
+    let (u, v) = basis(n);
+    let flat = |q: &Point3| [q.coords.dot(&u), q.coords.dot(&v)];
+    let inside = |t: &[P2; 3], x: P2| {
+        let side = |p: P2, q: P2| (q[0] - p[0]) * (x[1] - p[1]) - (q[1] - p[1]) * (x[0] - p[0]);
+        let s = [side(t[0], t[1]), side(t[1], t[2]), side(t[2], t[0])];
+        let scale = ((t[1][0] - t[0][0]).abs() + (t[1][1] - t[0][1]).abs()).max(1e-9);
+        let e = eps * scale;
+        s.iter().all(|&k| k >= -e) || s.iter().all(|&k| k <= e)
+    };
+    let flat_tris: Vec<[P2; 3]> = tris.iter().map(|t| t.map(|q| flat(&q))).collect();
+    (0..=16).any(|k| {
+        let x = flat(&(a + (b - a) * (k as Real / 16.0)));
+        flat_tris.iter().any(|t| inside(t, x))
+    })
+}
+
+/// Tangent candidates between parts `a` (held) and `b` (moved): a round face of either lying
+/// on a plane of the other along a line, and round faces side by side along a stretch.
+fn tangents(a: &Placed, b: &Placed, tol: Real, out: &mut Vec<Candidate>) {
+    // (round side, plane side, round is b)
+    for (round, flat, round_is_b) in [(a, b, false), (b, a, true)] {
+        for (kr, sr, _) in &round.faces {
+            let Shape::Cylinder {
+                p: q,
+                d,
+                r,
+                hole: false,
+                lo,
+                hi,
+            } = *sr
+            else {
+                continue;
+            };
+            for (kp, sp, tp) in &flat.faces {
+                let Shape::Plane { p, n } = *sp else {
+                    continue;
+                };
+                if n.dot(&d).abs() >= ANGLE || (n.dot(&(q - p)) - r).abs() >= tol {
+                    continue;
+                }
+                // The contact line, from end to end of the round face.
+                let foot = q - n * r;
+                if !segment_on_face(tp, &n, foot + d * lo, foot + d * hi, tol) {
+                    continue;
+                }
+                let (fa, fb) = if round_is_b {
+                    (face_ref(a, *kp), face_ref(b, *kr))
+                } else {
+                    (face_ref(a, *kr), face_ref(b, *kp))
+                };
+                out.push(Candidate {
+                    rank: (2, 0.0),
+                    c: Constraint::new(ConstraintKind::Tangent, fa, fb),
+                    text: format!(
+                        "{} on {}, tangent, Ø{}",
+                        round.name,
+                        flat.name,
+                        num(2.0 * r)
+                    ),
+                });
+            }
+        }
+    }
+    for (ka, sa, _) in &a.faces {
+        let Shape::Cylinder {
+            p: pa,
+            d: da,
+            r: ra,
+            hole: false,
+            lo: la,
+            hi: ha,
+        } = *sa
+        else {
+            continue;
+        };
+        for (kb, sb, _) in &b.faces {
+            let Shape::Cylinder {
+                p: pb,
+                d: db,
+                r: rb,
+                hole: false,
+                lo: lb,
+                hi: hb,
+            } = *sb
+            else {
+                continue;
+            };
+            if da.cross(&db).norm() >= ANGLE {
+                continue;
+            }
+            let w = pb - pa;
+            let off = (w - da * w.dot(&da)).norm();
+            if (off - (ra + rb)).abs() >= tol {
+                continue;
+            }
+            // Their stretches along the axis overlap by more than the tolerance.
+            let s = da.dot(&db).signum();
+            let base = w.dot(&da);
+            let (x, y) = (base + s * lb, base + s * hb);
+            if la.max(x.min(y)) > ha.min(x.max(y)) - tol {
+                continue;
+            }
+            out.push(Candidate {
+                rank: (2, 0.0),
+                c: Constraint::new(ConstraintKind::Tangent, face_ref(a, *ka), face_ref(b, *kb)),
+                text: format!("{} beside {}, tangent", b.name, a.name),
+            });
+        }
+    }
+}
+
 /// A candidate with its order of preference (smaller first).
 struct Candidate {
     rank: (u8, Real),
@@ -580,6 +696,9 @@ fn candidates(a: &Placed, b: &Placed, o: &Options) -> Vec<Candidate> {
                 text: format!("{} on {}", b.name, a.name),
             });
         }
+    }
+    if o.tangent {
+        tangents(a, b, tol, &mut out);
     }
     if o.flush {
         for (ka, kb) in flush {

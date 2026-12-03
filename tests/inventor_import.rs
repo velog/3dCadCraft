@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use cadcraft3d::assembly::import::{is_assembly, step_project};
-use cadcraft3d::document::{DocumentData, Project};
+use cadcraft3d::document::{DocRef, DocumentData, Project};
 use cadcraft3d::kernel::Real;
 use cadcraft3d::kernel::exact::{bounds, step_bodies};
 use cadcraft3d::part::import::{ImportOp, SourceKind, source_text};
@@ -341,6 +341,42 @@ fn hidden_and_suppressed_occurrences_come_in_so() {
     };
     assert_eq!(part.material.as_deref(), Some("Aluminium 6061-T6"));
     assert_eq!(part.looks.faces.len(), 1, "{:?}", part.looks.faces);
+}
+
+#[test]
+fn a_part_hidden_inside_a_subassembly_comes_in_hidden() {
+    if !on() {
+        return;
+    }
+    // nest.iam: nsub (two boxes) and a box; the top's view hides nsub's second box.
+    let text = text_of("nest.iam");
+    let r = step_bodies(&text, "Import1").unwrap();
+    let mut p = Project::new("nest");
+    let out = step_project(&r, &text, "nest.iam", &mut p).unwrap();
+    cadcraft3d::part::inventor::apply(&text, &mut p, &out.documents);
+    let top = DocRef::local(out.top.unwrap());
+    let Some(DocumentData::Assembly(a)) = p.document(top.document).map(|d| &d.data) else {
+        panic!("no assembly");
+    };
+    let holder = a
+        .occurrences
+        .iter()
+        .find(|o| !o.hidden_inside.is_empty())
+        .expect("the subassembly's occurrence hides a part");
+    let DocumentData::Assembly(sub) = &p.document(holder.component.document).unwrap().data else {
+        panic!("not a subassembly");
+    };
+    assert_eq!(holder.hidden_inside, vec![vec![sub.occurrences[1].id]]);
+    // The subassembly itself still shows both; the top shows two of the three boxes.
+    assert!(sub.occurrences.iter().all(|o| o.visible));
+    let linked = cadcraft3d::assembly::tree::Linked::new();
+    let shown = cadcraft3d::assembly::tree::leaves(&p, &linked, top, a);
+    assert_eq!(
+        shown.len(),
+        2,
+        "{:?}",
+        shown.iter().map(|l| &l.path).collect::<Vec<_>>()
+    );
 }
 
 #[test]
