@@ -212,6 +212,17 @@ pub const SOURCE_EXTENSIONS: [&str; 9] = [
 /// STEP (millimetres), a mesh as OBJ text with its coordinates times `scale` (its unit in mm), an
 /// Inventor file as STEP of its stored bodies (an assembly with its own files, read from disk).
 pub fn source_text(path: &std::path::Path, bytes: &[u8], scale: Real) -> Result<String, String> {
+    source_text_in(path, bytes, scale, None)
+}
+
+/// [`source_text`], an Inventor assembly's missing files also looked for in the folders of the
+/// design project `search` (spec 7.7a §6a).
+pub fn source_text_in(
+    path: &std::path::Path,
+    bytes: &[u8],
+    scale: Real,
+    search: super::inventor::Search,
+) -> Result<String, String> {
     match SourceKind::of(path).unwrap_or(SourceKind::Step) {
         SourceKind::Mesh => mesh_text(bytes, &path.display().to_string(), scale),
         // IGES and STEP are ASCII; stray bytes in comments or names must not stop them.
@@ -223,7 +234,7 @@ pub fn source_text(path: &std::path::Path, bytes: &[u8], scale: Real) -> Result<
             Ok(step)
         }
         SourceKind::Inventor => {
-            let step = super::inventor::step_text(path, bytes)?;
+            let step = super::inventor::step_text(path, bytes, search)?;
             for n in super::inventor::notes(&step).iter().take(5) {
                 log::warn!("Inventor {}: {n}", path.display());
             }

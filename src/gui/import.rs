@@ -17,17 +17,23 @@ use super::part_planned::PartDialog;
 use crate::part::import::ImportOp;
 use crate::part::{BodyOp, BodyOpFeature};
 
+/// The design project an Inventor assembly's missing files are looked for in (spec 7.7a §6a):
+/// the active one and the folder its relative paths count from.
+type Search = Option<(crate::document::design_project::DesignProject, PathBuf)>;
+
 /// The text an Import of `path` embeds (STEP; IGES as STEP; a mesh's coordinates in mm).
-fn read_step(path: &Path) -> Result<Arc<str>, String> {
-    read_scaled(path, 1.0)
+fn read_step(path: &Path, search: &Search) -> Result<Arc<str>, String> {
+    read_scaled(path, 1.0, search)
 }
 
 /// The STEP text of `path`; a mesh's coordinates are multiplied by `scale` (its length unit in
 /// mm: meshes carry no unit).
-fn read_scaled(path: &Path, scale: f64) -> Result<Arc<str>, String> {
+fn read_scaled(path: &Path, scale: f64, search: &Search) -> Result<Arc<str>, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    // STEP as it is, IGES restated as STEP, meshes (STL, OBJ) as OBJ text in mm (spec 7.7a).
-    crate::part::import::source_text(path, &bytes, scale).map(Into::into)
+    // STEP as it is, IGES restated as STEP, meshes (STL, OBJ) as OBJ text in mm, Inventor files
+    // as STEP of their stored bodies (spec 7.7a).
+    let search = search.as_ref().map(|(p, b)| (p, b.as_path()));
+    crate::part::import::source_text_in(path, &bytes, scale, search).map(Into::into)
 }
 
 /// The length units a mesh file may be in, and their size in mm.
@@ -114,6 +120,8 @@ fn read_in_worker(
         if crate::assembly::import::is_assembly(&r) {
             let mut p = crate::document::Project::new(stem);
             let mut out = crate::assembly::import::step_project(&r, text, file, &mut p)?;
+            // An Inventor file's properties and occurrence flags (spec 7.7a §6a).
+            crate::part::inventor::apply(text, &mut p, &out.documents);
             out.warnings.splice(0..0, notes);
             return Ok(Read::Assembly(Box::new(p), out));
         }
@@ -128,9 +136,14 @@ fn read_in_worker(
 }
 
 impl ImportJob {
-    fn start(path: &Path, open: bool, options: OpenOptions) -> Result<Self, String> {
+    fn start(
+        path: &Path,
+        open: bool,
+        options: OpenOptions,
+        search: &Search,
+    ) -> Result<Self, String> {
         let scale = MESH_UNITS.get(options.unit).map_or(1.0, |u| u.1);
-        let text = read_scaled(path, scale)?;
+        let text = read_scaled(path, scale, search)?;
         let (tx, rx) = std::sync::mpsc::channel();
         let t = text.clone();
         let file = path
@@ -175,8 +188,14 @@ fn summary(name: &str, bodies: usize, warnings: &[String]) -> String {
 }
 
 impl CadCraftApp {
+    /// The active design project, for an Inventor assembly's missing files.
+    fn import_search(&self) -> Search {
+        let a = self.projects.active()?;
+        Some((a.project.clone(), a.base()?.to_path_buf()))
+    }
+
     fn start_import_job(&mut self, path: &Path, open: bool, options: OpenOptions) {
-        match ImportJob::start(path, open, options) {
+        match ImportJob::start(path, open, options, &self.import_search()) {
             Ok(job) => {
                 self.file_status = Some(Ok(format!("Import: reading {}...", job.file_name())));
                 self.import_job = Some(job);
@@ -428,6 +447,8 @@ impl CadCraftApp {
         self.project.name = stem.clone();
         if let Some(doc) = self.project.document_mut(self.part_id) {
             doc.name = stem;
+            // An Inventor part's properties (spec 7.7a §6a).
+            crate::part::inventor::apply_top(&job.text, &mut doc.properties);
         }
         // Reference Model follows the file: Update brings its changes.
         let path = job.path.display().to_string();
@@ -484,7 +505,7 @@ impl CadCraftApp {
         let text = match &d.file_text {
             Some(t) => t.clone(),
             None if file.is_empty() => return Err("choose a STEP file (Browse...)".into()),
-            None => read_step(Path::new(&file))?,
+            None => read_step(Path::new(&file), &self.import_search())?,
         };
         let path = Path::new(&file);
         let name = path
@@ -501,6 +522,7 @@ impl CadCraftApp {
         let mut p = self.project.clone();
         let (comp, line) = if !multi && crate::assembly::import::is_assembly(&r) {
             let out = crate::assembly::import::step_project(&r, &text, &name, &mut p)?;
+            crate::part::inventor::apply(&text, &mut p, &out.documents);
             let top = out.top.ok_or("no component of the file could be read")?;
             let mut line = format!(
                 "{name} placed: {} part(s), {} assembly(ies)",
@@ -572,7 +594,7 @@ impl CadCraftApp {
             (Some(t), _) => t.clone(),
             (None, Some(o)) if o.file == file || file.is_empty() => o.text.clone(),
             (None, _) if file.is_empty() => return Err("choose a STEP file (Browse...)".into()),
-            (None, _) => read_step(Path::new(&file))?,
+            (None, _) => read_step(Path::new(&file), &self.import_search())?,
         };
         let file = if file.is_empty() {
             prev.map(|o| o.file.clone()).unwrap_or_default()
@@ -821,12 +843,13 @@ impl CadCraftApp {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         crate::diagnostics::activity(&format!("assembly Update from {}", link.path));
+        let search = self.import_search();
         let spawned = std::thread::Builder::new()
             .name("assembly update".into())
             .stack_size(64 << 20)
             .spawn(move || {
                 let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let text = read_step(&source)?;
+                    let text = read_step(&source, &search)?;
                     let r = crate::kernel::exact::step_bodies(&text, "Import1")?;
                     let u =
                         crate::assembly::import::update_project(&mut copy, top, &r, &text, &file)?;
@@ -969,7 +992,7 @@ impl CadCraftApp {
             let source = link
                 .locate(owner.as_deref())
                 .unwrap_or_else(|| PathBuf::from(&link.path));
-            let r = read_step(&source)
+            let r = read_step(&source, &self.import_search())
                 .and_then(|t| op.updated(&b.id, t))
                 .and_then(|(mut next, report)| {
                     if let Some(l) = &mut next.link {

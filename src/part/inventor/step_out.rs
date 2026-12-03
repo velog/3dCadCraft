@@ -109,6 +109,23 @@ impl Writer {
         self.add(format!("AXIS2_PLACEMENT_3D('',#{a},#{b},#{c})"))
     }
 
+    /// A surface colour (RGB 0..1) on the representation item `item`.
+    pub fn styled(&mut self, item: usize, c: [f64; 3]) {
+        let rgb = self.add(format!(
+            "COLOUR_RGB('',{},{},{})",
+            real(c[0]),
+            real(c[1]),
+            real(c[2])
+        ));
+        let fasc = self.add(format!("FILL_AREA_STYLE_COLOUR('',#{rgb})"));
+        let fas = self.add(format!("FILL_AREA_STYLE('',(#{fasc}))"));
+        let ssfa = self.add(format!("SURFACE_STYLE_FILL_AREA(#{fas})"));
+        let sss = self.add(format!("SURFACE_SIDE_STYLE('',(#{ssfa}))"));
+        let ssu = self.add(format!("SURFACE_STYLE_USAGE(.BOTH.,#{sss})"));
+        let psa = self.add(format!("PRESENTATION_STYLE_ASSIGNMENT((#{ssu}))"));
+        self.add(format!("STYLED_ITEM('color',(#{psa}),#{item})"));
+    }
+
     /// Entity list text `(#a,#b,...)`.
     pub fn list(ids: &[usize]) -> String {
         let v: Vec<String> = ids.iter().map(|i| format!("#{i}")).collect();

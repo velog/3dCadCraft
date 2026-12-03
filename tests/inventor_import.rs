@@ -195,3 +195,91 @@ fn not_an_inventor_file_is_an_error_not_a_panic() {
     // A damaged file is an error or a note, never a crash.
     let _ = source_text(Path::new("damaged.ipt"), &junk, 1.0);
 }
+
+#[test]
+fn a_part_brings_its_properties_and_colour() {
+    if !on() {
+        return;
+    }
+    use cadcraft3d::document::iprops::{IProperties, PropValue};
+    let text = text_of("props.ipt");
+    let mut props = IProperties::default();
+    let n = cadcraft3d::part::inventor::apply_top(&text, &mut props);
+    assert!(n >= 20, "{n}: {props:?}");
+    let std = |k: &str| props.standard.get(k).map(String::as_str);
+    assert_eq!(std("part_number"), Some("PN-100"));
+    assert_eq!(std("description"), Some("Test plate"));
+    assert_eq!(std("revision"), Some("B"));
+    assert_eq!(std("title"), Some("Probe plate"));
+    assert_eq!(std("author"), Some("Tester"));
+    assert_eq!(std("company"), Some("Probe Co"));
+    assert_eq!(std("designer"), Some("Designer D"));
+    assert_eq!(std("engineer"), Some("Engineer E"));
+    assert_eq!(std("project"), Some("Probe"));
+    assert_eq!(std("stock_number"), Some("SN-7"));
+    assert_eq!(std("vendor"), Some("Vendor V"));
+    assert_eq!(std("cost_center"), Some("CC-1"));
+    assert_eq!(std("authority"), Some("Authority A"));
+    assert_eq!(std("web_link"), Some("https://example.org/p"));
+    assert_eq!(std("checked_by"), Some("Checker C"));
+    let custom = |k: &str| {
+        props
+            .custom
+            .iter()
+            .find(|c| c.name == k)
+            .map(|c| c.value.clone())
+    };
+    assert_eq!(custom("Finish"), Some(PropValue::Text("Anodised".into())));
+    assert_eq!(custom("Weight class"), Some(PropValue::Number(3.5)));
+    assert_eq!(custom("Painted"), Some(PropValue::YesNo(true)));
+    let r = step_bodies(&text, "Import1").unwrap();
+    assert_eq!(r.bodies.len(), 1);
+    let c = r.bodies[0].color.unwrap();
+    // The part's appearance (a blue of diffuse 76, 76, 250).
+    let want = [76.0 / 255.0, 76.0 / 255.0, 250.0 / 255.0];
+    assert!((0..3).all(|k| (c[k] - want[k]).abs() < 0.01), "{c:?}");
+    assert!(
+        notes(&text)
+            .iter()
+            .any(|n| n.contains("appearance of their own")),
+        "{:?}",
+        notes(&text)
+    );
+}
+
+#[test]
+fn occurrences_keep_inventors_grounded_and_visible_flags() {
+    if !on() {
+        return;
+    }
+    let text = text_of("flags.iam");
+    let r = step_bodies(&text, "Import1").unwrap();
+    let mut p = Project::new("flags");
+    let out = step_project(&r, &text, "flags.iam", &mut p).unwrap();
+    cadcraft3d::part::inventor::apply(&text, &mut p, &out.documents);
+    let Some(DocumentData::Assembly(a)) = p.document(out.top.unwrap()).map(|d| &d.data) else {
+        panic!("no assembly");
+    };
+    let flags: Vec<(bool, bool)> = a
+        .occurrences
+        .iter()
+        .map(|o| (o.grounded, o.visible))
+        .collect();
+    // The first free, the second grounded (the third is hidden in Inventor, which its occurrence
+    // record does not say: it comes in shown).
+    assert_eq!(flags, vec![(false, true), (true, true), (false, true)]);
+    // The part's properties reach its document.
+    let part = out
+        .documents
+        .iter()
+        .find(|(_, n)| n == "props")
+        .and_then(|(id, _)| p.document(*id))
+        .unwrap();
+    assert_eq!(
+        part.properties
+            .standard
+            .get("part_number")
+            .map(String::as_str),
+        Some("PN-100")
+    );
+}

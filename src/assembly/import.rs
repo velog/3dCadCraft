@@ -33,6 +33,9 @@ pub struct AssemblyImport {
     pub occurrences: usize,
     /// The reader's warnings and the products left out.
     pub warnings: Vec<String>,
+    /// Every document made, with the name of the product it came from (what the file says of a
+    /// product beyond STEP, such as an Inventor file's properties, goes on by it).
+    pub documents: Vec<(DocumentId, String)>,
 }
 
 /// What an assembly made from a STEP file remembers of it (spec 7.7a 3a).
@@ -128,6 +131,7 @@ impl Builder<'_> {
             .project
             .add_document(doc_name, DocumentData::Part(part));
         self.out.parts += 1;
+        self.out.documents.push((id, name.to_owned()));
         Some(id)
     }
 
@@ -173,6 +177,7 @@ impl Builder<'_> {
         let id = self.project.add_document(name, DocumentData::Assembly(asm));
         self.assemblies.insert(key, id);
         self.out.assemblies += 1;
+        self.out.documents.push((id, n.name.clone()));
         Some(id)
     }
 
