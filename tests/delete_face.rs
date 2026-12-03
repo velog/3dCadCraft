@@ -192,7 +192,7 @@ fn refusals_change_nothing() {
     let before = q.features.len();
     let v = solid_volume(&q);
     let e = delete(&mut q, vec![top], DeleteSelect::Faces, true).unwrap_err();
-    assert!(e.contains("curved"), "{e}");
+    assert!(e.contains("planar neighbours"), "{e}");
     assert_eq!(q.features.len(), before);
     near(solid_volume(&q), v, "unchanged after a refusal");
     // A face on the outside of a hollow body is no void.
