@@ -3773,6 +3773,23 @@ fn silhouettes_of_a_revolved_part_take_dimensions() {
     );
     let text = format!("{:?}", resolve(&dia, &view).unwrap().prims);
     assert!(text.contains('Ø'), "{text}");
+    // Two ends, 20 mm apart, like any linear dimension (the menu's arrowhead
+    // checks and the text drag read them); from the axis to an outline none.
+    let AnnotationKind::Dimension(dd) = &dia else {
+        panic!("a dimension");
+    };
+    let (la, lb, _) = super::annot::linear_ends(dd, &view).expect("two ends");
+    close((lb[0] - la[0]).hypot(lb[1] - la[1]), 20.0, 1e-9, "ends");
+    let mut axis = dd.clone();
+    let flange = found
+        .iter()
+        .find(|s| (s.1[0] - 15.0).abs() < 1e-9)
+        .map(|s| s.0.clone())
+        .unwrap();
+    axis.b = Some(r(flange));
+    assert!(!dd.on_axis() && axis.on_axis());
+    assert!(resolve(&AnnotationKind::Dimension(axis.clone()), &view).is_ok());
+    assert!(super::annot::linear_ends(&axis, &view).is_none());
     // The same names after a rebuild.
     part.regenerate().unwrap();
     assert_eq!(sils(&lines_of(&part, ViewOrientation::Top)), found);

@@ -531,13 +531,27 @@ fn prims_distance(prims: &[Prim], q: [f64; 2]) -> f64 {
                 .map(|w| seg(w[0], w[1]))
                 .fold(f64::MAX, f64::min),
             Prim::Text {
-                at, height, text, ..
+                at,
+                height,
+                text,
+                anchor,
+                angle,
             } => {
-                // A box around the text (unrotated approximation).
+                // A box around the text, in its own direction: `at` is on
+                // the baseline, at the left end or the middle (a dimension's
+                // label is left-anchored; taken as its middle, the box sat
+                // half the text's width to the left).
                 let w = annot::text_width(text, *height);
-                let c = [at[0], at[1] + height * 0.5];
-                let dx = ((q[0] - c[0]).abs() - w * 0.5).max(0.0);
-                let dy = ((q[1] - c[1]).abs() - height * 0.7).max(0.0);
+                let (s, c) = angle.sin_cos();
+                let d = [q[0] - at[0], q[1] - at[1]];
+                let x = d[0] * c + d[1] * s;
+                let y = -d[0] * s + d[1] * c;
+                let mid = match anchor {
+                    Anchor::Left => w * 0.5,
+                    Anchor::Center => 0.0,
+                };
+                let dx = ((x - mid).abs() - w * 0.5).max(0.0);
+                let dy = ((y - height * 0.5).abs() - height * 0.7).max(0.0);
                 dx.hypot(dy)
             }
         };
@@ -2283,5 +2297,32 @@ fn dimension_from(draft: &DimDraft, t: [f64; 2], views: &[ShownView]) -> Option<
             })
         }
         (PickWhat::Point(_), None) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A left-anchored label is hit over the text it draws, not half its
+    /// width to the left; a turned one along its own direction.
+    #[test]
+    fn a_label_is_hit_where_it_is_drawn() {
+        let text = |anchor, angle| Prim::Text {
+            at: [100.0, 50.0],
+            height: 3.5,
+            text: "Ø25,00".into(),
+            anchor,
+            angle,
+        };
+        let w = annot::text_width("Ø25,00", 3.5);
+        let left = [text(Anchor::Left, 0.0)];
+        assert!(prims_distance(&left, [100.0 + w * 0.9, 51.5]) < 1e-9);
+        assert!(prims_distance(&left, [100.0 - w * 0.5, 51.5]) > w * 0.4);
+        let center = [text(Anchor::Center, 0.0)];
+        assert!(prims_distance(&center, [100.0 - w * 0.4, 51.5]) < 1e-9);
+        let up = [text(Anchor::Left, std::f64::consts::FRAC_PI_2)];
+        assert!(prims_distance(&up, [98.5, 50.0 + w * 0.9]) < 1e-9);
+        assert!(prims_distance(&up, [100.0 + w * 0.9, 51.5]) > w * 0.4);
     }
 }

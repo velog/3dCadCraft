@@ -1440,15 +1440,26 @@ pub fn dim_points<'a>(
 }
 
 /// A linear dimension's line ends on the sheet (where its arrowheads sit)
-/// and its direction from the first to the second.
+/// and its direction from the first to the second. A Linear Diametric
+/// between two silhouettes has two ends like any linear dimension; one
+/// measured from an axis has none here (its text stays where it was put).
 pub fn linear_ends<'a>(
     d: &Dimension,
     view: &dyn Fn(u32) -> Option<(Placement, &'a ViewLines)>,
 ) -> Option<([f64; 2], [f64; 2], [f64; 2])> {
-    let (pa, pb, pl, _) = dim_points(d, view)?;
+    let (pa, pb, pl, lines) = dim_points(d, view)?;
     let u = match d.dim {
         DimKind::Horizontal => [1.0, 0.0],
         DimKind::Vertical => [0.0, 1.0],
+        DimKind::LinearDiameter if !d.on_axis() => {
+            let e = lines.edge(&d.a.edge)?;
+            let dl = sub(e.b, e.a);
+            let l = norm(dl);
+            if l < 1e-12 {
+                return None;
+            }
+            [-dl[1] / l, dl[0] / l]
+        }
         DimKind::Aligned => {
             let dd = sub(pb, pa);
             let l = norm(dd);
