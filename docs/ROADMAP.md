@@ -571,8 +571,11 @@ The pin moved from `c7dcab1` to `2bddc670f` with solidcore through our fork (`ve
 dropped and adapted. Gained: five STEP regressions import now (`tests/step_corpus`), Face Draft
 without Automatic Blending builds instead of refusing, r1/grille's volume is exact. Open:
 
-- **Fillet of a round's floor arc** (`tests/fillet_tangent_rim.rs`, ignored): the tangent chain's
-  blend is not certified within solidcore's work allowed (1016 spans halved); it was built before.
+- **Fillet of a round's floor arc alone** (`tests/fillet_tangent_rim.rs`, ignored): solidcore now ends
+  the arc's blend where it runs on tangentially into the wall's floor edge (108123.348, the arc alone),
+  so `kernel_blend` no longer rolls on along the tangent chain; whether to roll on whenever the picks
+  continue tangentially is still to decide. The chain picked whole matches Inventor (108131.987
+  against 108131.984) since the fork's tangent-end rib fix (`vendor/README.md`).
 - Heavy and timed suites (`cargo xtask heavy`, `perf`) on the new pin: not run yet.
 
 ### solidcore probe (branch `solidcore-probe`, not merged)

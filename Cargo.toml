@@ -130,12 +130,12 @@ codegen-units = 16
 solidcraft-doc = { path = "vendor/solidcraft-doc" }
 solidcraft-kernel = { path = "vendor/solidcraft-kernel" }
 # SolidCraft carries solidcore as a subtree (solidcore main 6859c70, 2026-12-01); every solidcore
-# crate is our fork's instead: that commit plus our speed fixes (branch solidcore-update4 of our
-# fork velog/solidcore, branch solidcore-update4; vendor/README.md lists them).
+# crate is our fork's instead: that commit plus our speed fixes (branch fix/tangent-chain-cert of our
+# fork velog/solidcore: solidcore-update4 + the tangent-end rib fix; vendor/README.md lists them).
 # Drop it when upstream has them.
-solidcore = { git = "https://github.com/velog/solidcore", rev = "21e6f4f6ca6373c12e2ebde46012aa6f3c62da3f" }
-solidcore-record = { git = "https://github.com/velog/solidcore", rev = "21e6f4f6ca6373c12e2ebde46012aa6f3c62da3f" }
-solidcore-ops = { git = "https://github.com/velog/solidcore", rev = "21e6f4f6ca6373c12e2ebde46012aa6f3c62da3f" }
-solidcore-tess = { git = "https://github.com/velog/solidcore", rev = "21e6f4f6ca6373c12e2ebde46012aa6f3c62da3f" }
-solidcore-step = { git = "https://github.com/velog/solidcore", rev = "21e6f4f6ca6373c12e2ebde46012aa6f3c62da3f" }
-solidcore-cadir = { git = "https://github.com/velog/solidcore", rev = "21e6f4f6ca6373c12e2ebde46012aa6f3c62da3f" }
+solidcore = { git = "https://github.com/velog/solidcore", rev = "77e44ca1e9fe204988faea4a3b0d9bdd172ae800" }
+solidcore-record = { git = "https://github.com/velog/solidcore", rev = "77e44ca1e9fe204988faea4a3b0d9bdd172ae800" }
+solidcore-ops = { git = "https://github.com/velog/solidcore", rev = "77e44ca1e9fe204988faea4a3b0d9bdd172ae800" }
+solidcore-tess = { git = "https://github.com/velog/solidcore", rev = "77e44ca1e9fe204988faea4a3b0d9bdd172ae800" }
+solidcore-step = { git = "https://github.com/velog/solidcore", rev = "77e44ca1e9fe204988faea4a3b0d9bdd172ae800" }
+solidcore-cadir = { git = "https://github.com/velog/solidcore", rev = "77e44ca1e9fe204988faea4a3b0d9bdd172ae800" }

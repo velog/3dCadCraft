@@ -3350,7 +3350,7 @@ dependencies = [
 [[package]]
 name = "solidcore"
 version = "1.0.1"
-source = "git+https://github.com/velog/solidcore?rev=21e6f4f6ca6373c12e2ebde46012aa6f3c62da3f#21e6f4f6ca6373c12e2ebde46012aa6f3c62da3f"
+source = "git+https://github.com/velog/solidcore?rev=77e44ca1e9fe204988faea4a3b0d9bdd172ae800#77e44ca1e9fe204988faea4a3b0d9bdd172ae800"
 dependencies = [
  "serde",
  "spade",
@@ -3360,7 +3360,7 @@ dependencies = [
 [[package]]
 name = "solidcore-cadir"
 version = "0.1.0"
-source = "git+https://github.com/velog/solidcore?rev=21e6f4f6ca6373c12e2ebde46012aa6f3c62da3f#21e6f4f6ca6373c12e2ebde46012aa6f3c62da3f"
+source = "git+https://github.com/velog/solidcore?rev=77e44ca1e9fe204988faea4a3b0d9bdd172ae800#77e44ca1e9fe204988faea4a3b0d9bdd172ae800"
 dependencies = [
  "cadmpeg-ir",
  "solidcore",
@@ -3372,7 +3372,7 @@ dependencies = [
 [[package]]
 name = "solidcore-convert"
 version = "0.1.0"
-source = "git+https://github.com/velog/solidcore?rev=21e6f4f6ca6373c12e2ebde46012aa6f3c62da3f#21e6f4f6ca6373c12e2ebde46012aa6f3c62da3f"
+source = "git+https://github.com/velog/solidcore?rev=77e44ca1e9fe204988faea4a3b0d9bdd172ae800#77e44ca1e9fe204988faea4a3b0d9bdd172ae800"
 dependencies = [
  "solidcore",
  "solidcore-record",
@@ -3381,7 +3381,7 @@ dependencies = [
 [[package]]
 name = "solidcore-ops"
 version = "0.1.0"
-source = "git+https://github.com/velog/solidcore?rev=21e6f4f6ca6373c12e2ebde46012aa6f3c62da3f#21e6f4f6ca6373c12e2ebde46012aa6f3c62da3f"
+source = "git+https://github.com/velog/solidcore?rev=77e44ca1e9fe204988faea4a3b0d9bdd172ae800#77e44ca1e9fe204988faea4a3b0d9bdd172ae800"
 dependencies = [
  "serde",
  "solidcore",
@@ -3392,7 +3392,7 @@ dependencies = [
 [[package]]
 name = "solidcore-record"
 version = "0.1.0"
-source = "git+https://github.com/velog/solidcore?rev=21e6f4f6ca6373c12e2ebde46012aa6f3c62da3f#21e6f4f6ca6373c12e2ebde46012aa6f3c62da3f"
+source = "git+https://github.com/velog/solidcore?rev=77e44ca1e9fe204988faea4a3b0d9bdd172ae800#77e44ca1e9fe204988faea4a3b0d9bdd172ae800"
 dependencies = [
  "serde",
  "serde_json",
@@ -3402,7 +3402,7 @@ dependencies = [
 [[package]]
 name = "solidcore-step"
 version = "0.1.0"
-source = "git+https://github.com/velog/solidcore?rev=21e6f4f6ca6373c12e2ebde46012aa6f3c62da3f#21e6f4f6ca6373c12e2ebde46012aa6f3c62da3f"
+source = "git+https://github.com/velog/solidcore?rev=77e44ca1e9fe204988faea4a3b0d9bdd172ae800#77e44ca1e9fe204988faea4a3b0d9bdd172ae800"
 dependencies = [
  "solidcore",
  "solidcore-convert",
@@ -3413,7 +3413,7 @@ dependencies = [
 [[package]]
 name = "solidcore-tess"
 version = "0.1.0"
-source = "git+https://github.com/velog/solidcore?rev=21e6f4f6ca6373c12e2ebde46012aa6f3c62da3f#21e6f4f6ca6373c12e2ebde46012aa6f3c62da3f"
+source = "git+https://github.com/velog/solidcore?rev=77e44ca1e9fe204988faea4a3b0d9bdd172ae800#77e44ca1e9fe204988faea4a3b0d9bdd172ae800"
 dependencies = [
  "rayon",
  "serde",

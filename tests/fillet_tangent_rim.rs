@@ -67,11 +67,25 @@ fn the_round_matches_inventor() {
     check(&p, 108_122.147, 2e-5);
 }
 
-/// The floor arc alone: SMLib cannot end a blend where its edge runs on tangentially
-/// (into the wall's floor edge), so the blend follows the tangent chain, as Inventor's
-/// does (picked alone it rounds the arc, the wall edge and the other arc).
+/// The floor's concave tangent chain picked whole (arc, wall edge, the other arc): Inventor's
+/// value. Its rib on the ball, where the round's floor arc ends tangent to it, crosses knot
+/// lines of the R4 round's net graded toward that end; solidcore now cuts the certificate's
+/// pieces there (it refused the rib after 1016 spans halved).
 #[test]
-#[ignore = "solidcore at SolidCraft 2bddc67: the chain's blend is not certified within the work allowed (1016 spans halved); built before the pin move"]
+fn a_fillet_of_the_floors_tangent_chain_matches_inventor() {
+    let mut q = rounded_channel();
+    let chain = floor_edges(&q, |h| h[0] < -3.4 && h[1] > 0.0);
+    assert_eq!(chain.len(), 3, "arc, wall edge, arc: {chain:?}");
+    q.add_blend(BlendFeature::fillet(chain, 1.0)).unwrap();
+    check(&q, 108_131.984, 2e-5);
+}
+
+/// The floor arc alone: Inventor's fillet rolls on along the floor's whole concave chain
+/// (the same value as picking all three). SMLib could not end a blend where its edge runs on
+/// tangentially (into the wall's floor edge), so the blend followed the tangent chain
+/// (`part/exact.rs::kernel_blend`).
+#[test]
+#[ignore = "solidcore 6859c70 + fork: the kernel now ends the arc's blend where it runs on tangentially into the wall's floor edge (108123.348, the arc alone), so kernel_blend no longer rolls on; rolling on whenever the picks continue tangentially is a policy change still to decide"]
 fn a_fillet_of_the_rounds_floor_arc_rolls_on_along_its_tangent_chain() {
     let mut p = rounded_channel();
     let before = volume(&p);
@@ -81,17 +95,6 @@ fn a_fillet_of_the_rounds_floor_arc_rolls_on_along_its_tangent_chain() {
     // Inventor: 108131.984 − 108122.147 = 9.837 (a concave round adds material).
     check(&p, 108_131.984, 2e-5);
     assert!((added - 9.837).abs() < 0.05, "added {added}");
-    // The same as picking the whole chain.
-    let mut q = rounded_channel();
-    let chain = floor_edges(&q, |h| h[0] < -3.4 && h[1] > 0.0);
-    assert_eq!(chain.len(), 3, "arc, wall edge, arc: {chain:?}");
-    q.add_blend(BlendFeature::fillet(chain, 1.0)).unwrap();
-    assert!(
-        (volume(&q) - volume(&p)).abs() < 1e-3,
-        "{} vs {}",
-        volume(&q),
-        volume(&p)
-    );
 }
 
 /// Not built yet (solidcore): blends that reach the floor's cusp, where the convex
