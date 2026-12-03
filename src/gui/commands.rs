@@ -2430,6 +2430,14 @@ pub static COMMANDS: &[Command] = &[
         .env(ASSEMBLY)
         .tip("Pick geometry of the component to move, then where it goes: it moves there and the relationship follows from what was picked")
         .spec("3.1-assemblies.md"),
+    c("asm.recognize", "Recognize Relationships", "Разпознаване на връзките", Icon::RecognizeRelations)
+        .short("Recognize")
+        .run(Action::AsmRecognize)
+        .alias(&["RR"])
+        .at(&[A_RELATIONSHIPS])
+        .env(ASSEMBLY)
+        .tip("Finds where the components of an imported assembly touch or share an axis and proposes Insert, Mate and Flush relationships that hold them where they stand")
+        .spec("7.7c-assembly-recognition.md"),
     c("asm.show_rel", "Show", "Показване на връзките", Icon::ShowRelations)
         .inv("Show Relationships")
         .alias(&["SHR"])

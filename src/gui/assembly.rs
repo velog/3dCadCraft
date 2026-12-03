@@ -1972,6 +1972,7 @@ impl CadCraftApp {
             Action::AsmUpdate => self.update_assembly(),
             Action::AsmJoint => self.start_joint(),
             Action::AsmBom => self.open_bom(),
+            Action::AsmRecognize => self.open_recognize(),
             Action::AsmGround => {
                 let ids = self.asm.sel.clone();
                 if ids.is_empty() {
@@ -2846,6 +2847,7 @@ impl CadCraftApp {
         self.constrain_view(&painter, rect, pointer.filter(|_| on_view), constrain_click);
         self.dof_glyphs(&painter, rect);
         self.relation_glyphs(&painter, rect, pointer.filter(|_| on_view));
+        self.recognize_view(&painter, rect);
         self.relation_value_box(ui.ctx());
         if measuring || !self.measure.open {
             self.asm_measure_view(&painter, rect, pointer.filter(|_| on_view), measure_click);
