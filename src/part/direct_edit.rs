@@ -253,7 +253,7 @@ impl DirectEditOp {
             }
         };
         let v: Vec<String> = self.steps.iter().map(one).collect();
-        format!("Direct Edit: {}", v.join(", "))
+        v.join(", ")
     }
 
     /// The first step's number as the feature's parameter.

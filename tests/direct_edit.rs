@@ -358,3 +358,23 @@ fn a_direct_edit_survives_save_and_load() {
     back.regenerate().unwrap();
     near(solid_volume(&back), 40.0 * 30.0 * 23.0, "after load");
 }
+
+/// A file for looking at Direct Edit in the app: the rounded block and a plate with a hole as
+/// two solids of one part (`CADCRAFT3D_DIRECT_SAMPLE=<path> cargo test --test direct_edit sample`).
+#[test]
+fn sample_file_when_asked() {
+    let Some(path) = std::env::var_os("CADCRAFT3D_DIRECT_SAMPLE") else {
+        return;
+    };
+    let mut p = rounded();
+    let t = top(&p, 20.0);
+    let j = sketch_on(&mut p, &t, |s, at| {
+        s.add_circle(at(15.0, 15.0, 20.0), 5.0).unwrap();
+    });
+    let plane = p.sketches[j].sketch.plane.clone();
+    let c = plane.project(&Point3::new(15.0, 15.0, 20.0));
+    cut(&mut p, j, None, move |r| r.contains(c));
+    let mut project = cadcraft3d::document::Project::new("DirectEdit");
+    project.add_document("Part1", cadcraft3d::document::DocumentData::Part(p));
+    project.save(std::path::Path::new(&path)).unwrap();
+}
