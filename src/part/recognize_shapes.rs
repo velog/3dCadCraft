@@ -125,7 +125,7 @@ fn heights(body: &BRep, g: FaceId, o: &Point3, n: &Vector3) -> Option<(Real, Rea
 
 impl Ctx<'_> {
     /// A face parallel to `n`: a plane containing it or a cylinder along it.
-    fn along(&self, g: FaceId, n: &Vector3) -> bool {
+    pub(super) fn along(&self, g: FaceId, n: &Vector3) -> bool {
         match surface_of(self.body, g) {
             Some(Surface::Plane(_)) => {
                 !blends::free_form(self.body, g)
@@ -140,7 +140,7 @@ impl Ctx<'_> {
     }
 
     /// The outward plane of face `g` when it is planar (not free-form).
-    fn flat(&self, g: FaceId) -> Option<crate::kernel::Plane> {
+    pub(super) fn flat(&self, g: FaceId) -> Option<crate::kernel::Plane> {
         if !matches!(surface_of(self.body, g), Some(Surface::Plane(_)))
             || blends::free_form(self.body, g)
         {
@@ -198,7 +198,7 @@ impl Ctx<'_> {
 
     /// Loop `l` of face `f` as pieces; a straight edge on one of `open`
     /// faces is an open side.
-    fn segments(
+    pub(super) fn segments(
         &self,
         f: FaceId,
         l: &crate::kernel::Loop,
@@ -607,14 +607,25 @@ fn draw(
     margin: Option<Real>,
     tol: Real,
 ) -> Result<usize, String> {
+    draw_on(p, SketchPlacement::on_face(face), loops, margin, tol)
+}
+
+/// [`draw`] on any placement; the part origin is projected and the sketch
+/// dimensioned from it ([`dimension`]).
+pub(super) fn draw_on(
+    p: &mut PartDocument,
+    placement: SketchPlacement,
+    loops: &[Vec<Seg>],
+    margin: Option<Real>,
+    tol: Real,
+) -> Result<usize, String> {
     let opts = SketchOptions {
-        auto_project_origin: false,
+        auto_project_origin: true,
         auto_reference_edges: false,
         ..SketchOptions::default()
     };
-    let i = p
-        .create_sketch(SketchPlacement::on_face(face), &opts)
-        .map_err(err)?;
+    let i = p.create_sketch(placement, &opts).map_err(err)?;
+    let origin = p.sketches[i].projections.first().map(|x| x.point);
     let sk = &mut p.sketches[i].sketch;
     let plane = sk.plane.clone();
     let at = |q: &Point3| {
@@ -702,7 +713,186 @@ fn draw(
             }
         }
     }
+    dimension(sk, origin, tol);
     Ok(i)
+}
+
+/// Dimensions sketch `i` of `p` ([`dimension`]) from the part origin,
+/// projected into it first when it is not there.
+pub(super) fn dimension_sketch(p: &mut PartDocument, i: usize, tol: Real) {
+    let Some(ps) = p.sketches.get_mut(i) else {
+        return;
+    };
+    let origin = ps
+        .projections
+        .iter()
+        .find(|x| x.source == crate::part::placement::PointRef::PartOrigin)
+        .map(|x| x.point);
+    let origin = origin.unwrap_or_else(|| {
+        let at = ps.sketch.plane.project(&Point3::origin());
+        let point = ps.sketch.add_fixed_point(at);
+        ps.projections.push(crate::part::Projection {
+            point,
+            source: crate::part::placement::PointRef::PartOrigin,
+        });
+        point
+    });
+    dimension(&mut ps.sketch, Some(origin), tol);
+}
+
+/// Dimensions a drawn outline as far as it is free: diameters and radii,
+/// lengths of lines (horizontal / vertical ones as such), angles between
+/// slanted neighbours, then the points' places from `origin` (a horizontal
+/// / vertical distance, or lined up with it). Each goes in only when it is
+/// independent of what is there ([`crate::sketch::Sketch::add_if_independent`]),
+/// so nothing is redundant; the values are the geometry's own.
+pub(super) fn dimension(
+    sk: &mut crate::sketch::Sketch,
+    origin: Option<crate::sketch::PointId>,
+    tol: Real,
+) {
+    use crate::sketch::{Constraint as C, Entity};
+    let pos = |sk: &crate::sketch::Sketch, id| sk.point(id).map(|x| x.position);
+    let free = |sk: &crate::sketch::Sketch| sk.clone().solve().map_or(0, |r| r.dof);
+    let mut cands: Vec<C> = Vec::new();
+    let ents: Vec<(crate::sketch::EntityId, Entity)> =
+        sk.entities().map(|(id, e)| (id, e.clone())).collect();
+    for (id, e) in &ents {
+        match *e {
+            Entity::Circle { radius, .. } => cands.push(C::Diameter {
+                circle: *id,
+                value: 2.0 * radius,
+            }),
+            Entity::Arc { center, start, .. } => {
+                if let (Some(c), Some(a)) = (pos(sk, center), pos(sk, start)) {
+                    cands.push(C::Radius {
+                        circle: *id,
+                        value: (a - c).norm(),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut slanted = Vec::new();
+    for (id, e) in &ents {
+        let Entity::Line { start, end } = *e else {
+            continue;
+        };
+        let (Some(a), Some(b)) = (pos(sk, start), pos(sk, end)) else {
+            continue;
+        };
+        let d = b - a;
+        if d.norm() < tol {
+            continue;
+        }
+        if d.y.abs() < 1e-9 * d.norm() {
+            let (l, r) = if d.x > 0.0 {
+                (start, end)
+            } else {
+                (end, start)
+            };
+            cands.push(C::HorizontalDistance {
+                a: l,
+                b: r,
+                value: d.x.abs(),
+            });
+        } else if d.x.abs() < 1e-9 * d.norm() {
+            let (l, r) = if d.y > 0.0 {
+                (start, end)
+            } else {
+                (end, start)
+            };
+            cands.push(C::VerticalDistance {
+                a: l,
+                b: r,
+                value: d.y.abs(),
+            });
+        } else {
+            cands.push(C::Distance {
+                a: start,
+                b: end,
+                value: d.norm(),
+            });
+            slanted.push((*id, start, end));
+        }
+    }
+    // A slanted line's angle to a neighbour (any line sharing a point).
+    for &(id, s0, e0) in &slanted {
+        let other = ents.iter().find_map(|(o, e)| match *e {
+            Entity::Line { start, end }
+                if *o != id && [start, end].iter().any(|q| *q == s0 || *q == e0) =>
+            {
+                Some(*o)
+            }
+            _ => None,
+        });
+        if let Some(o) = other {
+            let mut c = C::Angle {
+                a: o,
+                b: id,
+                value: 0.0,
+                supplement: false,
+            };
+            if let Some(v) = c.measure(sk) {
+                if let Some(x) = c.value_mut() {
+                    *x = v;
+                }
+                cands.push(c);
+            }
+        }
+    }
+    // Places from the origin, the points nearest it first.
+    if let Some(o) = origin.and_then(|o| pos(sk, o).map(|q| (o, q))) {
+        let mut pts: Vec<(crate::sketch::PointId, crate::sketch::Point2)> = sk
+            .points()
+            .filter(|(id, x)| *id != o.0 && !x.fixed)
+            .map(|(id, x)| (id, x.position))
+            .collect();
+        pts.sort_by(|a, b| (a.1 - o.1).norm().total_cmp(&(b.1 - o.1).norm()));
+        for (id, q) in pts {
+            let d = q - o.1;
+            cands.push(if d.x.abs() < tol {
+                C::VerticalPoints { a: o.0, b: id }
+            } else if d.x > 0.0 {
+                C::HorizontalDistance {
+                    a: o.0,
+                    b: id,
+                    value: d.x,
+                }
+            } else {
+                C::HorizontalDistance {
+                    a: id,
+                    b: o.0,
+                    value: -d.x,
+                }
+            });
+            cands.push(if d.y.abs() < tol {
+                C::HorizontalPoints { a: o.0, b: id }
+            } else if d.y > 0.0 {
+                C::VerticalDistance {
+                    a: o.0,
+                    b: id,
+                    value: d.y,
+                }
+            } else {
+                C::VerticalDistance {
+                    a: id,
+                    b: o.0,
+                    value: -d.y,
+                }
+            });
+        }
+    }
+    let mut left = free(sk);
+    for c in cands {
+        if left == 0 {
+            break;
+        }
+        if let Ok(Some(_)) = sk.add_if_independent(c) {
+            left = free(sk);
+        }
+    }
 }
 
 /// Whether a line and an arc meet tangentially at a shared point.
@@ -741,7 +931,7 @@ fn tangent_joint(
 }
 
 /// The region of sketch `i` holding `seed` (else the largest).
-fn region_at(p: &PartDocument, i: usize, seed: &Point3) -> Option<ProfileRef> {
+pub(super) fn region_at(p: &PartDocument, i: usize, seed: &Point3) -> Option<ProfileRef> {
     let sk = &p.sketches[i].sketch;
     let q = sk.plane.project(seed);
     let q = crate::sketch::Point2::new(q.x, q.y);

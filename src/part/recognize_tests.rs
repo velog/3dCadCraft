@@ -95,10 +95,17 @@ fn near(a: Real, b: Real) -> bool {
     (a - b).abs() < 1e-6
 }
 
+/// Every item but the base (stage 4 has tests of its own).
+fn but_base(found: &Found) -> Vec<usize> {
+    (0..found.items())
+        .filter(|&i| found.item(i) != Some(Item::Base))
+        .collect()
+}
+
 /// Recognises everything, proposes everything, checks the rebuild.
 fn recognise_all(q: &PartDocument, patterns: bool) -> (Found, Proposal) {
     let found = find(q, Standards::global());
-    let all: Vec<usize> = (0..found.items()).collect();
+    let all = but_base(&found);
     let prop = propose(q, &found, &all, patterns).unwrap();
     assert!(prop.dropped.is_empty(), "{:?}", prop.dropped);
     (found, prop)
@@ -297,7 +304,8 @@ fn an_inclined_hole_is_left_alone() {
     let q = imported(&p);
     let found = find(&q, Standards::global());
     assert!(found.holes.is_empty(), "{:?}", found.holes);
-    assert_eq!(found.left.len(), 1);
+    // The hole, and the base it leaves (no prism: the bore is slanted).
+    assert_eq!(found.left.len(), 2, "{:?}", found.left);
     assert!(
         found.left[0].reason.contains("inclined"),
         "{:?}",
@@ -836,7 +844,7 @@ fn holes_and_rounds_together() {
     );
     let q = imported(&p);
     let (found, prop) = recognise_all(&q, true);
-    assert_eq!(found.items(), 2, "{:?}", found.left);
+    assert_eq!(but_base(&found).len(), 2, "{:?}", found.left);
     assert!(
         prop.part
             .features
@@ -873,7 +881,7 @@ fn where_three_rounds_meet() {
         found.left
     );
     assert!(found.blends.is_empty(), "{:?}", found.blends);
-    let all: Vec<usize> = (0..found.items()).collect();
+    let all = but_base(&found);
     if !all.is_empty()
         && let Ok(prop) = propose(&q, &found, &all, true)
     {
@@ -936,10 +944,11 @@ fn shapes_of(p: &PartDocument) -> (Found, Proposal) {
     let q = imported(p);
     let found = find(&q, Standards::global());
     assert!(!found.shapes.is_empty(), "no shape: {:?}", found.left);
-    let all: Vec<usize> = (0..found.items()).collect();
+    let all = but_base(&found);
     let prop = propose(&q, &found, &all, true).unwrap();
     assert!(prop.dropped.is_empty(), "{:?}", prop.dropped);
     assert!(verify(&q, &prop.part).is_ok());
+    fully_dimensioned(&prop.part);
     (found, prop)
 }
 
@@ -991,7 +1000,10 @@ fn a_pocket_becomes_a_sketch_and_a_cut() {
         .unwrap()
         .sketch;
     assert_eq!(sk.entities().count(), 4);
-    assert_eq!(sk.constraints().count(), 4, "H / V of every line");
+    // H / V of every line, two lengths and the place from the origin.
+    let r = sk.clone().solve().unwrap();
+    assert_eq!((r.dof, r.redundant), (0, 0));
+    assert_eq!(sk.constraints().count(), 8);
 }
 
 #[test]
@@ -1139,5 +1151,230 @@ fn a_pocket_with_an_island_and_holes_in_its_floor() {
             .features
             .iter()
             .any(|f| matches!(f, Feature::Hole(_)))
+    );
+}
+
+// ------------------------------------------------------------ stage 4 ---
+
+/// The part's sketches are fully dimensioned, with nothing redundant, and
+/// every dimension has a parameter name.
+fn fully_dimensioned(p: &PartDocument) {
+    for ps in &p.sketches {
+        let r = ps.sketch.clone().solve().unwrap();
+        assert_eq!((r.dof, r.redundant), (0, 0), "{}", ps.id);
+        for (id, c) in ps.sketch.constraints() {
+            if c.is_dimension() {
+                assert!(ps.sketch.dim_param(id).name.starts_with('d'), "{}", ps.id);
+            }
+        }
+    }
+}
+
+/// Found and proposed with every item, the base included.
+fn with_base(q: &PartDocument) -> (Found, Proposal) {
+    let found = find(q, Standards::global());
+    assert!(found.base.is_some(), "no base: {:?}", found.left);
+    let all: Vec<usize> = (0..found.items()).collect();
+    let prop = propose(q, &found, &all, true).unwrap();
+    assert!(prop.dropped.is_empty(), "{:?}", prop.dropped);
+    assert!(verify(q, &prop.part).is_ok());
+    // The import is gone: the base is the first feature.
+    assert!(import_ids(&prop.part).is_empty());
+    fully_dimensioned(&prop.part);
+    (found, prop)
+}
+
+#[test]
+fn a_plate_with_a_pocket_and_holes_becomes_an_extrude() {
+    use crate::part::{Extent, Operation};
+    let mut p = plate(80.0, 60.0, 20.0);
+    sketched(
+        &mut p,
+        "Extrusion1:End",
+        20.0,
+        |sk, at| rect_on(sk, at, 20.0, 15.0, 50.0, 40.0),
+        (30.0, 30.0),
+        (Operation::Cut, Extent::Distance, 8.0),
+    );
+    top(&mut p, through(6.6), &[(65.0, 15.0), (65.0, 45.0)], 20.0);
+    let q = imported(&p);
+    let (found, prop) = with_base(&q);
+    let b = found.base.as_ref().unwrap();
+    assert_eq!(b.kind, BaseKind::Extrude);
+    assert_eq!(b.label, "Base: Extrude 80 × 60 along Z, 20 long");
+    let e = extrudes(&prop.part);
+    assert_eq!(prop.part.features[0].id(), e[0].id);
+    assert!(near(e[0].distance, 20.0) && e[0].direction == crate::part::ExtentDirection::Default);
+    // Then the pocket and the holes on it.
+    assert!(
+        e.iter()
+            .any(|x| x.operation == Operation::Cut && near(x.distance, 8.0))
+    );
+    assert!(
+        prop.part
+            .features
+            .iter()
+            .any(|f| matches!(f, Feature::Hole(_)))
+    );
+    assert!(
+        !prop
+            .part
+            .features
+            .iter()
+            .any(|f| matches!(f, Feature::BodyOp(_)))
+    );
+}
+
+#[test]
+fn a_block_across_the_origin_plane_and_one_above_it() {
+    use crate::part::ExtentDirection;
+    use crate::part::work::{WorkFeature, WorkPlaneDef};
+    // Symmetric about XY.
+    let mut p = PartDocument::default();
+    let i = p
+        .create_sketch(SketchPlacement::on_origin_plane(OriginPlane::XY), &opts())
+        .unwrap();
+    let sk = &mut p.sketches[i].sketch;
+    sk.add_rectangle_two_point(Point2::new(-10.0, 5.0), Point2::new(30.0, 25.0))
+        .unwrap();
+    let r = sk.regions();
+    let mut e = ExtrudeFeature::new(vec![ProfileRef::of(&r[0], r[0].interior_point())], 12.0);
+    e.direction = ExtentDirection::Symmetric;
+    p.add_extrude(i, e).unwrap();
+    let (_, prop) = with_base(&imported(&p));
+    let e = extrudes(&prop.part);
+    assert_eq!(e[0].direction, ExtentDirection::Symmetric);
+    assert!(near(e[0].distance, 12.0));
+    // On a work plane 5 above XY, along Y (the XZ plane: normal −Y).
+    let mut p = PartDocument::default();
+    let w = p
+        .add_work(WorkFeature::new(WorkDef::Plane(WorkPlaneDef::Offset {
+            base: crate::part::placement::PlaneRef::Origin(OriginPlane::XZ),
+            distance: 5.0,
+        })))
+        .unwrap();
+    let i = p
+        .create_sketch(
+            SketchPlacement {
+                plane: crate::part::placement::PlaneRef::Work(w),
+                ..Default::default()
+            },
+            &opts(),
+        )
+        .unwrap();
+    let sk = &mut p.sketches[i].sketch;
+    // An L: a prism along Y only.
+    let pts: Vec<_> = [
+        (0.0, 0.0),
+        (30.0, 0.0),
+        (30.0, 8.0),
+        (10.0, 8.0),
+        (10.0, 20.0),
+        (0.0, 20.0),
+    ]
+    .iter()
+    .map(|&(x, y)| sk.add_point(Point2::new(x, y)))
+    .collect();
+    for k in 0..pts.len() {
+        sk.add_line_between(pts[k], pts[(k + 1) % pts.len()])
+            .unwrap();
+    }
+    let r = sk.regions();
+    p.add_extrude(
+        i,
+        ExtrudeFeature::new(vec![ProfileRef::of(&r[0], r[0].interior_point())], 15.0),
+    )
+    .unwrap();
+    // The base alone (its step would be a stage 3 item, leaving a box).
+    let q = imported(&p);
+    let found = find(&q, Standards::global());
+    let b = (0..found.items())
+        .find(|&i| found.item(i) == Some(Item::Base))
+        .unwrap();
+    let prop = propose(&q, &found, &[b], true).unwrap();
+    assert!(prop.dropped.is_empty(), "{:?}", prop.dropped);
+    fully_dimensioned(&prop.part);
+    assert!(
+        prop.part
+            .features
+            .iter()
+            .any(|f| matches!(f, Feature::Work(_)))
+    );
+    assert!(near(extrudes(&prop.part)[0].distance, 15.0));
+}
+
+/// A stepped shaft with a chamfer and a round shoulder, turned about Z.
+fn shaft() -> PartDocument {
+    use crate::part::revolve::{AxisRef, RevolveFeature};
+    let mut p = PartDocument::default();
+    let i = p
+        .create_sketch(SketchPlacement::on_origin_plane(OriginPlane::XZ), &opts())
+        .unwrap();
+    let sk = &mut p.sketches[i].sketch;
+    let pts: Vec<_> = [
+        (0.0, 0.0),
+        (18.0, 0.0),
+        (20.0, 2.0),
+        (20.0, 30.0),
+        (12.0, 30.0),
+        (12.0, 58.0),
+        (10.0, 60.0),
+        (0.0, 60.0),
+    ]
+    .iter()
+    .map(|&(x, y)| sk.add_point(Point2::new(x, y)))
+    .collect();
+    for k in 0..pts.len() {
+        sk.add_line_between(pts[k], pts[(k + 1) % pts.len()])
+            .unwrap();
+    }
+    let r = sk.regions();
+    p.add_revolve(
+        i,
+        RevolveFeature::new(
+            vec![ProfileRef::of(&r[0], r[0].interior_point())],
+            AxisRef::Origin(2),
+        ),
+    )
+    .unwrap();
+    assert!(p.feature_health.is_empty(), "{:?}", p.feature_health);
+    p
+}
+
+#[test]
+fn a_turned_shaft_becomes_a_revolve() {
+    let q = imported(&shaft());
+    let (found, prop) = with_base(&q);
+    let b = found.base.as_ref().unwrap();
+    assert_eq!((b.kind, b.axis), (BaseKind::Revolve, 2));
+    assert_eq!(b.label, "Base: Revolve Ø40 × 60 about Z");
+    assert!(matches!(prop.part.features[0], Feature::Revolve(_)));
+    // The section: 7 lines of the outline and one on the axis.
+    let sk = &prop.part.sketches[0].sketch;
+    assert_eq!(sk.entities().count(), 8);
+}
+
+#[test]
+fn a_tapered_block_is_no_base() {
+    let mut p = PartDocument::default();
+    let i = p
+        .create_sketch(SketchPlacement::on_origin_plane(OriginPlane::XY), &opts())
+        .unwrap();
+    let sk = &mut p.sketches[i].sketch;
+    sk.add_rectangle_two_point(Point2::new(0.0, 0.0), Point2::new(40.0, 30.0))
+        .unwrap();
+    let r = sk.regions();
+    let mut e = ExtrudeFeature::new(vec![ProfileRef::of(&r[0], r[0].interior_point())], 10.0);
+    e.taper = -0.1;
+    p.add_extrude(i, e).unwrap();
+    let found = find(&imported(&p), Standards::global());
+    assert!(found.base.is_none());
+    assert!(
+        found
+            .left
+            .iter()
+            .any(|l| l.reason.starts_with("the base is neither")),
+        "{:?}",
+        found.left
     );
 }

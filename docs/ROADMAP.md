@@ -316,7 +316,13 @@ Before each step: verify its rows against the Inventor 2027 help (spec §7).
      Cut / Join; healed by Delete Face, else filled / cut off); spline outlines, rounds at a floor or an
      entry, lower islands left alone.
   4. The base as Extrude or Revolve (all faces of revolution about one axis), sketches with constraints and
-     dimensions.
+     dimensions. 2026-12-03: a part of one imported solid gets the row *Base*; the body left after the heal,
+     read about the origin axes as a prism (Extrude from the origin plane: Distance, Flipped, Symmetric,
+     Asymmetric, else from a hidden offset work plane) or a body of revolution (meridian of lines / arcs from
+     the faces' triangles, Revolve about the origin axis), replaces the Import; the rest is built on its faces
+     (names mapped by place). Every recognised sketch (base, pockets, bosses, hole centres) is dimensioned from
+     the origin to DOF 0 with nothing redundant, `d0`… names. Open: axes off the origin, spline sections, the
+     base with filled pockets.
   5. Direct editing (above) for what stays unrecognised.
   6. Relationships between the parts of an imported assembly: coaxial cylinders as Insert / axis Mate,
      touching opposed planes as Mate, coplanar as Flush, bolt stacks; a minimal set per pair, offered as a

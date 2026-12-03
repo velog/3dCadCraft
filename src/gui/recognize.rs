@@ -27,6 +27,8 @@ pub(super) struct RecognizeUi {
     blends: bool,
     /// Pockets, slots, steps and bosses are searched (stage 3).
     shapes: bool,
+    /// The base is made again as an Extrude / Revolve (stage 4).
+    base: bool,
     /// One hole + a pattern where the centres make one (else a Hole with several centres).
     patterns: bool,
     /// The group whose faces are lit.
@@ -52,6 +54,7 @@ impl CadCraftApp {
         r.patterns = true;
         r.blends = true;
         r.shapes = true;
+        r.base = true;
         r.note = None;
         self.recognize_find();
     }
@@ -109,14 +112,8 @@ impl CadCraftApp {
                         .on_hover_text(tr("Rounds of one radius and chamfers between planar faces (spec 7.7b stage 2)"));
                     ui.checkbox(&mut r.shapes, "Pockets and bosses")
                         .on_hover_text(tr("Pockets, slots, steps and bosses with straight walls (spec 7.7b stage 3)"));
-                    let mut no = false;
-                    ui.add_enabled(
-                        false,
-                        egui::Checkbox::new(&mut no, "Base (Extrude / Revolve)"),
-                    )
-                    .on_disabled_hover_text(
-                        "Interface only: the logic comes later (spec 7.7b stage 4)",
-                    );
+                    ui.checkbox(&mut r.base, "Base (Extrude / Revolve)")
+                        .on_hover_text(tr("What is left as a sketch + Extrude or Revolve about an origin axis, instead of the import (spec 7.7b stage 4)"));
                 });
                 ui.horizontal(|ui| {
                     ui.label(tr("Equal holes"));
@@ -135,7 +132,7 @@ impl CadCraftApp {
                     .max_height(320.0)
                     .show(ui, |ui| {
                         for g in 0..found.items() {
-                            if !shown(found, g, r.blends, r.shapes) {
+                            if !shown(found, g, r.blends, r.shapes, r.base) {
                                 continue;
                             }
                             let blend = match found.item(g) {
@@ -146,7 +143,10 @@ impl CadCraftApp {
                                 Some(Item::Shape(k)) => found.shapes.get(k),
                                 _ => None,
                             };
+                            let base = found.item(g) == Some(Item::Base);
                             let icon = match (found.groups.get(g).map(|x| &x.layout), blend, r.patterns) {
+                                _ if base && found.base.as_ref().is_some_and(|b| b.kind == recognize::BaseKind::Revolve) => Icon::Revolve,
+                                _ if base => Icon::Extrude,
                                 _ if shape.is_some_and(|s| s.kind == recognize::ShapeKind::Boss) => Icon::Extrude,
                                 _ if shape.is_some() => Icon::ExtrudeCut,
                                 (_, Some(b), _) => match b.shape {
@@ -219,7 +219,7 @@ impl CadCraftApp {
                             .accept
                             .iter()
                             .enumerate()
-                            .any(|(i, &a)| a && shown(found, i, r.blends, r.shapes));
+                            .any(|(i, &a)| a && shown(found, i, r.blends, r.shapes, r.base));
                         if ui
                             .add_enabled(any && !r.busy, egui::Button::new("OK"))
                             .clicked()
@@ -250,12 +250,12 @@ impl CadCraftApp {
         let Some(found) = r.found.clone() else {
             return;
         };
-        let (blends, shapes) = (r.blends, r.shapes);
+        let (blends, shapes, base) = (r.blends, r.shapes, r.base);
         let accepted: Vec<usize> = r
             .accept
             .iter()
             .enumerate()
-            .filter_map(|(i, &a)| (a && shown(&found, i, blends, shapes)).then_some(i))
+            .filter_map(|(i, &a)| (a && shown(&found, i, blends, shapes, base)).then_some(i))
             .collect();
         let patterns = r.patterns;
         r.busy = true;
@@ -295,10 +295,11 @@ impl CadCraftApp {
 }
 
 /// Whether item `i` is shown (its kind's check box is on).
-fn shown(found: &Found, i: usize, blends: bool, shapes: bool) -> bool {
+fn shown(found: &Found, i: usize, blends: bool, shapes: bool, base: bool) -> bool {
     match found.item(i) {
         Some(Item::Blend(_)) => blends,
         Some(Item::Shape(_)) => shapes,
+        Some(Item::Base) => base,
         Some(Item::Group(_)) => true,
         None => false,
     }

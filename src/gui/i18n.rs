@@ -139,6 +139,14 @@ const TABLE: &[(&str, &str)] = &[
         "Джобове, канали, стъпала и издатини с прави стени (spec 7.7b, етап 3)",
     ),
     (
+        "What is left as a sketch + Extrude or Revolve about an origin axis, instead of the import (spec 7.7b stage 4)",
+        "Остатъкът като скица + Extrude или Revolve около ос на началото, вместо импорта (spec 7.7b, етап 4)",
+    ),
+    (
+        "the base is neither a prism along an origin axis nor turned about one (not recognised yet)",
+        "основата не е призма по ос на началото, нито е завъртяна около такава (още не се разпознава)",
+    ),
+    (
         "it runs out over a curved face (not recognised yet)",
         "излиза навън през извита стена (още не се разпознава)",
     ),

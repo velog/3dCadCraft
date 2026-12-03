@@ -226,6 +226,8 @@ pub struct Found {
     pub blends: Vec<FoundBlend>,
     /// Pockets, slots, steps and bosses (stage 3).
     pub shapes: Vec<FoundShape>,
+    /// The base of the one imported body (stage 4).
+    pub base: Option<FoundBase>,
     /// What is left alone.
     pub left: Vec<LeftAlone>,
 }
@@ -239,13 +241,15 @@ pub enum Item {
     Blend(usize),
     /// A pocket, slot, step or boss.
     Shape(usize),
+    /// The base (an Extrude or a Revolve instead of the import).
+    Base,
 }
 
 impl Found {
     /// How many items there are to accept: the hole groups, then the blends,
-    /// then the shapes (see [`Found::item`]).
+    /// then the shapes, then the base (see [`Found::item`]).
     pub fn items(&self) -> usize {
-        self.groups.len() + self.blends.len() + self.shapes.len()
+        self.groups.len() + self.blends.len() + self.shapes.len() + usize::from(self.base.is_some())
     }
 
     /// What item `i` is.
@@ -256,7 +260,12 @@ impl Found {
         } else if i < g + b {
             Some(Item::Blend(i - g))
         } else {
-            (i < self.items()).then(|| Item::Shape(i - g - b))
+            let k = i - g - b;
+            if k < self.shapes.len() {
+                Some(Item::Shape(k))
+            } else {
+                (i < self.items()).then_some(Item::Base)
+            }
         }
     }
 
@@ -270,6 +279,7 @@ impl Found {
                 .collect(),
             Some(Item::Blend(b)) => self.blends[b].faces.iter().collect(),
             Some(Item::Shape(k)) => self.shapes[k].faces.iter().collect(),
+            Some(Item::Base) => self.base.iter().flat_map(|b| b.faces.iter()).collect(),
             None => Vec::new(),
         };
         refs.into_iter().map(|f| f.face.clone()).collect()
@@ -281,8 +291,45 @@ impl Found {
             Some(Item::Group(g)) => self.groups[g].label(self),
             Some(Item::Blend(b)) => self.blends[b].label(),
             Some(Item::Shape(k)) => self.shapes[k].label(),
+            Some(Item::Base) => self
+                .base
+                .as_ref()
+                .map(|b| b.label.clone())
+                .unwrap_or_default(),
             None => String::new(),
         }
+    }
+
+    /// A copy with face and body names replaced by `map` (those it has).
+    pub fn renamed(&self, map: &HashMap<String, String>) -> Found {
+        let r = |n: &mut String| {
+            if let Some(x) = map.get(n.as_str()) {
+                *n = x.clone();
+            }
+        };
+        let mut f = self.clone();
+        for h in &mut f.holes {
+            r(&mut h.body);
+            r(&mut h.entry.face);
+            h.faces.iter_mut().for_each(|x| r(&mut x.face));
+        }
+        for b in &mut f.blends {
+            r(&mut b.body);
+            b.faces.iter_mut().for_each(|x| r(&mut x.face));
+            for e in &mut b.edges {
+                e.faces.iter_mut().for_each(r);
+            }
+        }
+        for s in &mut f.shapes {
+            r(&mut s.body);
+            r(&mut s.sketch_face);
+            if let Some(e) = &mut s.end_face {
+                r(e);
+            }
+            s.faces.iter_mut().for_each(|x| r(&mut x.face));
+        }
+        f.base = None;
+        f
     }
 }
 
@@ -362,6 +409,33 @@ struct Ctx<'a> {
     edge_faces: HashMap<crate::kernel::EdgeId, Vec<FaceId>>,
     /// Face → its solid.
     solid_of: HashMap<FaceId, SolidId>,
+}
+
+impl<'a> Ctx<'a> {
+    /// The faces and edges of `body`'s closed solids.
+    fn new(body: &'a BRep) -> Self {
+        let size = size_of(body);
+        let mut ctx = Ctx {
+            body,
+            tol: (size * 1e-5).max(1e-5),
+            edge_faces: HashMap::new(),
+            solid_of: HashMap::new(),
+        };
+        for (sid, s) in body.solids() {
+            if s.open || s.mesh {
+                continue;
+            }
+            for sh in &s.shells {
+                for &f in &sh.faces {
+                    ctx.solid_of.insert(f, sid);
+                    for e in face_edges(body, f) {
+                        ctx.edge_faces.entry(e).or_default().push(f);
+                    }
+                }
+            }
+        }
+        ctx
+    }
 }
 
 fn surface_of(body: &BRep, f: FaceId) -> Option<&Surface> {
@@ -593,26 +667,7 @@ pub fn find(part: &PartDocument, tables: &Standards) -> Found {
                 })
             })
     };
-    let size = size_of(body);
-    let mut ctx = Ctx {
-        body,
-        tol: (size * 1e-5).max(1e-5),
-        edge_faces: HashMap::new(),
-        solid_of: HashMap::new(),
-    };
-    for (sid, s) in body.solids() {
-        if s.open || s.mesh {
-            continue;
-        }
-        for sh in &s.shells {
-            for &f in &sh.faces {
-                ctx.solid_of.insert(f, sid);
-                for e in face_edges(body, f) {
-                    ctx.edge_faces.entry(e).or_default().push(f);
-                }
-            }
-        }
-    }
+    let ctx = Ctx::new(body);
     let mut found = Found::default();
     let mut seen: HashSet<FaceId> = HashSet::new();
     let mut faces: Vec<FaceId> = ctx.solid_of.keys().copied().collect();
@@ -722,6 +777,7 @@ pub fn find(part: &PartDocument, tables: &Standards) -> Found {
         .into_iter()
         .filter(|l| !l.faces.iter().all(|f| in_shapes.contains(f.face.as_str())))
         .collect();
+    base::find_base(part, &ctx, &mut found);
     found
 }
 
@@ -1605,7 +1661,17 @@ pub fn propose(
             .map(|(_, e)| e.clone())
             .unwrap_or_else(|| "nothing to recognise".into()));
     }
-    let (p, added) = attempt(&good, &flips)?;
+    // The base may not go with what needs a fill: then without it.
+    let (p, added) = match attempt(&good, &flips) {
+        Ok(x) => x,
+        Err(e) => {
+            let Some(k) = good.iter().position(|&i| found.item(i) == Some(Item::Base)) else {
+                return Err(e);
+            };
+            dropped.push((good.remove(k), e));
+            attempt(&good, &flips)?
+        }
+    };
     Ok(Proposal {
         part: p,
         added,
@@ -1720,6 +1786,22 @@ fn build(
         }
         added.push(id);
     }
+    // The base made again (stage 4): the import goes, the rest is built on
+    // the new feature with the peeled body's names mapped onto it.
+    let base = items.iter().any(|&i| found.item(i) == Some(Item::Base));
+    let rebuilt;
+    let found = if base {
+        if fill {
+            return Err("the base is made only when the pockets heal".into());
+        }
+        let (q, f2, ids) = base::rebuild(part, &p, found)?;
+        p = q;
+        added = ids;
+        rebuilt = f2;
+        &rebuilt
+    } else {
+        found
+    };
     // Pockets and bosses: taken off the base, then made again, a shape on the
     // floor / top of another after it.
     let mut renames: HashMap<String, String> = HashMap::new();
@@ -1865,6 +1947,7 @@ fn add_holes(
                 &centres,
             )
             .map_err(err)?;
+        shapes::dimension_sketch(p, si, 1e-6);
         let mut def = HoleFeature::new(first.spec.clone());
         def.sketch = p.sketches[si].id.clone();
         def.centers = ids.into_iter().map(HoleCenter::Point).collect();
@@ -2200,6 +2283,10 @@ pub use blends::{BlendShape, FoundBlend};
 #[path = "recognize_shapes.rs"]
 mod shapes;
 pub use shapes::{FoundShape, Seg, ShapeKind};
+
+#[path = "recognize_base.rs"]
+mod base;
+pub use base::{BaseKind, FoundBase};
 
 #[cfg(test)]
 #[path = "recognize_tests.rs"]
