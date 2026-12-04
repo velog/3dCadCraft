@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::args::Args;
 use super::session::{ApiError, Session};
-use super::{asm, more, part};
+use super::{asm, more, part, recognize};
 use crate::document::{AssemblyDocument, DocumentData, Project};
 use crate::part::PartDocument;
 
@@ -474,6 +474,14 @@ static TOOLS: &[Tool] = &[
         run: asm::solve,
     },
     Tool {
+        name: "recognize_features",
+        command: "Recognize Features",
+        description: "Recognises features of an imported body (Inventor's Feature Recognition): hole groups, rounds and chamfers, pockets / slots / steps / bosses and the base. Without 'apply' it lists the items (index, kind, label) and what is left with the reason; with 'apply' it adds the listed items (or the chosen 'items') as features, each checked against the import, as one Undo step, and names what was left out.",
+        effect: Effect::Change,
+        schema: recognize::schema,
+        run: recognize::run,
+    },
+    Tool {
         name: "library",
         command: "Component Library",
         description: "Component Library families as [category, family, standard, sizes]; 'search' filters by words, 'family' lists that family's sizes.",
@@ -526,7 +534,7 @@ pub fn run_on(work: &mut Session, t: &Tool, args: &Value) -> Result<Value, ApiEr
         return Err(ApiError::new(t.command, "the arguments must be an object"));
     }
     let v = (t.run)(work, &Args::new(t.command, args))?;
-    if t.effect == Effect::Change {
+    if t.effect == Effect::Change && !work.unchanged {
         work.dirty = true;
     }
     Ok(v)
@@ -536,6 +544,7 @@ pub fn run_on(work: &mut Session, t: &Tool, args: &Value) -> Result<Value, ApiEr
 pub fn finish(session: &mut Session, t: &Tool, work: Session) {
     match t.effect {
         Effect::Read | Effect::InPlace => {}
+        Effect::Change if work.unchanged => {}
         Effect::Change => session.commit(t.command, work),
         Effect::Replace => {
             session.commit(t.command, work);
