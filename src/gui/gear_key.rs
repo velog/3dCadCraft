@@ -1470,7 +1470,7 @@ pub(super) fn seat_on(
     place: &Transform3,
 ) -> Result<elements::Seated, String> {
     let axis = d.refs.get(axis_key).and_then(|v| v.first()).cloned();
-    let start = d.refs.get(start_key).and_then(|v| v.first()).cloned();
+    let start = d.ref_of(start_key).cloned();
     let (ax, st) = match (axis, start) {
         (Some(a), Some(s)) => (a, s),
         (a, s) => {

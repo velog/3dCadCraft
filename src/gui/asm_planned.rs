@@ -431,6 +431,34 @@ impl AsmPlanned {
     }
 
     /// The panel content: tabs and rows (spec 3.0 §3).
+    /// Whether it is one of the design generators (Design tab: shafts,
+    /// gears, bearings, keys, belts, cams, splines, seals, springs).
+    pub fn is_generator(self) -> bool {
+        use AsmPlanned::*;
+        matches!(
+            self,
+            Shaft
+                | SpurGear
+                | WormGear
+                | BevelGear
+                | Bearing
+                | Key
+                | VBelts
+                | SyncBelts
+                | RollerChains
+                | DiscCam
+                | LinearCam
+                | CylindricalCam
+                | InvoluteSplines
+                | ParallelSplines
+                | ORing
+                | ExtensionSpring
+                | TorsionSpring
+                | CompressionSpring
+                | BellevilleSpring
+        )
+    }
+
     pub fn pages(self) -> &'static [Page] {
         use AsmPlanned::*;
         match self {
@@ -2130,6 +2158,89 @@ impl CadCraftApp {
             .map(|o| format!("{} · component", o.name))
     }
 
+    /// The component face / edge under `p` a selector of `kinds` takes
+    /// (rule 19): `Err` with what is there when it takes none of it (`None`:
+    /// nothing, or nothing worth a message).
+    pub(super) fn planned_geom_at(
+        &self,
+        p: egui::Pos2,
+        rect: egui::Rect,
+        kinds: &[PickKind],
+    ) -> Result<crate::assembly::GeomRef, Option<Box<crate::assembly::GeomRef>>> {
+        use crate::assembly::relation::GeomRef;
+        let face = kinds
+            .iter()
+            .any(|k| matches!(k, PickKind::Face | PickKind::PlanarFace));
+        let edge = kinds
+            .iter()
+            .any(|k| matches!(k, PickKind::Edge | PickKind::StraightEdge));
+        // An axis selector also takes a round face (its axis).
+        let axis = kinds.contains(&PickKind::Axis);
+        // Rule 19: what the selector does not take is never picked — no
+        // faces for an edge / axis selector (a cylinder stands for its axis),
+        // only straight edges for one that takes no curves.
+        let (faces_too, straight_only) = geom_filter(kinds);
+        let straight = |pts: &[crate::kernel::Point3]| !straight_only || pts.len() == 2;
+        match self.geom_under_with(p, rect, &straight, faces_too) {
+            Some(g @ GeomRef::Face { .. }) if face => Ok(g),
+            Some(g @ GeomRef::Face { .. })
+                if axis
+                    && matches!(
+                        self.asm_local_geom(&g),
+                        Ok(crate::assembly::Geom::Cylinder { .. })
+                    ) =>
+            {
+                Ok(g)
+            }
+            Some(g @ GeomRef::Edge { .. }) if edge => Ok(g),
+            // A planar face under an axis selector: not taken, no message.
+            Some(GeomRef::Face { .. }) if axis && !face => Err(None),
+            other => Err(other.map(Box::new)),
+        }
+    }
+
+    /// A design generator's picks in the view (rule 23): each selector's
+    /// geometry in its colour while the panel is open (a face tinted, an
+    /// edge or axis drawn, a plane as its square), a selector sharing
+    /// another's pick shown with it, and what a click would take in the
+    /// active selector's colour.
+    pub(super) fn planned_picks_overlay(
+        &self,
+        painter: &egui::Painter,
+        rect: egui::Rect,
+        pointer: Option<egui::Pos2>,
+    ) {
+        let Some(d) = self
+            .part_planned
+            .as_ref()
+            .filter(|d| matches!(d.kind, Planned::Asm(a) if a.is_generator()))
+        else {
+            return;
+        };
+        for def in selector_defs(d.kind) {
+            let key = def.0;
+            if d.sel_hidden(key) {
+                continue;
+            }
+            let col = d.sel_color(key);
+            let own = d.refs.get(key).map_or(&[][..], Vec::as_slice);
+            for g in own {
+                self.draw_geom(painter, rect, g, col);
+            }
+            if own.is_empty()
+                && d.shared_from(key).is_some()
+                && let Some(g) = d.ref_of(key)
+            {
+                self.draw_geom(painter, rect, g, col.gamma_multiply(0.6));
+            }
+        }
+        if let (Some(p), Some(cur)) = (pointer, d.flow().current())
+            && let Ok(g) = self.planned_geom_at(p, rect, cur.accepts)
+        {
+            self.draw_geom(painter, rect, &g, d.sel_color(cur.key).gamma_multiply(0.75));
+        }
+    }
+
     /// A click in the assembly view while a planned panel is open: a
     /// component, or a face / edge of one, as the active selector takes.
     pub(super) fn asm_planned_click(&mut self, p: egui::Pos2, rect: egui::Rect) {
@@ -2198,35 +2309,9 @@ impl CadCraftApp {
         if self.frame_pick_sketch_line(p, rect) {
             return;
         }
-        use crate::assembly::relation::GeomRef;
-        let face = kinds
-            .iter()
-            .any(|k| matches!(k, PickKind::Face | PickKind::PlanarFace));
-        let edge = kinds
-            .iter()
-            .any(|k| matches!(k, PickKind::Edge | PickKind::StraightEdge));
-        // An axis selector also takes a round face (its axis).
-        let axis = kinds.contains(&PickKind::Axis);
-        // Rule 19: what the selector does not take is never picked — no
-        // faces for an edge / axis selector (a cylinder stands for its axis),
-        // only straight edges for one that takes no curves.
-        let (faces_too, straight_only) = geom_filter(kinds);
-        let straight = |pts: &[crate::kernel::Point3]| !straight_only || pts.len() == 2;
-        let g = match self.geom_under_with(p, rect, &straight, faces_too) {
-            Some(g @ GeomRef::Face { .. }) if face => g,
-            Some(g @ GeomRef::Face { .. })
-                if axis
-                    && matches!(
-                        self.asm_local_geom(&g),
-                        Ok(crate::assembly::Geom::Cylinder { .. })
-                    ) =>
-            {
-                g
-            }
-            Some(g @ GeomRef::Edge { .. }) if edge => g,
-            // A planar face under an axis selector: not taken, no message.
-            Some(GeomRef::Face { .. }) if axis && !face => return,
-            other => {
+        let g = match self.planned_geom_at(p, rect, kinds) {
+            Ok(g) => g,
+            Err(other) => {
                 if let (Some(d), Some(s)) = (&self.part_planned, other) {
                     let what = self.geom_label(&s);
                     self.file_status = Some(Err(format!(
@@ -2456,6 +2541,58 @@ mod tests {
         d.active = Some("column");
         d.pick("Y Axis".into());
         assert!(d.picks_of("column").is_empty() && d.refs["column"].is_empty());
+    }
+
+    /// Spur Gears: every axis and start-plane selector takes one pick (a new
+    /// one replaces it and the next selector becomes active), the second
+    /// gear's start plane is the first's until picked, and each pick has an
+    /// icon for its row.
+    #[test]
+    fn gear_selectors_take_one_pick_and_share_the_start_plane() {
+        use crate::assembly::relation::{ASSEMBLY, GeomRef, OriginItem};
+        let plane = |item| GeomRef::Origin {
+            sub: Vec::new(),
+            occurrence: ASSEMBLY,
+            item,
+        };
+        let face = |name: &str| GeomRef::Face {
+            occurrence: 1,
+            sub: Vec::new(),
+            name: name.into(),
+            hint: [0.0; 3],
+        };
+        let mut d = PartDialog::new(AsmPlanned::SpurGear);
+        for key in ["cyl1", "start1", "cyl2", "start2"] {
+            assert!(d.single_key(key), "{key}");
+        }
+        assert!(!PartDialog::new(AsmPlanned::VBelts).single_key("pulleys"));
+        d.active = Some("cyl1");
+        d.pick_ref("Face A".into(), face("Ext1:Side"), false);
+        assert_eq!(d.active, Some("start1"), "on to the next empty selector");
+        d.active = Some("cyl1");
+        d.pick_ref("Face B".into(), face("Ext2:Side"), false);
+        assert_eq!(d.refs["cyl1"], vec![face("Ext2:Side")], "replaced");
+        assert_eq!(d.picks_of("cyl1"), ["Face B".to_owned()]);
+        assert_eq!(d.pick_icon("cyl1"), Some(Icon::Cylinder));
+        // The start planes: Start Plane 2 follows Start Plane 1.
+        assert_eq!(d.ref_of("start2"), None);
+        d.active = Some("start1");
+        d.pick_ref("XY Plane".into(), plane(OriginItem::XyPlane), false);
+        d.active = Some("start1");
+        d.pick_ref("XZ Plane".into(), plane(OriginItem::XzPlane), false);
+        assert_eq!(d.refs["start1"], vec![plane(OriginItem::XzPlane)]);
+        assert_eq!(d.ref_of("start2"), Some(&plane(OriginItem::XzPlane)));
+        assert!(d.picks_of("start2").is_empty(), "nothing of its own");
+        assert_eq!(d.pick_icon("start2"), Some(Icon::WorkPlane));
+        d.active = Some("start2");
+        d.pick_ref("YZ Plane".into(), plane(OriginItem::YzPlane), false);
+        assert_eq!(d.ref_of("start2"), Some(&plane(OriginItem::YzPlane)));
+        assert_eq!(d.ref_of("start1"), Some(&plane(OriginItem::XzPlane)));
+        // Cleared again: back to the first gear's plane.
+        d.clear_ref("start2");
+        assert_eq!(d.ref_of("start2"), Some(&plane(OriginItem::XzPlane)));
+        // Other panels share nothing.
+        assert_eq!(PartDialog::new(AsmPlanned::Key).shared_from("start"), None);
     }
 
     /// Selector keys are unique within a panel, labels within a tab (a

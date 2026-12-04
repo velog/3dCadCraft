@@ -40,6 +40,18 @@ pub(super) fn selector_row(
     text: &str,
     ev: &mut RowEvents,
 ) {
+    selector_row_with(ui, s, active, text, None, ev);
+}
+
+/// [`selector_row`] with the icon of what it holds before its text (rule 23).
+pub(super) fn selector_row_with(
+    ui: &mut egui::Ui,
+    s: &Selector,
+    active: bool,
+    text: &str,
+    icon: Option<super::icons::Icon>,
+    ev: &mut RowEvents,
+) {
     super::panels::plabel(ui, s.label);
     ui.horizontal(|ui| {
         // The arrow (Inventor's white arrow button) and the dot.
@@ -70,6 +82,9 @@ pub(super) fn selector_row(
         } else {
             text.to_owned()
         };
+        if let Some(icon) = icon.filter(|_| !text.is_empty()) {
+            super::panels::tree_icon(ui, icon);
+        }
         let t = if active {
             RichText::new(shown).strong().underline()
         } else {
