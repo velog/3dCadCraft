@@ -436,6 +436,8 @@ fn annotations_resolve_by_edge_name() {
             shift: 0.0,
             c: None,
             arrows: Default::default(),
+            radial: Default::default(),
+            hide_ext: [false; 2],
             dim,
             a: PointRef {
                 view: 1,
@@ -604,6 +606,8 @@ fn annotations_resolve_by_edge_name() {
         shift: 0.0,
         c: None,
         arrows: Default::default(),
+        radial: Default::default(),
+        hide_ext: [false; 2],
         dim: DimKind::Diameter,
         a: PointRef {
             view: 2,
@@ -1450,6 +1454,8 @@ fn styles_drive_annotations() {
         shift: 0.0,
         c: None,
         arrows: Default::default(),
+        radial: Default::default(),
+        hide_ext: [false; 2],
         dim: DimKind::Horizontal,
         a: PointRef {
             view: 1,
@@ -2056,6 +2062,8 @@ fn arrange_puts_dimensions_in_rows() {
         shift: 0.0,
         c: None,
         arrows: Default::default(),
+        radial: Default::default(),
+        hide_ext: [false; 2],
         dim: DimKind::Horizontal,
         a: p(PointRole::Start),
         b: Some(p(PointRole::End)),
@@ -2539,6 +2547,8 @@ fn break_views_shorten_and_keep_true_values() {
         shift: 0.0,
         c: None,
         arrows: Default::default(),
+        radial: Default::default(),
+        hide_ext: [false; 2],
         dim: DimKind::Horizontal,
         a: PointRef {
             view: 1,
@@ -3339,6 +3349,154 @@ fn dim_types_view() -> crate::drawing::hlr::ViewLines {
     }
 }
 
+/// How many lines and which arrowheads a circle's dimension draws.
+fn radial_prims(kind: DimKind, radial: super::annot::RadialLayout) -> Vec<Prim> {
+    use super::annot::{Placement, resolve};
+    let lines = dim_types_view();
+    let pl = Placement {
+        position: [0.0, 0.0],
+        scale: 2.0,
+        center: lines.center(),
+        breaks: lines.breaks,
+    };
+    let d = Dimension {
+        dim: kind,
+        a: PointRef {
+            view: 1,
+            edge: "C2".into(),
+            role: PointRole::Center,
+            other: None,
+        },
+        b: None,
+        c: None,
+        text: [70.0, 50.0],
+        precision: 2,
+        format: Default::default(),
+        shift: 0.0,
+        arrows: Default::default(),
+        radial,
+        hide_ext: [false; 2],
+    };
+    let view = |v: u32| (v == 1).then_some((pl, &lines));
+    match resolve(&AnnotationKind::Dimension(d), &view) {
+        Ok(s) => s.prims,
+        Err(e) => panic!("{e:?}"),
+    }
+}
+
+/// Linear Diametric: the line runs from the outline's arrowhead to the far
+/// end of the text, wherever the text is (spec 4.14).
+#[test]
+fn linear_diametric_runs_from_the_outline_to_the_text() {
+    use super::annot::{Placement, resolve};
+    let lines = dim_types_view();
+    let pl = Placement {
+        position: [0.0, 0.0],
+        scale: 1.0,
+        center: lines.center(),
+        breaks: lines.breaks,
+    };
+    let axis = pl.to_sheet([0.0, 0.0])[0];
+    let outline = pl.to_sheet([60.0, 0.0])[0];
+    let y = 200.0;
+    let span_at = |x: f64| {
+        let end = |edge: &str| PointRef {
+            view: 1,
+            edge: edge.into(),
+            role: PointRole::Start,
+            other: None,
+        };
+        let d = Dimension {
+            dim: DimKind::LinearDiameter,
+            a: end("M"),
+            b: Some(end("P")),
+            c: None,
+            text: [x, y],
+            precision: 2,
+            format: Default::default(),
+            shift: 0.0,
+            arrows: Default::default(),
+            radial: Default::default(),
+            hide_ext: [false; 2],
+        };
+        let view = |v: u32| (v == 1).then_some((pl, &lines));
+        let shown = match resolve(&AnnotationKind::Dimension(d), &view) {
+            Ok(s) => s,
+            Err(e) => panic!("{e:?}"),
+        };
+        close(
+            shown.value.unwrap_or(0.0),
+            120.0,
+            1e-9,
+            "twice the distance",
+        );
+        let mut range = (f64::MAX, f64::MIN);
+        for p in &shown.prims {
+            if let Prim::Line { a, b, .. } = p
+                && (a[1] - y).abs() < 1e-9
+                && (b[1] - y).abs() < 1e-9
+            {
+                range = (range.0.min(a[0].min(b[0])), range.1.max(a[0].max(b[0])));
+            }
+        }
+        range
+    };
+    // Past the outline: the line stays outside, on the text's side.
+    let (lo, hi) = span_at(outline + 30.0);
+    close(lo, outline, 1e-9, "starts on the outline");
+    assert!(hi > outline + 30.0);
+    // Between: it stops at the text, short of the axis.
+    let (lo, hi) = span_at(outline - 20.0);
+    close(hi, outline, 1e-9, "ends on the outline");
+    assert!(lo < outline - 20.0 && lo > axis);
+    // Past the axis: it crosses the axis up to the text.
+    let (lo, hi) = span_at(axis - 20.0);
+    close(hi, outline, 1e-9, "from the outline");
+    assert!(lo < axis - 20.0);
+}
+
+fn line_count(p: &[Prim]) -> usize {
+    p.iter().filter(|x| matches!(x, Prim::Line { .. })).count()
+}
+
+#[test]
+fn radial_layouts_of_spec_4_14_part_2() {
+    use super::annot::RadialLayout as R;
+    let plain = R::default();
+    assert!(!plain.inside && plain.single && !plain.from_center);
+    let one = R {
+        single: false,
+        ..plain
+    };
+    let inside = R {
+        inside: true,
+        ..plain
+    };
+    // A diameter's second line (its far side) appears only without the
+    // single line; the first is the leader, then the shoulder.
+    let d0 = line_count(&radial_prims(DimKind::Diameter, plain));
+    let d1 = line_count(&radial_prims(DimKind::Diameter, one));
+    assert_eq!(d1, d0 + 1);
+    let through = R {
+        inside: true,
+        single: false,
+        ..plain
+    };
+    assert_eq!(line_count(&radial_prims(DimKind::Diameter, through)), d0);
+    // Radius: Arrowheads Inside changes where the leader starts, not the count.
+    assert_eq!(
+        line_count(&radial_prims(DimKind::Radius, plain)),
+        line_count(&radial_prims(DimKind::Radius, inside))
+    );
+    assert_ne!(
+        format!("{:?}", radial_prims(DimKind::Radius, plain)),
+        format!("{:?}", radial_prims(DimKind::Radius, inside))
+    );
+    // Round trip, and the default is not written.
+    let json = serde_json::to_string(&through).unwrap_or_default();
+    assert_eq!(serde_json::from_str::<R>(&json).ok(), Some(through));
+}
+
 #[test]
 fn dimension_types_of_spec_4_14_measure() {
     use super::annot::{Placement, resolve};
@@ -3361,6 +3519,8 @@ fn dimension_types_of_spec_4_14_measure() {
             shift: 0.0,
             c,
             arrows: Default::default(),
+            radial: Default::default(),
+            hide_ext: [false; 2],
             dim,
             a,
             b,
@@ -3586,6 +3746,8 @@ fn silhouettes_of_a_revolved_part_take_dimensions() {
             shift: 0.0,
             c: None,
             arrows: Default::default(),
+            radial: Default::default(),
+            hide_ext: [false; 2],
             dim: kind,
             a: r(a.to_owned()),
             b: Some(r(b.to_owned())),
@@ -3611,6 +3773,23 @@ fn silhouettes_of_a_revolved_part_take_dimensions() {
     );
     let text = format!("{:?}", resolve(&dia, &view).unwrap().prims);
     assert!(text.contains('Ø'), "{text}");
+    // Two ends, 20 mm apart, like any linear dimension (the menu's arrowhead
+    // checks and the text drag read them); from the axis to an outline none.
+    let AnnotationKind::Dimension(dd) = &dia else {
+        panic!("a dimension");
+    };
+    let (la, lb, _) = super::annot::linear_ends(dd, &view).expect("two ends");
+    close((lb[0] - la[0]).hypot(lb[1] - la[1]), 20.0, 1e-9, "ends");
+    let mut axis = dd.clone();
+    let flange = found
+        .iter()
+        .find(|s| (s.1[0] - 15.0).abs() < 1e-9)
+        .map(|s| s.0.clone())
+        .unwrap();
+    axis.b = Some(r(flange));
+    assert!(!dd.on_axis() && axis.on_axis());
+    assert!(resolve(&AnnotationKind::Dimension(axis.clone()), &view).is_ok());
+    assert!(super::annot::linear_ends(&axis, &view).is_none());
     // The same names after a rebuild.
     part.regenerate().unwrap();
     assert_eq!(sils(&lines_of(&part, ViewOrientation::Top)), found);

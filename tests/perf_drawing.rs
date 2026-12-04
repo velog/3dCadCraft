@@ -327,6 +327,8 @@ fn drawing_views_of_large_models() {
                     shift: 0.0,
                     c: None,
                     arrows: Default::default(),
+                    radial: Default::default(),
+                    hide_ext: [false; 2],
                     dim: if arc {
                         DimKind::ArcLength
                     } else {
@@ -663,6 +665,8 @@ fn drawing_views_of_large_models() {
                     shift: 0.0,
                     c: None,
                     arrows: Default::default(),
+                    radial: Default::default(),
+                    hide_ext: [false; 2],
                     dim: DimKind::Horizontal,
                     a: PointRef {
                         view: 1,

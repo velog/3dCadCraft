@@ -531,13 +531,28 @@ fn prims_distance(prims: &[Prim], q: [f64; 2]) -> f64 {
                 .map(|w| seg(w[0], w[1]))
                 .fold(f64::MAX, f64::min),
             Prim::Text {
-                at, height, text, ..
+                at,
+                height,
+                text,
+                anchor,
+                angle,
             } => {
-                // A box around the text (unrotated approximation).
-                let w = annot::text_width(text, *height);
-                let c = [at[0], at[1] + height * 0.5];
-                let dx = ((q[0] - c[0]).abs() - w * 0.5).max(0.0);
-                let dy = ((q[1] - c[1]).abs() - height * 0.7).max(0.0);
+                // A box around the text, in its own direction: `at` is on
+                // the baseline, at the left end or the middle (a dimension's
+                // label is left-anchored; taken as its middle, the box sat
+                // half the text's width to the left), as wide as the
+                // sheet's font draws it.
+                let w = crate::drawing::rich::text_advance(text, *height);
+                let (s, c) = angle.sin_cos();
+                let d = [q[0] - at[0], q[1] - at[1]];
+                let x = d[0] * c + d[1] * s;
+                let y = -d[0] * s + d[1] * c;
+                let mid = match anchor {
+                    Anchor::Left => w * 0.5,
+                    Anchor::Center => 0.0,
+                };
+                let dx = ((x - mid).abs() - w * 0.5).max(0.0);
+                let dy = ((y - height * 0.5).abs() - height * 0.7).max(0.0);
                 dx.hypot(dy)
             }
         };
@@ -1544,14 +1559,19 @@ impl CadCraftApp {
             if let Some(id) = self.drw.hover_ann {
                 self.drw.sel_ann = Some(id);
                 self.drw.sel = None;
-                // A symbol's right click goes on to the sheet's menu, which
-                // lists Edit Symbol / Edit Definition for it.
-                let symbol = self
+                // A symbol's or a dimension's right click goes on to the
+                // sheet's menu, which lists their commands.
+                let menu = self
                     .drawing()
                     .and_then(|d| d.sheet())
                     .and_then(|s| s.annotations.iter().find(|a| a.id == id))
-                    .is_some_and(|a| matches!(a.kind, AnnotationKind::Symbol(_)));
-                taken = !(symbol && response.secondary_clicked());
+                    .is_some_and(|a| {
+                        matches!(
+                            a.kind,
+                            AnnotationKind::Symbol(_) | AnnotationKind::Dimension(_)
+                        )
+                    });
+                taken = !(menu && response.secondary_clicked());
             } else {
                 self.drw.sel_ann = None;
             }
@@ -2052,6 +2072,8 @@ fn dimension_from(draft: &DimDraft, t: [f64; 2], views: &[ShownView]) -> Option<
         shift: 0.0,
         c,
         arrows: Default::default(),
+        radial: Default::default(),
+        hide_ext: [false; 2],
         dim,
         a,
         b,
@@ -2147,6 +2169,8 @@ fn dimension_from(draft: &DimDraft, t: [f64; 2], views: &[ShownView]) -> Option<
             shift: 0.0,
             c: None,
             arrows: Default::default(),
+            radial: Default::default(),
+            hide_ext: [false; 2],
             dim: if *full {
                 DimKind::Diameter
             } else {
@@ -2197,6 +2221,8 @@ fn dimension_from(draft: &DimDraft, t: [f64; 2], views: &[ShownView]) -> Option<
                             shift: 0.0,
                             c: None,
                             arrows: Default::default(),
+                            radial: Default::default(),
+                            hide_ext: [false; 2],
                             dim: DimKind::Angle,
                             a: pr(f, PointRole::Start),
                             b: Some(pr(s, PointRole::Start)),
@@ -2220,6 +2246,8 @@ fn dimension_from(draft: &DimDraft, t: [f64; 2], views: &[ShownView]) -> Option<
                 shift: 0.0,
                 c: None,
                 arrows: Default::default(),
+                radial: Default::default(),
+                hide_ext: [false; 2],
                 dim,
                 a: pr(f, PointRole::Start),
                 b: Some(pr(s, role)),
@@ -2241,6 +2269,8 @@ fn dimension_from(draft: &DimDraft, t: [f64; 2], views: &[ShownView]) -> Option<
                 shift: 0.0,
                 c: None,
                 arrows: Default::default(),
+                radial: Default::default(),
+                hide_ext: [false; 2],
                 dim: orient(pl.to_sheet(e.a), pl.to_sheet(e.b)),
                 a: pr(f, PointRole::Start),
                 b: Some(pr(f, PointRole::End)),
@@ -2257,6 +2287,8 @@ fn dimension_from(draft: &DimDraft, t: [f64; 2], views: &[ShownView]) -> Option<
                 shift: 0.0,
                 c: None,
                 arrows: Default::default(),
+                radial: Default::default(),
+                hide_ext: [false; 2],
                 dim: orient(f.at, s.at),
                 a: pr(f, *r1),
                 b: Some(pr(s, r2)),
@@ -2266,5 +2298,32 @@ fn dimension_from(draft: &DimDraft, t: [f64; 2], views: &[ShownView]) -> Option<
             })
         }
         (PickWhat::Point(_), None) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A left-anchored label is hit over the text it draws, not half its
+    /// width to the left; a turned one along its own direction.
+    #[test]
+    fn a_label_is_hit_where_it_is_drawn() {
+        let text = |anchor, angle| Prim::Text {
+            at: [100.0, 50.0],
+            height: 3.5,
+            text: "Ø25,00".into(),
+            anchor,
+            angle,
+        };
+        let w = crate::drawing::rich::text_advance("Ø25,00", 3.5);
+        let left = [text(Anchor::Left, 0.0)];
+        assert!(prims_distance(&left, [100.0 + w * 0.9, 51.5]) < 1e-9);
+        assert!(prims_distance(&left, [100.0 - w * 0.5, 51.5]) > w * 0.4);
+        let center = [text(Anchor::Center, 0.0)];
+        assert!(prims_distance(&center, [100.0 - w * 0.4, 51.5]) < 1e-9);
+        let up = [text(Anchor::Left, std::f64::consts::FRAC_PI_2)];
+        assert!(prims_distance(&up, [98.5, 50.0 + w * 0.9]) < 1e-9);
+        assert!(prims_distance(&up, [100.0 + w * 0.9, 51.5]) > w * 0.4);
     }
 }

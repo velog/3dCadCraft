@@ -2007,6 +2007,9 @@ impl CadCraftApp {
                 }
                 return;
             }
+            if self.dimension_menu_items(ui, views) {
+                return;
+            }
             let draft = target
                 .and_then(|id| self.drawing()?.sheet()?.view(id))
                 .is_some_and(|v| v.kind == ViewKind::Draft);
@@ -3649,13 +3652,12 @@ impl CadCraftApp {
     }
 }
 
-/// The Properties rows of a dimension: its type (radius / diameter for a
-/// circle, horizontal / vertical / aligned for a distance; Inventor's
-/// Dimension Type menu), the arrowheads at each end and the text's place.
-fn dimension_rows(ui: &mut egui::Ui, d: &mut crate::drawing::Dimension) {
+/// The types a placed dimension can switch between.
+pub(super) fn dimension_kinds(
+    k: crate::drawing::DimKind,
+) -> &'static [(crate::drawing::DimKind, &'static str)] {
     use crate::drawing::DimKind;
-    use crate::drawing::annot::ArrowSide;
-    let kinds: &[(DimKind, &str)] = match d.dim {
+    match k {
         DimKind::Diameter | DimKind::Radius => {
             &[(DimKind::Diameter, "Diameter"), (DimKind::Radius, "Radius")]
         }
@@ -3671,7 +3673,16 @@ fn dimension_rows(ui: &mut egui::Ui, d: &mut crate::drawing::Dimension) {
             (DimKind::ArcAngle, "Angular"),
         ],
         DimKind::LinearDiameter => &[(DimKind::LinearDiameter, "Linear Diametric")],
-    };
+    }
+}
+
+/// The Properties rows of a dimension: its type (radius / diameter for a
+/// circle, horizontal / vertical / aligned for a distance; Inventor's
+/// Dimension Type menu), the arrowheads at each end and the text's place.
+fn dimension_rows(ui: &mut egui::Ui, d: &mut crate::drawing::Dimension) {
+    use crate::drawing::DimKind;
+    use crate::drawing::annot::ArrowSide;
+    let kinds = dimension_kinds(d.dim);
     super::panels::plabel(ui, "Dimension Type");
     let name = kinds
         .iter()

@@ -245,6 +245,59 @@ pub struct Dimension {
     /// Arrowheads at the first and second end.
     #[serde(default, skip_serializing_if = "is_auto")]
     pub arrows: [ArrowSide; 2],
+    /// Diameter and radius: how the leader and arrowheads are laid out.
+    #[serde(default, skip_serializing_if = "RadialLayout::is_default")]
+    pub radial: RadialLayout,
+    /// The first and second extension line are hidden.
+    #[serde(default, skip_serializing_if = "no_hidden_ext")]
+    pub hide_ext: [bool; 2],
+}
+
+impl Dimension {
+    /// A Linear Diametric measured from an axis: one arrowhead, at the
+    /// outline, and no extension line at the axis. Between the two
+    /// silhouettes of one face ([`super::hlr::silhouette_face`]) it has both
+    /// ends.
+    pub fn on_axis(&self) -> bool {
+        self.dim == DimKind::LinearDiameter
+            && !self.b.as_ref().is_some_and(|b| {
+                let face = super::hlr::silhouette_face;
+                face(&self.a.edge).is_some_and(|f| face(&b.edge) == Some(f))
+                    && self.a.edge != b.edge
+            })
+    }
+}
+
+/// The layout of a diameter or radius dimension (Options of its menu).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RadialLayout {
+    /// Arrowheads Inside.
+    pub inside: bool,
+    /// Single Dimension Line (diameter): one arrowhead, the far side bare.
+    pub single: bool,
+    /// Leader from Center.
+    pub from_center: bool,
+}
+
+impl Default for RadialLayout {
+    fn default() -> Self {
+        Self {
+            inside: false,
+            single: true,
+            from_center: false,
+        }
+    }
+}
+
+impl RadialLayout {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+fn no_hidden_ext(h: &[bool; 2]) -> bool {
+    !h[0] && !h[1]
 }
 
 fn precision() -> u8 {
@@ -803,9 +856,7 @@ impl Draw<'_> {
                 }
                 let diameter = d.dim == DimKind::Diameter;
                 let rim = add(cs, mul(dir, rs));
-                // The leader runs from the far rim (diameter) or the centre
-                // (radius) to the text, with a short shoulder under the text.
-                let from = if diameter { add(cs, mul(dir, -rs)) } else { cs };
+                let far = add(cs, mul(dir, -rs));
                 let shoulder = if dir[0] >= 0.0 { 1.0 } else { -1.0 };
                 let symbol = match (diameter, ds.diameter_symbol) {
                     (true, true) => "Ø",
@@ -815,12 +866,35 @@ impl Draw<'_> {
                 let label = self.label(d, if diameter { 2.0 * r } else { r }, symbol);
                 let w = label.width;
                 let end = [t[0] + shoulder * w, t[1]];
-                prims.push(line(from, t));
-                prims.push(line(t, end));
-                self.arrow(&mut prims, rim, dir);
-                if diameter {
-                    self.arrow(&mut prims, add(cs, mul(dir, -rs)), mul(dir, -1.0));
+                let back = mul(dir, -1.0);
+                let opt = d.radial;
+                if len < rs {
+                    // The text inside the circle: arrowheads out to the rim.
+                    prims.push(line(if diameter { far } else { cs }, rim));
+                    self.arrow(&mut prims, rim, dir);
+                    if diameter {
+                        self.arrow(&mut prims, far, back);
+                    }
+                } else if diameter && !opt.single {
+                    if opt.inside {
+                        prims.push(line(far, t));
+                        self.arrow(&mut prims, rim, dir);
+                        self.arrow(&mut prims, far, back);
+                    } else {
+                        prims.push(line(rim, t));
+                        self.arrow(&mut prims, rim, back);
+                        prims.push(line(far, add(far, mul(back, ds.arrow_size + 2.0))));
+                        self.arrow(&mut prims, far, dir);
+                    }
+                } else {
+                    // A diameter's single line reaches inside only from the
+                    // centre; a radius's also with Arrowheads Inside.
+                    let to_center = opt.from_center || (!diameter && opt.inside);
+                    prims.push(line(if to_center { cs } else { rim }, t));
+                    let out = opt.inside && to_center;
+                    self.arrow(&mut prims, rim, if out { dir } else { back });
                 }
+                prims.push(line(t, end));
                 let text_at = [t[0] + shoulder * w * 0.5, t[1] + ds.gap.min(1.0)];
                 prims.extend(label.prims(text_at, 0.0));
                 return Ok(Shown {
@@ -841,12 +915,8 @@ impl Draw<'_> {
         // Linear Diametric: the first point is on the axis, no arrowhead or
         // extension line there. Between the two silhouettes of one face (a
         // shaft seen from the side) it is the distance across with Ø.
-        let symmetric = d.dim == DimKind::LinearDiameter
-            && d.b.as_ref().is_some_and(|b| {
-                let face = super::hlr::silhouette_face;
-                face(&d.a.edge).is_some_and(|f| face(&b.edge) == Some(f)) && d.a.edge != b.edge
-            });
-        let on_axis = d.dim == DimKind::LinearDiameter && !symmetric;
+        let on_axis = d.on_axis();
+        let symmetric = d.dim == DimKind::LinearDiameter && !on_axis;
         // Direction u along the dimension, n square to it towards the text.
         let (u, value) = match d.dim {
             DimKind::Horizontal => ([1.0, 0.0], (qb[0] - qa[0]).abs()),
@@ -882,7 +952,7 @@ impl Draw<'_> {
         let lb = add(pb, mul(n, dot(sub(t, pb), n)));
         // Extension lines (skipped when the point lies on the dimension line).
         for (k, (p, l)) in [(pa, la), (pb, lb)].into_iter().enumerate() {
-            if on_axis && k == 0 {
+            if (on_axis && k == 0) || d.hide_ext[k] {
                 continue;
             }
             let len = norm(sub(l, p));
@@ -909,7 +979,12 @@ impl Draw<'_> {
         let label = self.label(d, value, symbol);
         // The text slides along the line (`shift`); past an extension line
         // the dimension line runs on under it.
-        let mid = add(mul(add(la, lb), 0.5), mul(v, d.shift));
+        // A Linear Diametric's text stays where it was placed.
+        let mid = if on_axis {
+            add(t, mul(v, d.shift))
+        } else {
+            add(mul(add(la, lb), 0.5), mul(v, d.shift))
+        };
         let half = label.width * 0.5 + ds.gap;
         let s_mid = dot(sub(mid, la), v);
         let (mut s0, mut s1) = (0.0_f64, span);
@@ -928,22 +1003,30 @@ impl Draw<'_> {
             ArrowSide::Outside => true,
         };
         let tail = ds.arrow_size + 2.0;
-        if out(0) || on_axis {
+        if out(0) {
             s0 = s0.min(-tail);
         }
         if out(1) {
             s1 = s1.max(span + tail);
         }
-        prims.push(line(add(la, mul(v, s0)), add(la, mul(v, s1))));
-        if span > 1e-9 {
-            let (d0, d1) = (
-                if out(0) { v } else { mul(v, -1.0) },
-                if out(1) { mul(v, -1.0) } else { v },
-            );
-            if !on_axis {
+        if on_axis {
+            // One arrowhead on the outline, coming from the text's side; the
+            // line ends at the far end of the text, wherever that is. The
+            // arrowhead options do not change it.
+            let towards = if s_mid < span { 1.0 } else { -1.0 };
+            let end = s_mid - towards * label.width * 0.5;
+            prims.push(line(lb, add(la, mul(v, end))));
+            self.arrow(&mut prims, lb, mul(v, towards));
+        } else {
+            prims.push(line(add(la, mul(v, s0)), add(la, mul(v, s1))));
+            if span > 1e-9 {
+                let (d0, d1) = (
+                    if out(0) { v } else { mul(v, -1.0) },
+                    if out(1) { mul(v, -1.0) } else { v },
+                );
                 self.arrow(&mut prims, la, d0);
+                self.arrow(&mut prims, lb, d1);
             }
-            self.arrow(&mut prims, lb, d1);
         }
         // Text above the line, readable from the bottom or the right (ISO),
         // or always horizontal (ANSI).
@@ -999,8 +1082,11 @@ impl Draw<'_> {
         let c = g.vertex;
         let at = |a: f64| [c[0] + r * a.cos(), c[1] + r * a.sin()];
         // Extension lines from an edge's far end out to the arc.
-        for (dir, reach) in [(g.a0, g.reach[0]), (g.a0 + g.sweep, g.reach[1])] {
-            if reach + ds.origin_offset < r {
+        for (k, (dir, reach)) in [(g.a0, g.reach[0]), (g.a0 + g.sweep, g.reach[1])]
+            .into_iter()
+            .enumerate()
+        {
+            if reach + ds.origin_offset < r && !d.hide_ext[k] {
                 let u = [dir.cos(), dir.sin()];
                 prims.push(line(
                     add(c, mul(u, reach + ds.origin_offset)),
@@ -1008,19 +1094,27 @@ impl Draw<'_> {
                 ));
             }
         }
+        // An arrowhead outside the arc gets a tail past its end.
+        let s = g.sweep.signum();
+        let outside = |k: usize| d.arrows[k] == ArrowSide::Outside;
+        let tail = (ds.arrow_size + 2.0) / r.max(1e-9) * s;
+        let start = g.a0 - if outside(0) { tail } else { 0.0 };
+        let stop = g.a0 + g.sweep + if outside(1) { tail } else { 0.0 };
         let n = 48;
         let pts: Vec<[f64; 2]> = (0..=n)
-            .map(|k| at(g.a0 + g.sweep * k as f64 / n as f64))
+            .map(|k| at(start + (stop - start) * k as f64 / n as f64))
             .collect();
         for w in pts.windows(2) {
             prims.push(line(w[0], w[1]));
         }
-        // Arrowheads along the arc's tangent, pointing out of it.
-        let s = g.sweep.signum();
+        // Arrowheads along the arc's tangent, pointing out of it (inside)
+        // or into it (outside).
         let t0 = g.a0;
         let t1 = g.a0 + g.sweep;
-        self.arrow(&mut prims, at(t0), [s * t0.sin(), -s * t0.cos()]);
-        self.arrow(&mut prims, at(t1), [-s * t1.sin(), s * t1.cos()]);
+        let flip = |k: usize| if outside(k) { -1.0 } else { 1.0 };
+        let (f0, f1) = (flip(0), flip(1));
+        self.arrow(&mut prims, at(t0), [f0 * s * t0.sin(), -f0 * s * t0.cos()]);
+        self.arrow(&mut prims, at(t1), [-f1 * s * t1.sin(), f1 * s * t1.cos()]);
         // The value in degrees, the angular precision.
         let mut st = ds.clone();
         st.precision = ds.angular_precision;
@@ -1346,15 +1440,26 @@ pub fn dim_points<'a>(
 }
 
 /// A linear dimension's line ends on the sheet (where its arrowheads sit)
-/// and its direction from the first to the second.
+/// and its direction from the first to the second. A Linear Diametric
+/// between two silhouettes has two ends like any linear dimension; one
+/// measured from an axis has none here (its text stays where it was put).
 pub fn linear_ends<'a>(
     d: &Dimension,
     view: &dyn Fn(u32) -> Option<(Placement, &'a ViewLines)>,
 ) -> Option<([f64; 2], [f64; 2], [f64; 2])> {
-    let (pa, pb, pl, _) = dim_points(d, view)?;
+    let (pa, pb, pl, lines) = dim_points(d, view)?;
     let u = match d.dim {
         DimKind::Horizontal => [1.0, 0.0],
         DimKind::Vertical => [0.0, 1.0],
+        DimKind::LinearDiameter if !d.on_axis() => {
+            let e = lines.edge(&d.a.edge)?;
+            let dl = sub(e.b, e.a);
+            let l = norm(dl);
+            if l < 1e-12 {
+                return None;
+            }
+            [-dl[1] / l, dl[0] / l]
+        }
         DimKind::Aligned => {
             let dd = sub(pb, pa);
             let l = norm(dd);
@@ -1461,6 +1566,8 @@ pub fn set_members<'a>(
             shift: 0.0,
             c: None,
             arrows: Default::default(),
+            radial: Default::default(),
+            hide_ext: [false; 2],
             dim: if ax == 0 {
                 DimKind::Horizontal
             } else {
