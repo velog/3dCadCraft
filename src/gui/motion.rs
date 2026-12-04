@@ -11,6 +11,7 @@ use super::valuefield::ExprValue;
 use crate::assembly::motion::{
     self, ContactSet, ExplodedView, LinkKind, MotionData, MotionLink, MotionStudy, StudyKey,
 };
+use crate::assembly::motion_link;
 use crate::assembly::relation::{self, Constraint, ConstraintKind, Geom};
 use crate::kernel::{Point3, Real, Transform3, Vector3};
 
@@ -123,125 +124,55 @@ impl CadCraftApp {
     }
 
     /// After a solve: each link's driven relationship follows its driver; dragging the
-    /// driven side turns the link round. No Undo step (part of the change it follows).
+    /// driven side turns the link round (`assembly::motion_link::follow`). No Undo step
+    /// (part of the change it follows).
     pub(super) fn motion_links_follow(&mut self, dragged: Option<u32>) {
-        for _ in 0..4 {
-            let Some(a) = self.assembly() else {
-                return;
+        let Some(a) = self.assembly() else {
+            return;
+        };
+        if a.motion.links.is_empty() {
+            return;
+        }
+        let snapshot = a.clone();
+        let mut work = a.clone();
+        let mut solved = None;
+        let moved = {
+            let local = |r: &relation::GeomRef| self.asm_local_in(&snapshot, r);
+            let mut solve = |x: &mut crate::document::AssemblyDocument| {
+                let s = self.solve_copy(x, None);
+                crate::assembly::flexible::apply(&s, x);
+                if let Err(e) = self.place_patterns(x) {
+                    log::warn!("{e}");
+                }
+                solved = Some(s);
             };
-            if a.motion.links.is_empty() {
-                return;
+            let trans = |x: &crate::document::AssemblyDocument, l: &MotionLink| {
+                self.transitional_value(x, l, &local)
+            };
+            motion_link::follow(&mut work, &local, &mut solve, &trans, dragged)
+        };
+        // Runtime readings (`last`) change even when nothing moves.
+        if let Some(cur) = self.assembly_mut() {
+            *cur = work;
+        }
+        if moved {
+            if let Some(s) = solved {
+                self.cons.last = s;
             }
-            let links = a.motion.links.clone();
-            let mut changes: Vec<(u32, Real, Option<u32>)> = Vec::new();
-            let mut lasts: Vec<(u32, Real)> = Vec::new();
-            for l in links.iter().filter(|l| !l.suppressed) {
-                if l.kind == LinkKind::Transitional {
-                    if let Some(v) = self.transitional_value(l) {
-                        changes.push((l.driven, v, None));
-                    }
-                    continue;
-                }
-                let (Some(driver), Some(driven)) = (
-                    a.constraint(l.driver).cloned(),
-                    a.constraint(l.driven).cloned(),
-                ) else {
-                    continue;
-                };
-                // Dragging the driven side: it leads, and the driver follows.
-                let turned = dragged.is_some_and(|d| driven.uses(d) && !driver.uses(d));
-                if turned {
-                    let Some(now) = self.relation_value(&driven) else {
-                        continue;
-                    };
-                    if let Some(v) = l.driver_value(now) {
-                        lasts.push((l.id, v));
-                        changes.push((l.driver, v, Some(l.driven)));
-                    }
-                } else {
-                    let Some(now) = self.relation_value(&driver) else {
-                        continue;
-                    };
-                    let v = if self.relation_is_angle(&driver) {
-                        motion::unwrapped(l.last, now)
-                    } else {
-                        now
-                    };
-                    lasts.push((l.id, v));
-                    changes.push((l.driven, l.driven_value(v), Some(l.driver)));
-                }
-            }
-            let mut moved = false;
-            if let Some(a) = self.assembly_mut() {
-                for (id, v) in lasts {
-                    if let Some(l) = a.motion.links.iter_mut().find(|l| l.id == id) {
-                        l.last = Some(v);
-                    }
-                }
-                for (target, v, free) in changes {
-                    // The side that follows is held; the leading one is free.
-                    if let Some(c) = free.and_then(|f| a.constraint_mut(f))
-                        && c.kind.is_joint()
-                    {
-                        c.locked = false;
-                    }
-                    if let Some(c) = a.constraint_mut(target)
-                        && (!c.locked || (c.value - v).abs() > 1e-9)
-                    {
-                        c.locked = true;
-                        c.value = v;
-                        moved = true;
-                    }
-                }
-            }
-            if !moved {
-                return;
-            }
-            self.asm_solve_once(None);
+            self.scene_dirty = true;
         }
     }
 
-    /// A Transitional link: the driven relationship's value that puts its component on the
-    /// cam. The component is the side of the relationship that is not grounded; it travels
-    /// along the relationship's axis, towards the cam.
-    fn transitional_value(&self, l: &MotionLink) -> Option<Real> {
-        let a = self.assembly()?;
-        let c = a.constraint(l.driven)?;
-        let cam = a.find(l.cam?)?;
-        let is_free = |id: u32| a.find(id).is_some_and(|o| !o.grounded);
-        let (follower, sign) =
-            if c.b.occurrence() != relation::ASSEMBLY && is_free(c.b.occurrence()) {
-                (c.b.occurrence(), 1.0)
-            } else if c.a.occurrence() != relation::ASSEMBLY && is_free(c.a.occurrence()) {
-                (c.a.occurrence(), -1.0)
-            } else {
-                return None;
-            };
-        let f = a.find(follower)?;
-        // The relationship's value runs along the first selection's direction.
-        let first = match c.a.occurrence() {
-            relation::ASSEMBLY => Transform3::identity(),
-            o => a.find(o)?.transform,
-        };
-        let geom = self.asm_local_geom(&c.a).ok()?;
-        let axis = (if c.kind.is_joint() {
-            geom.as_frame()
-        } else {
-            geom
-        })
-        .moved(&first)
-        .direction()
-        .try_normalize(1e-9)?;
-        let (mf, mc) = (self.asm_occ_mesh(f)?, self.asm_occ_mesh(cam)?);
-        let middle = |m: &crate::assembly::PickMesh, t: &Transform3| -> Option<Point3> {
-            let (lo, hi) = m.bbox?;
-            Some(t * Point3::from((lo.coords + hi.coords) / 2.0))
-        };
-        let towards = (middle(&mc, &cam.transform)? - middle(&mf, &f.transform)?).dot(&axis);
-        let d = if towards >= 0.0 { axis } else { -axis };
-        let travel = motion::travel_to_contact(&mf, &f.transform, &mc, &cam.transform, &d)?;
-        let now = self.relation_value(c)?;
-        Some(now + sign * travel * d.dot(&axis))
+    /// A Transitional link's value now (`assembly::motion_link::transitional_value` on the
+    /// components' pick meshes).
+    fn transitional_value(
+        &self,
+        a: &crate::document::AssemblyDocument,
+        l: &MotionLink,
+        local: &motion_link::Local,
+    ) -> Option<Real> {
+        let mesh = |o: &crate::document::Occurrence| self.asm_occ_mesh(o);
+        motion_link::transitional_value(a, local, &mesh, l)
     }
 
     /// Places of the occurrences now.
@@ -657,6 +588,7 @@ impl CadCraftApp {
             cam,
             suppressed: false,
             last: None,
+            spec: None,
         };
         self.edit_assembly("Motion Link", |a| a.motion.links.push(link));
         self.asm_solve(None);
@@ -694,6 +626,7 @@ impl CadCraftApp {
             cam: None,
             suppressed: false,
             last: Some(vx),
+            spec: None,
         };
         self.edit_assembly("Motion Link", |a| a.motion.links.push(link));
         self.asm_solve(None);
@@ -1386,4 +1319,104 @@ enum SetCmd {
     Active(bool),
     Add,
     Remove,
+}
+
+impl CadCraftApp {
+    /// The browser's Motion folder: one row per motion link; double click or Edit opens the
+    /// Constrain dialog's tab it was made in (or the Motion and Contact window).
+    pub(super) fn motion_links_tree(&mut self, ui: &mut egui::Ui) {
+        let Some(a) = self.assembly() else {
+            return;
+        };
+        if a.motion.links.is_empty() {
+            return;
+        }
+        let name = |id: u32| {
+            a.constraint(id)
+                .map_or_else(|| format!("#{id}"), |c| c.name.clone())
+        };
+        let occ = |id: u32| {
+            a.find(id)
+                .map_or_else(|| format!("#{id}"), |o| o.name.clone())
+        };
+        let rows: Vec<(u32, String, bool)> = a
+            .motion
+            .links
+            .iter()
+            .map(|l| {
+                let text = match l.kind {
+                    LinkKind::Transitional => format!(
+                        "Transitional: {} on {}",
+                        name(l.driven),
+                        l.cam.map_or_else(|| "?".into(), occ)
+                    ),
+                    LinkKind::Rotation => {
+                        format!("Rotation: {} : {}", name(l.driver), name(l.driven))
+                    }
+                    LinkKind::RotationTranslation => format!(
+                        "Rotation–Translation: {} : {}",
+                        name(l.driver),
+                        name(l.driven)
+                    ),
+                    LinkKind::Linear => {
+                        format!("Linear: {} : {}", name(l.driver), name(l.driven))
+                    }
+                };
+                (l.id, text, l.suppressed)
+            })
+            .collect();
+        let mut edit = None;
+        let mut toggle = None;
+        let mut remove = None;
+        super::asm_browser::fold(ui, "asm_motion_links", true, |ui| {
+            super::panels::tree_icon(ui, super::icons::Icon::Rotate);
+            ui.label("Motion");
+        })
+        .body(|ui| {
+            for (id, text, off) in rows {
+                ui.horizontal(|ui| {
+                    super::panels::tree_icon(ui, super::icons::Icon::Rotate);
+                    let t = if off {
+                        RichText::new(text).weak()
+                    } else {
+                        RichText::new(text)
+                    };
+                    let r = ui.add(egui::Label::new(t).sense(egui::Sense::click()));
+                    if r.double_clicked() {
+                        edit = Some(id);
+                    }
+                    r.context_menu(|ui| {
+                        if ui.button("Edit").clicked() {
+                            edit = Some(id);
+                            ui.close();
+                        }
+                        if ui
+                            .button(if off { "Unsuppress" } else { "Suppress" })
+                            .clicked()
+                        {
+                            toggle = Some((id, !off));
+                            ui.close();
+                        }
+                        if ui.button("Delete").clicked() {
+                            remove = Some(id);
+                            ui.close();
+                        }
+                    });
+                });
+            }
+        });
+        if let Some(id) = edit {
+            self.edit_motion_link(id);
+        }
+        if let Some((id, off)) = toggle {
+            self.edit_assembly("Motion Link", |a| {
+                if let Some(l) = a.motion.links.iter_mut().find(|l| l.id == id) {
+                    l.suppressed = off;
+                }
+            });
+        }
+        if let Some(id) = remove {
+            self.edit_assembly("Motion Link", |a| a.motion.links.retain(|l| l.id != id));
+        }
+    }
 }

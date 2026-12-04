@@ -236,6 +236,7 @@ pub fn gear_link(
         cam: None,
         suppressed: false,
         last: None,
+        spec: None,
     });
     Ok(id)
 }

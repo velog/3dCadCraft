@@ -7,7 +7,7 @@
 //! The second origin faces the first (z axes opposed) unless flipped; its
 //! x axis follows the first one's where the kind locks the turn.
 
-use super::relation::{Constraint, ConstraintKind, Geom};
+use super::relation::{Constraint, ConstraintKind, FaceSnap, Geom, GeomRef};
 use crate::kernel::{Point3, Real, Vector3};
 
 /// A joint origin in part or assembly coordinates.
@@ -49,6 +49,32 @@ pub fn frame_of(g: &Geom) -> Frame {
         p,
         z,
         x: square_x(z),
+    }
+}
+
+/// Inventor's **Automatic** joint type, from the two origins picked: a round edge's centre
+/// or a circle makes a Rotational joint, a cylinder a Cylindrical one, a sphere a Ball,
+/// anything else Rigid (a Slider is never inferred). The first rule either pick meets wins,
+/// in that order.
+pub fn automatic(picks: [(&GeomRef, Option<&Geom>); 2]) -> ConstraintKind {
+    let round = |(r, g): &(&GeomRef, Option<&Geom>)| {
+        matches!(
+            r,
+            GeomRef::FacePoint {
+                at: FaceSnap::CircleCenter { .. },
+                ..
+            }
+        ) || matches!(g, Some(Geom::Circle { .. }))
+    };
+    let is = |f: fn(&Geom) -> bool| picks.iter().any(|(_, g)| g.is_some_and(f));
+    if picks.iter().any(round) {
+        ConstraintKind::Rotational
+    } else if is(|g| matches!(g, Geom::Cylinder { .. })) {
+        ConstraintKind::Cylindrical
+    } else if is(|g| matches!(g, Geom::Sphere { .. })) {
+        ConstraintKind::Ball
+    } else {
+        ConstraintKind::Rigid
     }
 }
 
@@ -202,6 +228,59 @@ mod tests {
             plane: None,
         });
         a
+    }
+
+    #[test]
+    fn automatic_takes_the_type_from_the_picks() {
+        use crate::part::EdgeRef;
+        let face = GeomRef::Face {
+            occurrence: 1,
+            sub: Vec::new(),
+            name: "F".into(),
+            hint: [0.0; 3],
+        };
+        let rim = GeomRef::FacePoint {
+            occurrence: 2,
+            sub: Vec::new(),
+            face: "F".into(),
+            hint: [0.0; 3],
+            at: FaceSnap::CircleCenter {
+                edge: EdgeRef {
+                    faces: ["A".into(), "B".into()],
+                    hint: [0.0; 3],
+                },
+            },
+        };
+        let plane = Geom::Plane {
+            p: Point3::origin(),
+            n: Vector3::z(),
+        };
+        let cyl = Geom::Cylinder {
+            p: Point3::origin(),
+            d: Vector3::z(),
+            r: 4.0,
+        };
+        let ball = Geom::Sphere {
+            c: Point3::origin(),
+            r: 4.0,
+        };
+        let frame = plane.as_frame();
+        assert_eq!(
+            automatic([(&face, Some(&plane)), (&rim, Some(&frame))]),
+            ConstraintKind::Rotational
+        );
+        assert_eq!(
+            automatic([(&face, Some(&cyl)), (&face, Some(&plane))]),
+            ConstraintKind::Cylindrical
+        );
+        assert_eq!(
+            automatic([(&face, Some(&plane)), (&face, Some(&ball))]),
+            ConstraintKind::Ball
+        );
+        assert_eq!(
+            automatic([(&face, Some(&plane)), (&face, None)]),
+            ConstraintKind::Rigid
+        );
     }
 
     #[test]

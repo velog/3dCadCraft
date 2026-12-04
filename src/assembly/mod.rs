@@ -30,6 +30,7 @@ pub mod looks;
 pub mod make;
 pub mod mechanisms;
 pub mod motion;
+pub mod motion_link;
 pub mod pattern;
 pub mod physical;
 pub mod recognize;

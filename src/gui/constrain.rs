@@ -14,15 +14,51 @@ use eframe::egui::{self, Color32, Pos2, Rect, RichText, Stroke};
 
 use super::CadCraftApp;
 use super::valuefield::ExprValue;
+use crate::assembly::motion::LinkKind;
 use crate::assembly::relation::{self, Constraint, ConstraintKind, Geom, GeomRef};
 use crate::assembly::{self as asm, Solved};
 use crate::document::{AssemblyDocument, DocRef, DocumentData};
 use crate::kernel::{Point3, Real, Transform3};
 use crate::part::EdgeRef;
 
+mod tabs;
+use tabs::cons_tabs;
+
 /// The straight and circular edges of a part (part coordinates), for
 /// picking them in an assembly.
 pub(super) type EdgeList = Vec<(EdgeRef, Vec<Point3>)>;
+
+/// The tabs of Place Constraint (Inventor's Assembly, Motion, Transitional, Constraint Set).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum ConsTab {
+    /// Mate, Angle, Tangent, Insert, Symmetry.
+    #[default]
+    Assembly,
+    /// Rotation, Rotation–Translation (a motion link from picks).
+    Motion,
+    /// A follower keeps touching a cam.
+    Transitional,
+    /// Two UCS made one.
+    Set,
+}
+
+impl ConsTab {
+    const ALL: [ConsTab; 4] = [
+        ConsTab::Assembly,
+        ConsTab::Motion,
+        ConsTab::Transitional,
+        ConsTab::Set,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            ConsTab::Assembly => "Assembly",
+            ConsTab::Motion => "Motion",
+            ConsTab::Transitional => "Transitional",
+            ConsTab::Set => "Constraint Set",
+        }
+    }
+}
 
 /// The open Constrain command.
 #[derive(Clone, Debug)]
@@ -54,6 +90,20 @@ pub(super) struct ConstrainDraft {
     /// Assemble: the first selection's component moves to the second selection,
     /// and the kind follows from what was picked.
     assemble: bool,
+    /// The dialog's tab.
+    tab: ConsTab,
+    /// Motion: Rotation or Rotation–Translation.
+    motion: LinkKind,
+    /// Motion: the Ratio (Rotation) or the Distance per turn, mm (Rotation–Translation).
+    ratio: Real,
+    /// The user typed the ratio (the picks no longer set it).
+    ratio_typed: bool,
+    /// Motion: Reverse.
+    reverse: bool,
+    /// Edit of a motion link (Motion / Transitional tab).
+    link_edit: Option<u32>,
+    /// Joint type Automatic: the type follows the picks (`joint::automatic`).
+    auto: bool,
 }
 
 impl ConstrainDraft {
@@ -76,6 +126,13 @@ impl ConstrainDraft {
             resting: false,
             plane: None,
             assemble: false,
+            tab: ConsTab::Assembly,
+            motion: LinkKind::Rotation,
+            ratio: 1.0,
+            ratio_typed: false,
+            reverse: false,
+            link_edit: None,
+            auto: false,
         }
     }
 
@@ -89,11 +146,17 @@ impl ConstrainDraft {
     fn joint() -> Self {
         Self {
             kind: ConstraintKind::Rotational,
+            // Inventor's default joint type.
+            auto: true,
             ..Self::new()
         }
     }
 
     fn constraint(&self) -> Option<Constraint> {
+        // The other tabs make links and sets, never a relationship of the picks.
+        if self.tab != ConsTab::Assembly {
+            return None;
+        }
         if self.kind == ConstraintKind::Symmetry && self.plane.is_none() {
             return None;
         }
@@ -123,6 +186,12 @@ impl ConstrainDraft {
     fn command(&self) -> &'static str {
         if self.assemble {
             return "Assemble";
+        }
+        match self.tab {
+            ConsTab::Motion => return "Motion",
+            ConsTab::Transitional => return "Transitional",
+            ConsTab::Set => return "Constraint Set",
+            ConsTab::Assembly => {}
         }
         match self.kind {
             ConstraintKind::Mate | ConstraintKind::Flush => "Mate",
@@ -597,6 +666,10 @@ impl CadCraftApp {
         let Some(d) = self.cons.draft.clone() else {
             return;
         };
+        if d.tab != ConsTab::Assembly && !d.assemble && !d.kind.is_joint() {
+            self.commit_link(&d, close);
+            return;
+        }
         let Some(c) = d.constraint() else {
             self.file_status = Some(Err(format!("{}: pick both selections first", d.command())));
             return;
@@ -999,6 +1072,10 @@ impl CadCraftApp {
         let Some(d) = self.cons.draft.as_mut() else {
             return;
         };
+        if d.tab != ConsTab::Assembly && !d.assemble && !d.kind.is_joint() {
+            self.link_pick(g, geom);
+            return;
+        }
         // Assemble: the first selection says which types there are.
         if d.assemble
             && d.active == 0
@@ -1839,7 +1916,13 @@ impl CadCraftApp {
         } else if d.kind.is_joint() {
             self.joint_fields(ui, &mut d);
         } else {
-            self.constraint_fields(ui, &mut d);
+            cons_tabs(ui, &mut d);
+            match d.tab {
+                ConsTab::Assembly => self.constraint_fields(ui, &mut d),
+                ConsTab::Motion => self.motion_fields(ui, &mut d),
+                ConsTab::Transitional => self.transitional_fields(ui, &mut d),
+                ConsTab::Set => self.set_fields(ui, &mut d),
+            }
         }
         ui.add_space(4.0);
         ui.checkbox(&mut d.preview, "Show Preview");
@@ -1859,7 +1942,7 @@ impl CadCraftApp {
             }
         });
         if self.cons.draft.is_some() {
-            let repredict = !d.typed && !d.kind.is_joint();
+            let repredict = !d.typed && !d.kind.is_joint() && d.tab == ConsTab::Assembly;
             self.cons.draft = Some(d);
             if repredict {
                 self.constrain_predict();
@@ -1873,10 +1956,40 @@ impl CadCraftApp {
     /// The joint's part of the panel: type, the two origins, Flip, the
     /// value (held or free) and the limits.
     fn joint_fields(&mut self, ui: &mut egui::Ui, d: &mut ConstrainDraft) {
+        if d.auto {
+            let geom = |g: &Option<GeomRef>| g.as_ref().and_then(|r| self.asm_local_geom(r).ok());
+            let (ga, gb) = (geom(&d.a), geom(&d.b));
+            if let (Some(a), Some(b)) = (&d.a, &d.b) {
+                let k = crate::assembly::joint::automatic([(a, ga.as_ref()), (b, gb.as_ref())]);
+                if k != d.kind {
+                    d.kind = k;
+                    d.value = 0.0;
+                    d.locked = false;
+                }
+            }
+        }
         ui.label("Type");
+        let shown = if d.auto {
+            if d.a.is_some() && d.b.is_some() {
+                format!("Automatic ({})", d.kind.label())
+            } else {
+                "Automatic".to_owned()
+            }
+        } else {
+            d.kind.label().to_owned()
+        };
         egui::ComboBox::from_id_salt("joint_type")
-            .selected_text(d.kind.label())
+            .selected_text(shown)
             .show_ui(ui, |ui| {
+                if ui
+                    .selectable_label(d.auto, "Automatic")
+                    .on_hover_text(
+                        "From the origins: a round edge's centre Rotational, a cylinder Cylindrical, a sphere Ball, else Rigid",
+                    )
+                    .clicked()
+                {
+                    d.auto = true;
+                }
                 for k in [
                     ConstraintKind::Rigid,
                     ConstraintKind::Rotational,
@@ -1885,7 +1998,8 @@ impl CadCraftApp {
                     ConstraintKind::Planar,
                     ConstraintKind::Ball,
                 ] {
-                    if ui.selectable_label(d.kind == k, k.label()).clicked() {
+                    if ui.selectable_label(!d.auto && d.kind == k, k.label()).clicked() {
+                        d.auto = false;
                         d.kind = k;
                         d.value = 0.0;
                         d.locked = false;
