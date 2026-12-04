@@ -1083,9 +1083,12 @@ struct CadCraftApp {
     scene_dirty: bool,
     /// The overlay over the model must be built again ([`Self::build_overlay`]).
     overlay_dirty: bool,
-    /// Regions of the edited sketch, keyed by the sketch's serialised form
-    /// (recomputed only when the sketch changes).
-    regions_cache: std::cell::RefCell<Option<(String, Vec<crate::sketch::Region>)>>,
+    /// Regions of the last few sketches asked about, keyed by a hash of the
+    /// sketch's serialised form (recomputed only when a sketch changes). A
+    /// command that reads two sketches a frame (Face's hover over every
+    /// visible sketch, its picks in another) thrashed a single entry: a
+    /// sheet metal Face over two circles took ~300 ms a frame.
+    regions_cache: std::cell::RefCell<Vec<(u64, Vec<crate::sketch::Region>)>>,
     /// The open sketch's open ends and no-profile flag (`sketch_doctor::open_info`).
     open_info_cache: std::cell::RefCell<Option<(String, sketch_doctor::OpenInfo)>>,
     dragging: Option<PointId>,
@@ -4510,16 +4513,23 @@ impl CadCraftApp {
 
     /// The closed regions of `sketch`, cached until the sketch changes.
     fn sketch_regions(&self, sketch: &crate::sketch::Sketch) -> Vec<crate::sketch::Region> {
-        let key = serde_json::to_string(sketch).unwrap_or_default();
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        serde_json::to_string(sketch).unwrap_or_default().hash(&mut h);
+        let key = h.finish();
         let mut cache = self.regions_cache.borrow_mut();
-        match &*cache {
-            Some((k, r)) if *k == key => r.clone(),
-            _ => {
-                let r = sketch.regions();
-                *cache = Some((key, r.clone()));
-                r
-            }
+        if let Some(k) = cache.iter().position(|(k, _)| *k == key) {
+            let hit = cache.remove(k);
+            let r = hit.1.clone();
+            cache.push(hit);
+            return r;
         }
+        let r = sketch.regions();
+        if cache.len() >= 8 {
+            cache.remove(0);
+        }
+        cache.push((key, r.clone()));
+        r
     }
 
     /// Re-solves the sketch in edit mode and stores its report.
