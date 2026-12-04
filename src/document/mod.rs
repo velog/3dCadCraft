@@ -282,6 +282,12 @@ pub struct Occurrence {
         skip_serializing_if = "iprops::SectionParticipation::is_default"
     )]
     pub section: iprops::SectionParticipation,
+    /// Parts or subassemblies inside this occurrence's subassembly that this
+    /// assembly hides (Inventor's view of a part inside from the top): each
+    /// a path of occurrence ids from the subassembly down. Kept here only,
+    /// never in the subassembly (its other placements show them).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_inside: Vec<Vec<u32>>,
 }
 
 /// Where one component of a flexible subassembly stands inside an
@@ -379,6 +385,7 @@ impl Occurrence {
             flexible: false,
             flex: Vec::new(),
             section: Default::default(),
+            hidden_inside: Vec::new(),
         }
     }
 

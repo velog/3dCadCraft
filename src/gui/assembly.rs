@@ -1972,6 +1972,7 @@ impl CadCraftApp {
             Action::AsmUpdate => self.update_assembly(),
             Action::AsmJoint => self.start_joint(),
             Action::AsmBom => self.open_bom(),
+            Action::AsmRecognize => self.open_recognize(),
             Action::AsmGround => {
                 let ids = self.asm.sel.clone();
                 if ids.is_empty() {
@@ -2846,6 +2847,7 @@ impl CadCraftApp {
         self.constrain_view(&painter, rect, pointer.filter(|_| on_view), constrain_click);
         self.dof_glyphs(&painter, rect);
         self.relation_glyphs(&painter, rect, pointer.filter(|_| on_view));
+        self.asm_recognize_view(&painter, rect);
         self.relation_value_box(ui.ctx());
         if measuring || !self.measure.open {
             self.asm_measure_view(&painter, rect, pointer.filter(|_| on_view), measure_click);
@@ -3476,6 +3478,12 @@ impl CadCraftApp {
         }
         if !ids.is_empty() && ui.button("Replace from Library...").clicked() {
             self.replace_from_library_start(ids);
+            ui.close();
+        }
+        // Rule 17: the selected components are its input.
+        if !ids.is_empty() && ui.button("Recognize Relationships...").clicked() {
+            self.asm.sel = ids.to_vec();
+            self.open_recognize();
             ui.close();
         }
         ui.separator();

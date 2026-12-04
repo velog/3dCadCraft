@@ -622,6 +622,8 @@ pub enum Icon {
     Substitutes,
     /// Assemble (a face moving onto another).
     AsmAssemble,
+    /// Recognize Relationships (two blocks, a found link between them).
+    RecognizeRelations,
     /// Create Assembly Family (a table of assemblies).
     CreateAssemblyFamily,
     /// Bolted Connection (a bolt through two plates).
@@ -3812,6 +3814,13 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, k: &Palette) {
             p.line(&[(7.0, 7.0), (9.5, 7.0)], hot);
             p.head((10.5, 7.0), (1.0, 0.0), hot);
             p.block([10.0, 9.0, 4.5, 4.0, 1.5], acc, soft);
+        }
+        RecognizeRelations => {
+            p.block([1.0, 9.0, 6.0, 5.0, 1.5], ink, tint(ink, 40));
+            p.block([8.5, 2.5, 5.5, 4.5, 1.5], ink, tint(ink, 40));
+            p.line(&[(5.0, 8.5), (10.0, 7.5)], hot);
+            p.circle(5.0, 8.5, 1.2, acc);
+            p.circle(10.0, 7.5, 1.2, acc);
         }
         AsmAssemble => {
             p.block([1.0, 10.0, 7.0, 4.0, 2.0], ink, tint(ink, 40));

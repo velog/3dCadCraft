@@ -1753,6 +1753,8 @@ pub struct StepBody {
     pub path: Vec<String>,
     /// Surface colour from the file (RGB 0..1).
     pub color: Option<[f32; 3]>,
+    /// Faces of a colour of their own in the file: face index (as `solid`'s names) and colour.
+    pub face_colors: Vec<(usize, [f32; 3])>,
     /// A closed solid (false: a surface body).
     pub closed: bool,
     /// The file's solid entity (instances of one product share it).
@@ -1837,6 +1839,11 @@ pub fn step_bodies(text: &str, prefix: &str) -> Result<StepRead, String> {
             },
             path: b.path.clone(),
             color: b.color,
+            face_colors: b
+                .body
+                .paint()
+                .map(|p| p.faces.iter().map(|f| (f.face, f.color)).collect())
+                .unwrap_or_default(),
             closed: b.closed,
             item: b.source_item,
         });

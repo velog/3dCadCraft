@@ -97,6 +97,8 @@ pub enum Action {
     AsmJoint,
     /// Assemble › Bill of Materials.
     AsmBom,
+    /// Assemble › Recognize Relationships (spec 7.7c).
+    AsmRecognize,
     /// Drawing commands (Place Views, Annotate).
     Drawing(super::drawing::DrwCmd),
     /// 3D Model › Convert to Sheet Metal.
@@ -833,6 +835,7 @@ fn tab_panels(tab: Tab, st: &State) -> Vec<PanelDef> {
                     c("asm.joint").large(),
                     c("asm.constrain").large(),
                     c("asm.assemble"),
+                    c("asm.recognize"),
                     c("asm.show_rel"),
                     c("asm.show_sick"),
                     c("asm.hide_rel"),

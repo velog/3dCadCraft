@@ -832,6 +832,12 @@ impl CadCraftApp {
             return;
         };
         stack.push(doc.document);
+        // What the top assembly hides inside this occurrence (Inventor's view from the top).
+        let hidden_here: Vec<Vec<u32>> = self
+            .assembly()
+            .and_then(|t| t.find(top))
+            .map(|o| o.hidden_inside.clone())
+            .unwrap_or_default();
         if !a.constraints.is_empty() {
             fold(ui, ("asm_sub_rel", top, path.to_vec()), false, |ui| {
                 super::panels::tree_icon(ui, Icon::Coincident);
@@ -865,9 +871,13 @@ impl CadCraftApp {
                 sub: p.clone(),
             };
             let selected = self.asm.sub.contains(&me);
+            let hidden_from_top = hidden_here.contains(&p);
             let mut row = |ui: &mut egui::Ui, this: &mut Self| {
-                // Visibility inside a subassembly is the subassembly's own.
-                ui.add_enabled_ui(false, |ui| visibility_button(ui, o.visible));
+                // Visibility inside a subassembly is the subassembly's own, or the top's
+                // (a part the imported view hides from there).
+                ui.add_enabled_ui(false, |ui| {
+                    visibility_button(ui, o.visible && !hidden_from_top)
+                });
                 super::panels::tree_icon(ui, if inner { Icon::Assembly } else { Icon::Part });
                 if o.grounded {
                     super::panels::tree_icon(ui, Icon::Ground);
@@ -875,7 +885,7 @@ impl CadCraftApp {
                 // A component in a file of its own says so (one of this file does not).
                 let linked_file = o.component.library.is_some();
                 let mut text = RichText::new(o.name.clone());
-                if !o.shown() {
+                if !o.shown() || hidden_from_top {
                     text = text.weak();
                 }
                 let mut r = ui

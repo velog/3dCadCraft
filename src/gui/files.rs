@@ -83,6 +83,8 @@ const OPEN_EXTS: &[&str] = &[
     "stl",
     "obj",
     "3mf",
+    "ipt",
+    "iam",
 ];
 
 /// Files File → Open imports instead of opening (STEP, IGES, and meshes: STL, OBJ).

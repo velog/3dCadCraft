@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "mitcad-cfb"
+description = "Compound files (MS-CFB, versions 3 and 4): the container of .ipt, .iam, .rvt and .rfa files, with a writer for tests"
+version = "0.80.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.88"
+publish = false
+
+[lib]
+name = "mitcad_cfb"
+
+[dev-dependencies]
+# The time scale of a slower machine for the tests that check their own
+# speed (mitcad#2683).
+mitcad-test-time = { path = "../test-time" }

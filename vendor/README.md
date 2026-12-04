@@ -1,5 +1,20 @@
 # Vendored crates
 
+## MitCad `81a8af7` (`vendor/mitcad`, Inventor files)
+
+The `.ipt` / `.iam` readers of MitCad (https://github.com/mitcad/Mitcad, commit
+`81a8af7d8effa993b94afdfabe5cb87f3bb7dcb5`, 2026-12-03, MIT, `vendor/mitcad/LICENSE`): the folders
+`core/cfb`, `core/ipt`, `core/asm`, `core/dump`, `core/vec3`, `core/f3d-file`, `core/f3d-names`,
+`core/zip` and `core/test-time` (a dev-dependency of two of them) copied whole. Reached only
+through `part::inventor` (spec 7.7a §6a), behind the core's feature `inventor` (on by default).
+
+| File | Change | Why |
+|---|---|---|
+| each `Cargo.toml` | the fields inherited from MitCad's workspace (`version`, `edition`, `license`, `rust-version`, `publish`, `serde`, `serde_json`) spelled out with MitCad's values | `vendor` is outside our workspace's members, yet Cargo takes our root for the inheritance |
+
+Nothing else differs from the commit. To update: copy the folders again from a newer commit and
+spell out the inherited fields the same way.
+
 ## SolidCraft `2bddc67` (branch `kernel-update4`, not on main)
 
 The pin moved from `c7dcab1` to `2bddc670f` (2026-12-01). SolidCraft now carries solidcore as a

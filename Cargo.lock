@@ -572,6 +572,8 @@ dependencies = [
  "interprocess",
  "krilla",
  "log",
+ "mitcad-asm",
+ "mitcad-ipt",
  "nalgebra",
  "png",
  "serde",
@@ -1972,6 +1974,78 @@ checksum = "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
 dependencies = [
  "adler2",
  "simd-adler32",
+]
+
+[[package]]
+name = "mitcad-asm"
+version = "0.80.0"
+dependencies = [
+ "mitcad-vec3",
+]
+
+[[package]]
+name = "mitcad-cfb"
+version = "0.80.0"
+dependencies = [
+ "mitcad-test-time",
+]
+
+[[package]]
+name = "mitcad-dump"
+version = "0.80.0"
+dependencies = [
+ "mitcad-vec3",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mitcad-f3d-file"
+version = "0.80.0"
+dependencies = [
+ "mitcad-vec3",
+ "mitcad-zip",
+]
+
+[[package]]
+name = "mitcad-f3d-names"
+version = "0.80.0"
+dependencies = [
+ "mitcad-asm",
+ "mitcad-dump",
+]
+
+[[package]]
+name = "mitcad-ipt"
+version = "0.80.0"
+dependencies = [
+ "miniz_oxide 0.8.9",
+ "mitcad-asm",
+ "mitcad-cfb",
+ "mitcad-dump",
+ "mitcad-f3d-file",
+ "mitcad-f3d-names",
+ "mitcad-test-time",
+ "mitcad-vec3",
+ "ruzstd",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mitcad-test-time"
+version = "0.80.0"
+
+[[package]]
+name = "mitcad-vec3"
+version = "0.80.0"
+
+[[package]]
+name = "mitcad-zip"
+version = "0.80.0"
+dependencies = [
+ "miniz_oxide 0.8.9",
+ "ruzstd",
 ]
 
 [[package]]

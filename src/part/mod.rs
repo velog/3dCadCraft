@@ -48,6 +48,7 @@ pub mod freeform;
 pub mod history;
 pub mod hole;
 pub mod import;
+pub mod inventor;
 pub mod link;
 #[cfg(test)]
 mod link_tests;

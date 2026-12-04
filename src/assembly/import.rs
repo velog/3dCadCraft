@@ -33,6 +33,9 @@ pub struct AssemblyImport {
     pub occurrences: usize,
     /// The reader's warnings and the products left out.
     pub warnings: Vec<String>,
+    /// Every document made, with the name of the product it came from (what the file says of a
+    /// product beyond STEP, such as an Inventor file's properties, goes on by it).
+    pub documents: Vec<(DocumentId, String)>,
 }
 
 /// What an assembly made from a STEP file remembers of it (spec 7.7a 3a).
@@ -128,6 +131,7 @@ impl Builder<'_> {
             .project
             .add_document(doc_name, DocumentData::Part(part));
         self.out.parts += 1;
+        self.out.documents.push((id, name.to_owned()));
         Some(id)
     }
 
@@ -173,6 +177,7 @@ impl Builder<'_> {
         let id = self.project.add_document(name, DocumentData::Assembly(asm));
         self.assemblies.insert(key, id);
         self.out.assemblies += 1;
+        self.out.documents.push((id, n.name.clone()));
         Some(id)
     }
 
@@ -198,6 +203,8 @@ struct P21Index<'a> {
     entities: HashMap<u64, &'a str>,
     /// Representations listing each solid among their items.
     reps_of: HashMap<u64, Vec<u64>>,
+    /// The styled items (colours) of each item: a solid or a face.
+    styles_of: HashMap<u64, Vec<u64>>,
 }
 
 /// The `#id` references in one entity's text (strings skipped).
@@ -234,6 +241,7 @@ impl<'a> P21Index<'a> {
         let header = &text[..data];
         let mut entities = HashMap::new();
         let mut reps_of: HashMap<u64, Vec<u64>> = HashMap::new();
+        let mut styles_of: HashMap<u64, Vec<u64>> = HashMap::new();
         let body = &text[data + 5..];
         let b = body.as_bytes();
         let (mut start, mut quoted) = (None::<usize>, false);
@@ -257,6 +265,19 @@ impl<'a> P21Index<'a> {
                             reps_of.entry(r).or_default().push(id);
                         }
                     }
+                    // A styled item's item: its third parameter (the last reference of a
+                    // STYLED_ITEM, the one before the last of an OVER_RIDING_STYLED_ITEM).
+                    let r = refs(rest);
+                    let item = if rest.starts_with("STYLED_ITEM(") {
+                        r.last()
+                    } else if rest.starts_with("OVER_RIDING_STYLED_ITEM(") {
+                        r.len().checked_sub(2).and_then(|k| r.get(k))
+                    } else {
+                        None
+                    };
+                    if let Some(&item) = item {
+                        styles_of.entry(item).or_default().push(id);
+                    }
                     entities.insert(id, e);
                 }
                 _ => {}
@@ -266,6 +287,7 @@ impl<'a> P21Index<'a> {
             header,
             entities,
             reps_of,
+            styles_of,
         })
     }
 
@@ -330,16 +352,28 @@ impl<'a> P21Index<'a> {
             .filter_map(|&r| Some((r, self.only_items(r, solids)?)))
             .collect();
         let mut seen: std::collections::BTreeSet<u64> = std::collections::BTreeSet::new();
-        while let Some(id) = todo.pop() {
-            if !seen.insert(id) {
-                continue;
+        // Twice: the solids and what they reach, then the colours styling any of it (a styled
+        // item refers to its solid or face; nothing refers to it).
+        for pass in 0..2 {
+            if pass == 1 {
+                todo.extend(
+                    seen.iter()
+                        .filter_map(|id| self.styles_of.get(id))
+                        .flatten()
+                        .copied(),
+                );
             }
-            let e = own
-                .get(&id)
-                .map(String::as_str)
-                .or(self.entities.get(&id).copied())?;
-            let eq = e.find('=')?;
-            todo.extend(refs(&e[eq + 1..]).into_iter().filter(|r| !seen.contains(r)));
+            while let Some(id) = todo.pop() {
+                if !seen.insert(id) {
+                    continue;
+                }
+                let e = own
+                    .get(&id)
+                    .map(String::as_str)
+                    .or(self.entities.get(&id).copied())?;
+                let eq = e.find('=')?;
+                todo.extend(refs(&e[eq + 1..]).into_iter().filter(|r| !seen.contains(r)));
+            }
         }
         let mut out = String::with_capacity(seen.len() * 64);
         out += self.header.trim_end();

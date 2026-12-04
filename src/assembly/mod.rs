@@ -32,6 +32,7 @@ pub mod mechanisms;
 pub mod motion;
 pub mod pattern;
 pub mod physical;
+pub mod recognize;
 pub mod relation;
 pub mod replace;
 pub mod reps;

@@ -235,6 +235,29 @@ impl Library {
         self.materials.iter().find(|m| m.name == name)
     }
 
+    /// The material another program calls `name`: the same name (case and the spellings
+    /// Aluminum / Aluminium aside), else the only one whose name goes on from it with a grade
+    /// (`Aluminum 6061` → `Aluminium 6061-T6`). None when nothing or several match.
+    pub fn material_like(&self, name: &str) -> Option<&Material> {
+        let norm = |s: &str| s.trim().to_lowercase().replace("aluminum", "aluminium");
+        let want = norm(name);
+        if want.is_empty() {
+            return None;
+        }
+        if let Some(m) = self.materials.iter().find(|m| norm(&m.name) == want) {
+            return Some(m);
+        }
+        let mut more = self.materials.iter().filter(|m| {
+            norm(&m.name)
+                .strip_prefix(&want)
+                .is_some_and(|rest| rest.starts_with(['-', ' ', '(']))
+        });
+        match (more.next(), more.next()) {
+            (Some(m), None) => Some(m),
+            _ => None,
+        }
+    }
+
     /// An appearance by name.
     pub fn appearance(&self, name: &str) -> Option<&Appearance> {
         self.appearances.iter().find(|a| a.name == name)
@@ -410,6 +433,19 @@ mod tests {
 
     /// The built-in files parse without a single error, every material's
     /// appearance exists, and the requested materials are there.
+    #[test]
+    fn materials_of_other_programs_by_name() {
+        let lib = Library::builtin();
+        let like = |n: &str| lib.material_like(n).map(|m| m.name.as_str());
+        assert_eq!(like("Aluminum 6061"), Some("Aluminium 6061-T6"));
+        assert_eq!(like("aluminium 7075-t6"), Some("Aluminium 7075-T6"));
+        assert_eq!(like("ABS"), Some("ABS"));
+        // Several steels go on from "Steel": none is chosen.
+        assert_eq!(like("Steel"), None);
+        assert_eq!(like("Unobtainium"), None);
+        assert_eq!(like(""), None);
+    }
+
     #[test]
     fn builtin_library_is_complete() {
         let (mats, e1) = parse_materials(BUILTIN_MATERIALS);

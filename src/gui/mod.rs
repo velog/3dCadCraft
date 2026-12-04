@@ -145,6 +145,7 @@ mod plastic_diagram;
 mod presets;
 mod project;
 mod recognize;
+mod asm_recognize;
 mod renderer;
 mod reps;
 mod ribbon;
@@ -1201,6 +1202,8 @@ struct CadCraftApp {
     /// The Bill of Materials window (`bom.rs`) and the CSV waiting for its
     /// Export file name.
     bom: Option<bom::BomWin>,
+    /// The Recognize Relationships window (`asm_recognize.rs`).
+    asm_recognize: Option<asm_recognize::RecWin>,
     /// The Drive window (`drive.rs`).
     drive: Option<drive::DriveWin>,
     /// The Create New File window is open (`new_file.rs`).
@@ -1631,6 +1634,7 @@ impl CadCraftApp {
             thumbnail_source: Default::default(),
             iprops: None,
             bom: None,
+            asm_recognize: None,
             drive: None,
             new_file: false,
             home: home::HomeUi::default(),
@@ -4986,6 +4990,7 @@ impl CadCraftApp {
             | Action::AsmUpdate
             | Action::AsmJoint
             | Action::AsmBom
+            | Action::AsmRecognize
             | Action::AsmConstrain => self.asm_apply(action),
             Action::SmConvert
             | Action::SmDefaults
@@ -9493,6 +9498,7 @@ impl eframe::App for CadCraftApp {
         self.sm_defaults_window(&ctx);
         if self.is_assembly() {
             self.bom_window(&ctx);
+            self.asm_recognize_window(&ctx);
             self.drive_window(&ctx);
             self.motion_window(&ctx);
             self.reps_windows(&ctx);

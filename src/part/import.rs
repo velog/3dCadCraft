@@ -68,6 +68,8 @@ pub struct FileBody {
     pub label: String,
     /// Its colour in the file (sRGB 0–1).
     pub color: Option<[f32; 3]>,
+    /// Its faces of a colour of their own in the file: persistent face name and colour.
+    pub faces: Vec<(String, [f32; 3])>,
 }
 
 /// [`FileBody`]s of an import's last read, shared by the clones of the part (a regeneration of a
@@ -184,6 +186,9 @@ pub enum SourceKind {
     Iges,
     /// A mesh (`.stl`, `.obj`): embedded as OBJ text ([`mesh_text`]).
     Mesh,
+    /// An Inventor part or assembly (`.ipt`, `.iam`): its stored bodies and product tree restated
+    /// as STEP ([`super::inventor`]), then embedded.
+    Inventor,
 }
 
 impl SourceKind {
@@ -194,17 +199,32 @@ impl SourceKind {
             "step" | "stp" => Some(SourceKind::Step),
             "igs" | "iges" => Some(SourceKind::Iges),
             "stl" | "obj" | "3mf" => Some(SourceKind::Mesh),
+            "ipt" | "iam" => Some(SourceKind::Inventor),
             _ => None,
         }
     }
 }
 
 /// Every extension Import reads (lower case, without the dot).
-pub const SOURCE_EXTENSIONS: [&str; 7] = ["step", "stp", "igs", "iges", "stl", "obj", "3mf"];
+pub const SOURCE_EXTENSIONS: [&str; 9] = [
+    "step", "stp", "igs", "iges", "stl", "obj", "3mf", "ipt", "iam",
+];
 
 /// The text an Import of `path` embeds, from the file's `bytes`: STEP as it is, IGES restated as
-/// STEP (millimetres), a mesh as OBJ text with its coordinates times `scale` (its unit in mm).
+/// STEP (millimetres), a mesh as OBJ text with its coordinates times `scale` (its unit in mm), an
+/// Inventor file as STEP of its stored bodies (an assembly with its own files, read from disk).
 pub fn source_text(path: &std::path::Path, bytes: &[u8], scale: Real) -> Result<String, String> {
+    source_text_in(path, bytes, scale, None)
+}
+
+/// [`source_text`], an Inventor assembly's missing files also looked for in the folders of the
+/// design project `search` (spec 7.7a §6a).
+pub fn source_text_in(
+    path: &std::path::Path,
+    bytes: &[u8],
+    scale: Real,
+    search: super::inventor::Search,
+) -> Result<String, String> {
     match SourceKind::of(path).unwrap_or(SourceKind::Step) {
         SourceKind::Mesh => mesh_text(bytes, &path.display().to_string(), scale),
         // IGES and STEP are ASCII; stray bytes in comments or names must not stop them.
@@ -212,6 +232,13 @@ pub fn source_text(path: &std::path::Path, bytes: &[u8], scale: Real) -> Result<
             let (step, warnings) = exact::iges_to_step(&String::from_utf8_lossy(bytes))?;
             for w in warnings.iter().take(5) {
                 log::warn!("IGES {}: {w}", path.display());
+            }
+            Ok(step)
+        }
+        SourceKind::Inventor => {
+            let step = super::inventor::step_text(path, bytes, search)?;
+            for n in super::inventor::notes(&step).iter().take(5) {
+                log::warn!("Inventor {}: {n}", path.display());
             }
             Ok(step)
         }
@@ -530,10 +557,16 @@ impl ImportOp {
             if !(if b.closed { self.solids } else { self.surfaces }) {
                 continue;
             }
+            let names = b.solid.names();
             found.push(FileBody {
                 name: b.solid.name.clone().unwrap_or_default(),
                 label: b.label.trim().to_owned(),
                 color: b.color,
+                faces: b
+                    .face_colors
+                    .iter()
+                    .filter_map(|&(i, c)| Some((names.get(i)?.clone()?, c)))
+                    .collect(),
             });
             kept.push(self.renamed(b.solid));
         }
@@ -581,6 +614,7 @@ impl ImportOp {
                 name,
                 label: o.name,
                 color: None,
+                faces: Vec::new(),
             });
             kept.push(s);
         }
@@ -785,8 +819,9 @@ impl super::PartDocument {
         })
     }
 
-    /// The colours the file gives the bodies of import `id` as body appearances (document copies
-    /// named `Color RRGGBB`), where the body has none of its own yet; returns how many it set.
+    /// The colours the file gives the bodies of import `id` and their faces of their own colour as
+    /// body and face appearances (document copies named `Color RRGGBB`), where the body or face
+    /// has none of its own yet; returns how many it set.
     /// Called when the import is added: after that they are the user's to change.
     pub fn adopt_file_colors(&mut self, id: &str) -> usize {
         let found: Vec<FileBody> = self
@@ -802,6 +837,42 @@ impl super::PartDocument {
             })
             .unwrap_or_default();
         let mut n = 0;
+        let appearance = |looks: &mut super::appearance::Looks, c: [f32; 3]| {
+            let rgb = c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+            let name = format!("Color {:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]);
+            if !looks.appearances.iter().any(|a| a.name == name) {
+                looks.appearances.push(crate::materials::Appearance::custom(
+                    name.clone(),
+                    rgb,
+                    1.0,
+                ));
+            }
+            name
+        };
+        for fb in &found {
+            // Faces of their own colour (a face of the display body by its name, a point on it
+            // as the hint).
+            for (face, c) in &fb.faces {
+                if self.looks.faces.iter().any(|l| &l.face == face) {
+                    continue;
+                }
+                let Some(hint) = self
+                    .body
+                    .faces()
+                    .find(|(_, f)| f.name.as_deref() == Some(face.as_str()))
+                    .and_then(|(f, _)| super::appearance::face_hint(&self.body, f))
+                else {
+                    continue;
+                };
+                let name = appearance(&mut self.looks, *c);
+                self.looks.faces.push(super::appearance::FaceLook {
+                    face: face.clone(),
+                    hint,
+                    appearance: name,
+                });
+                n += 1;
+            }
+        }
         for fb in found {
             let Some(c) = fb.color else { continue };
             if self
@@ -812,13 +883,7 @@ impl super::PartDocument {
             {
                 continue;
             }
-            let rgb = c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
-            let name = format!("Color {:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]);
-            if !self.looks.appearances.iter().any(|a| a.name == name) {
-                self.looks
-                    .appearances
-                    .push(crate::materials::Appearance::custom(name.clone(), rgb, 1.0));
-            }
+            let name = appearance(&mut self.looks, c);
             self.looks.bodies.entry(fb.name).or_default().appearance = Some(name);
             n += 1;
         }
