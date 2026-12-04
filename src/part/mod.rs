@@ -1673,7 +1673,7 @@ impl PartDocument {
                     let mut all = solids.clone();
                     all.extend(sheets.iter().cloned());
                     all
-                }) {
+                }, &works) {
                     // Output Surface: new surface bodies, no operation.
                     Ok(added) if lo.output == Output::Surface => {
                         let mut next = solids.clone();

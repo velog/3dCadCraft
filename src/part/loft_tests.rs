@@ -498,3 +498,6 @@ fn refusals_and_edits() {
 
 #[path = "loft_guided_tests.rs"]
 mod guided;
+
+#[path = "loft_controls_tests.rs"]
+mod controls;

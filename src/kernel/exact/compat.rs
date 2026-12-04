@@ -71,8 +71,9 @@ pub mod sk {
         }
     }
 
-    /// A closed loop of sections: two lofts joined at their end sections.
-    pub fn loft_matched_ring(sections: &[(Plane, Loop2)]) -> Result<Body> {
+    /// A closed loop of sections: two lofts joined at their end sections, segments joined as by
+    /// `loft_matched_merged` (`merge` empty: none).
+    pub fn loft_matched_ring_merged(sections: &[(Plane, Loop2)], merge: &[bool]) -> Result<Body> {
         let n = sections.len();
         if n < 4 {
             return Err(KernelError::Invalid(
@@ -80,10 +81,10 @@ pub mod sk {
             ));
         }
         let half = n / 2;
-        let a = loft_matched(&sections[..=half])?;
+        let a = loft_matched_merged(&sections[..=half], merge)?;
         let mut rest: Vec<(Plane, Loop2)> = sections[half..].to_vec();
         rest.extend(sections.first().cloned());
-        let b = loft_matched(&rest)?;
+        let b = loft_matched_merged(&rest, merge)?;
         boolean(&a, &b, BoolOp::Union)?
             .ok_or_else(|| KernelError::Failed("closed loft: nothing joined".into()))
     }

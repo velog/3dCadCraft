@@ -517,6 +517,7 @@ fn direction(angle_deg: Real, weight: Real) -> LoftCondition {
         kind: ConditionKind::Direction,
         angle: angle_deg.to_radians(),
         weight,
+        plane: None,
     }
 }
 
@@ -625,14 +626,21 @@ fn condition_refusals() {
                 kind: ConditionKind::Smooth,
                 ..Default::default()
             }],
-            "Smooth (G2)",
+            "Smooth (G2) needs the section next to the body",
         ),
         (
             vec![LoftCondition {
                 kind: ConditionKind::Tangent,
                 ..Default::default()
             }],
-            "Tangent needs a face loop",
+            "Tangent needs the section next to the body",
+        ),
+        (
+            vec![LoftCondition {
+                kind: ConditionKind::TangentPoint,
+                ..Default::default()
+            }],
+            "is not a point",
         ),
         (
             vec![LoftCondition::default(), direction(60.0, 1.0)],
@@ -677,6 +685,7 @@ fn map_points_set_the_twist() {
                 d.automatic_mapping = false;
                 d.map_points = vec![MapPoint {
                     points: vec![[q, q, 0.0], end],
+                    ..Default::default()
                 }];
             })
             .unwrap();
@@ -701,6 +710,7 @@ fn map_point_refusals() {
         d.automatic_mapping = false;
         d.map_points = vec![MapPoint {
             points: vec![[10.0, 10.0, 0.0]],
+            ..Default::default()
         }];
     })
     .unwrap_err();
@@ -709,6 +719,7 @@ fn map_point_refusals() {
         d.automatic_mapping = false;
         d.map_points = vec![MapPoint {
             points: vec![[10.0, 10.0, 0.0], [30.0, 10.0, 30.0]],
+            ..Default::default()
         }];
     })
     .unwrap_err();

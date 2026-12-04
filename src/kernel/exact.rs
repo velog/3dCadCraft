@@ -885,6 +885,20 @@ pub struct ExactProfile {
 }
 
 impl ExactProfile {
+    /// Whether the region has holes.
+    pub fn has_holes(&self) -> bool {
+        !self.region.holes.is_empty()
+    }
+
+    /// Whether its outer loop is made of straight lines only.
+    pub fn all_lines(&self) -> bool {
+        self.region
+            .outer
+            .segs
+            .iter()
+            .all(|s| matches!(s, sg::Seg2::Line { .. }))
+    }
+
     /// A region already in the kernel's form; its segments are named `S1`,
     /// `S2`… (outer loop first, then holes).
     pub(crate) fn from_region(region: sg::Region2) -> Self {
@@ -2861,6 +2875,14 @@ fn offset_polygon(v: &[nalgebra::Point2<Real>], d: Real) -> Vec<nalgebra::Point2
 }
 
 /// A point on face `face` of `s` (see [`faces_named`]).
+/// The exact outward normal of the body's face nearest `p` at `p` (which should lie on it): from
+/// the face's own surface, not its mesh (tests measure tangency and curvature at an edge with it).
+pub fn face_normal_near(s: &ExactSolid, p: &Point3) -> Option<Vector3> {
+    let (_, f) = s.body.nearest_face(v3(p))?;
+    let n = s.body.face_normal_at(f, v3(p)).ok()??;
+    Some(Vector3::new(n.x, n.y, n.z))
+}
+
 pub fn face_point(s: &ExactSolid, face: usize) -> Option<Point3> {
     face_samples(s).ok()?.get(face).copied().flatten()
 }
@@ -6093,8 +6115,9 @@ pub use slot::{SLOT_PARTS, SlotOutline, slot_tool};
 
 mod loft;
 pub use loft::{
-    GuidedLoft, LoftEnd, LoftPlaced, StationOutline, loft_guided, loft_stations, profile_area,
-    profile_outline,
+    APEX_TIP, EdgeDir, GuidedLoft, LoftCenterLine, LoftEnd, LoftPlaced, StationOutline,
+    area_loft_areas, default_point_sets, loft_center_line, loft_guided, loft_stations,
+    outline_point, outline_position, profile_area, profile_outline, reach,
 };
 mod sheet;
 pub use sheet::{

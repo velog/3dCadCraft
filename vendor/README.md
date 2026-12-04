@@ -232,6 +232,7 @@ already does without its own matching).
 |---|---|---|
 | `build.rs` `loft_matched`, `matched_wires`; `lib.rs` export | a loft through sections whose segments the caller has already paired (same count, same start, all oriented alike): no re-splitting, no turning to a new start, side face `i` numbered `i` | our stations (rails, map points, a twist the automatic matching would undo) keep their pairing |
 | `build.rs` `loft_matched_ring`; `lib.rs` export | a closed loop of matched sections: two smooth halves (`smooth_loft_faces`) sharing their end wires, closed into one shell without caps | Closed Loop gives a valid ring (the old smooth loft + ruled closing span + Union was invalid) |
+| `build.rs` `loft_matched_merged`; `smlib_sweeps.rs` `loft_joined`, `loft_joins(.., extra)`; `lib.rs` export | [`loft_matched`] where the caller marks segments to join to the next one (one B-spline per run, so one side face; the kernel's own `loft_one_curve_runs` joins stay, as do its exceptions: a piece that goes in as its halves, a closed run turned back at its seam) | Loft Merge Tangent Faces (spec 5.2): a rounded rectangle lofts with one side face per run of tangent segments instead of one per segment; `kernel::exact::compat::sk::loft_matched_ring_merged` passes it to both halves of a ring |
 
 Kernel tests (`cargo test -p solidcraft-kernel --release` in a SolidCraft checkout with this
 `src/`): 476 pass; `issue_851_tests::arc_top_edge_sizes_never_panic` fails on Windows with the

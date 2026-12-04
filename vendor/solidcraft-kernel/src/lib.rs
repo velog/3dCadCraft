@@ -302,6 +302,7 @@ pub use bridge::sample_grid;
 pub use bridge::tangent_face_chain_of_faces;
 pub use bridge_edges::bridge_edges_tangent;
 pub use build::loft_matched;
+pub use build::loft_matched_merged;
 pub use build::loft_smooth;
 pub use surfaces::stitch_within_gap;
 pub use surfaces::tensor_sheet;

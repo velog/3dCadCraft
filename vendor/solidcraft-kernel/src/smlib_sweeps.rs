@@ -81,7 +81,7 @@ pub(crate) struct Draft {
 #[cfg(test)]
 pub(crate) use imp::loft_piece_by_piece;
 pub(crate) use imp::{
-    body_from_record, curve, curve_tolerance, cylinder, extrude, extrude_drafted_with_holes, face_section, loft, loft_curves, loft_many_rails,
+    body_from_record, curve, curve_tolerance, cylinder, extrude, extrude_drafted_with_holes, face_section, loft, loft_curves, loft_joined, loft_many_rails,
     loft_to_point, loft_to_point_with_rails, nearest_on_chain, path_curve, project_onto_face, rail_curves, railed_skin, revolve, screw,
     screw_holds_axis, screw_radial, skin_sections, sphere, sweep, sweep_controlled, torus,
 };
@@ -2665,9 +2665,15 @@ mod imp {
     /// What is SMLib's stays here: a piece that goes in as its halves ([`unfolded`]) joins
     /// nothing, and a closed run that in any section turns back on itself where it meets its own
     /// start is broken half-way round, as an extrusion's is ([`broken_at_seams`]).
-    fn loft_joins(sections: &[(Plane, Vec<Piece>)]) -> Result<Vec<bool>> {
+    ///
+    /// 3DCadCraft: `extra[i]` joins piece `i` to the one before it as well (Merge Tangent Faces:
+    /// the caller has found the pieces tangent in every section), with the same exceptions.
+    fn loft_joins(sections: &[(Plane, Vec<Piece>)], extra: &[bool]) -> Result<Vec<bool>> {
         let segs: Vec<Vec<Seg2>> = sections.iter().map(|(_, ps)| ps.iter().map(|x| x.seg).collect()).collect();
         let mut joins = solidcore_ops::sweep::loft_one_curve_runs(&segs);
+        for (joined, more) in joins.iter_mut().zip(extra).skip(1) {
+            *joined |= *more;
+        }
         if !joins.contains(&true) {
             return Ok(joins);
         }
@@ -2692,8 +2698,8 @@ mod imp {
     /// for the run. The sections' own knots for a run agree to the measure they were joined by;
     /// a skin through knots a breath apart would take both of each pair. A curve that is no
     /// such run is as [`curves`] makes it.
-    fn loft_section_curves(sections: &[(Plane, Vec<Piece>)]) -> Result<Vec<Vec<Curve>>> {
-        let joins = loft_joins(sections)?;
+    fn loft_section_curves(sections: &[(Plane, Vec<Piece>)], extra: &[bool]) -> Result<Vec<Vec<Curve>>> {
+        let joins = loft_joins(sections, extra)?;
         if !joins.contains(&true) {
             return sections.iter().map(|(pl, ps)| curves(pl, ps)).collect();
         }
@@ -2744,7 +2750,14 @@ mod imp {
     /// ([`loft_joins`]): the same wall, each piece still paired with its partner on its own
     /// parameter, without a jump of its first derivative where pieces of different speeds meet.
     pub(crate) fn loft(sections: &[(Plane, Vec<Piece>)], first: usize) -> Result<Body> {
-        let mut curves = loft_section_curves(sections)?;
+        loft_joined(sections, first, &[])
+    }
+
+    /// 3DCadCraft change (Merge Tangent Faces): [`loft`] with piece `i` of every section also
+    /// joined to the piece before it where `extra[i]` (the first entry ignored: a run never
+    /// wraps round past the first piece), so that the run gets one wall.
+    pub(crate) fn loft_joined(sections: &[(Plane, Vec<Piece>)], first: usize, extra: &[bool]) -> Result<Body> {
+        let mut curves = loft_section_curves(sections, extra)?;
         let degree = loft_degree(sections.len());
         // 3DCadCraft: a smooth loft pairing lines with arcs gives every curve of such a column
         // one rational quadratic span with the same middle weight (see `same_weights_across`).
@@ -2835,7 +2848,7 @@ mod imp {
     /// section by section: what another kernel lofts.
     #[cfg(feature = "backend-occt")]
     pub(crate) fn loft_curves_of(sections: &[(Plane, Vec<Piece>)]) -> Result<Vec<Vec<Curve>>> {
-        loft_section_curves(sections)
+        loft_section_curves(sections, &[])
     }
 
     /// `body`, another kernel's loft of [`loft_curves_of`], with the roles and history [`loft`]

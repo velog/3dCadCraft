@@ -18,6 +18,7 @@ use super::PartSketch;
 use super::exact::Fail;
 use super::extrude::{ProfileRef, kernel_profile};
 use super::params::FeatureParams;
+use super::placement::{PlaneRef, WorkGeom};
 use super::shell::FaceRef;
 use super::sweep::PathRef;
 use super::{Operation, Output};
@@ -77,16 +78,52 @@ pub enum ConditionKind {
 }
 
 /// A condition with its angle and weight.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LoftCondition {
     /// The kind.
     pub kind: ConditionKind,
     /// Angle to the section plane (radians, 0…π; π/2 perpendicular).
     #[serde(default = "right")]
     pub angle: Real,
-    /// How far the condition reaches (unitless).
+    /// How far the condition reaches (unitless; see
+    /// [`crate::kernel::exact::reach`]).
     #[serde(default = "one")]
     pub weight: Real,
+    /// Tangent to Plane (a point section): the plane the tip is tangent to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plane: Option<PlaneRef>,
+}
+
+impl ConditionKind {
+    /// Inventor's name of the condition.
+    pub fn label(self) -> &'static str {
+        match self {
+            ConditionKind::Free => "Free",
+            ConditionKind::Tangent => "Tangent",
+            ConditionKind::Direction => "Direction",
+            ConditionKind::Smooth => "Smooth (G2)",
+            ConditionKind::SharpPoint => "Sharp Point",
+            ConditionKind::TangentPoint => "Tangent",
+            ConditionKind::TangentToPlane => "Tangent to Plane",
+        }
+    }
+
+    /// Whether it uses the Angle field.
+    pub fn has_angle(self) -> bool {
+        self == ConditionKind::Direction
+    }
+
+    /// Whether it uses the Weight field.
+    pub fn has_weight(self) -> bool {
+        matches!(
+            self,
+            ConditionKind::Direction
+                | ConditionKind::Tangent
+                | ConditionKind::Smooth
+                | ConditionKind::TangentPoint
+                | ConditionKind::TangentToPlane
+        )
+    }
 }
 
 fn right() -> Real {
@@ -103,6 +140,7 @@ impl Default for LoftCondition {
             kind: ConditionKind::Free,
             angle: right(),
             weight: one(),
+            plane: None,
         }
     }
 }
@@ -137,11 +175,19 @@ pub struct PlacedSection {
     pub driving: bool,
 }
 
-/// A manual point mapping (Transition tab): one model point per section.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// A manual point mapping (Transition tab, a Point Set): one point per
+/// section.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct MapPoint {
-    /// A point on each section, in section order.
+    /// A point on each section, in section order (model space). Kept in
+    /// step with `positions` for files read by older builds.
     pub points: Vec<[Real; 3]>,
+    /// Where each point lies on its section's outline: 0…1 of the outer
+    /// loop's length from its first vertex (Inventor's Position). When set
+    /// (one per section) it wins over `points`, so the points follow edits
+    /// of the sections.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub positions: Vec<Real>,
 }
 
 /// A loft through sections.
@@ -174,6 +220,11 @@ pub struct LoftFeature {
     /// Conditions by section index (missing: Free).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub conditions: Vec<LoftCondition>,
+    /// Condition weights reach as [`kx::reach`] (saturating: a heavy weight bends further
+    /// without folding the loft back). `false` for a loft saved before it: weight × the
+    /// distance to the next section, so old files keep their shape.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub weight_reach: bool,
     /// Automatic Mapping (Transition tab).
     #[serde(default = "yes")]
     pub automatic_mapping: bool,
@@ -216,6 +267,7 @@ impl LoftFeature {
             closed_loop: false,
             merge_tangent_faces: false,
             conditions: Vec::new(),
+            weight_reach: true,
             automatic_mapping: true,
             map_points: Vec::new(),
             operation: Operation::NewSolid,
@@ -245,7 +297,7 @@ impl LoftFeature {
 
     /// The condition of section `k`.
     pub fn condition(&self, k: usize) -> LoftCondition {
-        self.conditions.get(k).copied().unwrap_or_default()
+        self.conditions.get(k).cloned().unwrap_or_default()
     }
 
     /// Whether manual point mapping is in use.
@@ -254,16 +306,30 @@ impl LoftFeature {
     }
 
     /// Whether it needs the guided builder (rails, a centre line, Area
-    /// Loft, conditions, point mapping or Closed Loop).
+    /// Loft, conditions, point mapping, Closed Loop, a rounded tip or a
+    /// pointed tip with more than one other section). Merge Tangent Faces
+    /// takes it too, but only where it can merge (see [`Self::build_in`]).
     pub fn guided(&self) -> bool {
+        let points = self
+            .sections
+            .iter()
+            .filter(|s| matches!(s, LoftSection::Point { .. }))
+            .count();
         (self.guide == LoftGuide::Rails && !self.rails.is_empty())
             || self.guide != LoftGuide::Rails
             || self.closed_loop
             || self.manual_mapping()
-            || self
-                .conditions
-                .iter()
-                .any(|c| matches!(c.kind, ConditionKind::Tangent | ConditionKind::Direction))
+            || (points > 0 && self.sections.len() > 2)
+            || self.conditions.iter().any(|c| {
+                matches!(
+                    c.kind,
+                    ConditionKind::Tangent
+                        | ConditionKind::Direction
+                        | ConditionKind::Smooth
+                        | ConditionKind::TangentPoint
+                        | ConditionKind::TangentToPlane
+                )
+            })
     }
 
     /// The loft's solid, before its operation. `bodies`: the part's bodies so far (solids and
@@ -274,6 +340,7 @@ impl LoftFeature {
         spaces: &[super::sketch3d::Sketch3d],
         body: &BRep,
         bodies: &[ExactSolid],
+        works: &WorkGeom,
     ) -> Result<Vec<ExactSolid>, Fail> {
         use Fail::User;
         if self
@@ -313,49 +380,75 @@ impl LoftFeature {
             if self.closed_loop {
                 return Err(User("a loft to a point cannot be a closed loop".into()));
             }
-            if self.guided() {
+            if (self.guide == LoftGuide::Rails && !self.rails.is_empty())
+                || self.guide != LoftGuide::Rails
+            {
                 return Err(User(
-                    "a loft to a point with rails, a centre line, conditions or point mapping \
-                     is not supported yet"
-                        .into(),
+                    "a loft to a point with rails or a centre line is not supported yet".into(),
                 ));
             }
-            if n != 2 || points.len() != 1 {
+            if self.manual_mapping() {
                 return Err(User(
-                    "a loft to a point with more than one other section is not supported yet"
-                        .into(),
+                    "point mapping on a loft to a point is not supported yet".into(),
                 ));
             }
+            if n == 2 && points.len() == 2 {
+                return Err(User("a loft needs a section between two points".into()));
+            }
+            if n - points.len() == 1 {
+                let k = (0..n).find(|k| !points.contains(k)).unwrap_or(0);
+                if self.condition(k).kind != ConditionKind::Free {
+                    return Err(User(format!(
+                        "section {} lies between the tip and nothing else: a condition there is \
+                         not supported yet",
+                        k + 1
+                    )));
+                }
+            }
+        }
+        if !points.is_empty() && !self.guided() {
+            // The kernel's own loft to a point takes straight sides only;
+            // curved sections go through the stations (a sharp tip).
             let (pk, sk) = if points[0] == 0 { (0, 1) } else { (1, 0) };
             let apex = self.point(sketches, pk).map_err(User)?;
             let (plane, prof) = self.profile(sketches, body, sk).map_err(User)?;
-            let s = kx::loft_to_point(&plane, &prof, apex, &self.id).map_err(kernel)?;
-            return Ok(vec![s]);
+            if prof.all_lines() {
+                let s = kx::loft_to_point(&plane, &prof, apex, &self.id).map_err(kernel)?;
+                return Ok(vec![s]);
+            }
+            let g = self
+                .guided_input(sketches, spaces, body, works, vec![(plane, &prof)])
+                .map_err(User)?;
+            return kx::loft_guided(&g, &self.id).map(|s| vec![s]).map_err(User);
         }
-        let secs = (0..n)
-            .map(|k| self.profile(sketches, body, k))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(User)?;
+        let secs = self.profiles(sketches, body).map_err(User)?;
         for (k, w) in secs.windows(2).enumerate() {
             let (a, b) = (&w[0].0, &w[1].0);
             let same = a.normal.cross(&b.normal).norm() < 1e-9
                 && (b.origin - a.origin).dot(&a.normal).abs() < 1e-6;
             if same {
+                let first = self.profile_index(k);
                 return Err(User(format!(
                     "sections {} and {} lie in the same plane",
-                    k + 1,
-                    k + 2
+                    first + 1,
+                    first + 2
                 )));
             }
         }
         if self.closed_loop && n < 3 {
             return Err(User("Closed Loop needs at least three sections".into()));
         }
+        // Merge Tangent Faces goes through the stations (our matched loft joins the tangent
+        // pieces); on sections with holes or a surface it is left out (the faces stay one per
+        // segment, as before the option had logic: files saved with it on still build).
+        let merge =
+            self.merge_tangent_faces && !surface && !secs.iter().any(|(_, p)| p.has_holes());
+        self.check_curved_contact(body, &secs).map_err(User)?;
         let refs: Vec<(Plane, &kx::ExactProfile)> =
             secs.iter().map(|(p, s)| (p.clone(), s)).collect();
-        if self.guided() {
+        if self.guided() || merge {
             let g = self
-                .guided_input(sketches, spaces, body, refs)
+                .guided_input(sketches, spaces, body, works, refs)
                 .map_err(User)?;
             return kx::loft_guided(&g, &self.id).map(|s| vec![s]).map_err(User);
         }
@@ -519,7 +612,9 @@ impl LoftFeature {
         Ok(r)
     }
 
-    /// Refuses conditions that do not fit their section or are not built yet.
+    /// Refuses conditions that do not fit their section (Inventor: Tangent
+    /// and Smooth next to a face or body, Direction on sketches, the point
+    /// conditions on point sections, conditions on the end sections only).
     fn check_conditions(&self) -> Result<(), String> {
         let n = self.sections.len();
         for (k, c) in self.conditions.iter().enumerate().take(n) {
@@ -538,43 +633,36 @@ impl LoftFeature {
                         k + 1
                     ));
                 }
-                ConditionKind::SharpPoint => {}
-                ConditionKind::TangentPoint | ConditionKind::TangentToPlane => {
-                    return Err(
-                        "a rounded point (Tangent / Tangent to Plane) is not supported yet: the \
-                         kernel lofts to a point with straight sides only"
-                            .into(),
-                    );
+                ConditionKind::SharpPoint | ConditionKind::TangentPoint => {}
+                ConditionKind::TangentToPlane => {
+                    if c.plane.is_none() {
+                        return Err("Tangent to Plane: select the plane (a planar face or a \
+                                    work plane)"
+                            .into());
+                    }
                 }
-                ConditionKind::Smooth => {
-                    return Err(
-                        "the Smooth (G2) condition is not supported yet (use Tangent)".into(),
-                    );
-                }
-                ConditionKind::Tangent | ConditionKind::Direction if point => {
+                ConditionKind::Tangent | ConditionKind::Direction | ConditionKind::Smooth
+                    if point =>
+                {
                     return Err(format!(
                         "section {} is a point: use a point condition",
                         k + 1
                     ));
                 }
-                ConditionKind::Tangent | ConditionKind::Direction if !end => {
+                ConditionKind::Tangent | ConditionKind::Direction | ConditionKind::Smooth
+                    if !end =>
+                {
                     return Err(format!(
                         "section {}: conditions apply to the first and the last section only",
                         k + 1
                     ));
                 }
-                ConditionKind::Tangent | ConditionKind::Direction if self.closed_loop => {
+                ConditionKind::Tangent | ConditionKind::Direction | ConditionKind::Smooth
+                    if self.closed_loop =>
+                {
                     return Err("a closed loop has no end sections to take conditions".into());
                 }
-                ConditionKind::Tangent => {
-                    if !matches!(sec, LoftSection::FaceLoop(_)) {
-                        return Err(format!(
-                            "Tangent needs a face loop (section {} is a sketch profile: use \
-                             Direction)",
-                            k + 1
-                        ));
-                    }
-                }
+                ConditionKind::Tangent | ConditionKind::Smooth => {}
                 ConditionKind::Direction => {
                     if matches!(sec, LoftSection::FaceLoop(_)) {
                         return Err(format!(
@@ -585,29 +673,88 @@ impl LoftFeature {
                     }
                 }
             }
-            if matches!(c.kind, ConditionKind::Tangent | ConditionKind::Direction)
-                && !(0.0..=std::f64::consts::PI).contains(&c.angle)
-            {
+            if c.kind.has_angle() && !(0.0..=std::f64::consts::PI).contains(&c.angle) {
                 return Err("the angle must be between 0 and 180 deg".into());
             }
-            if matches!(c.kind, ConditionKind::Tangent | ConditionKind::Direction)
-                && !(c.weight >= 0.0 && c.weight <= 50.0)
-            {
+            if c.kind.has_weight() && !(c.weight >= 0.0 && c.weight <= 50.0) {
                 return Err("the weight must be between 0 and 50".into());
             }
         }
         Ok(())
     }
 
-    /// The guided builder's input.
+    /// Refuses Join / Cut / Intersect of a loft whose section is the outline
+    /// of a face with curved neighbours (the top of a cylinder): the exact
+    /// Boolean along that shared curved edge took 2–4 minutes or failed
+    /// (measured: a Ø20 cylinder, 118 s then "no result"; with Smooth 229 s).
+    fn check_curved_contact(
+        &self,
+        body: &BRep,
+        secs: &[(Plane, kx::ExactProfile)],
+    ) -> Result<(), String> {
+        if self.operation == Operation::NewSolid {
+            return Ok(());
+        }
+        for (j, (plane, prof)) in secs.iter().enumerate() {
+            let k = self.profile_index(j);
+            let face = match self.sections.get(k) {
+                Some(LoftSection::FaceLoop(f)) => Some(f.clone()),
+                Some(LoftSection::Profile { .. }) => face_under(body, plane, prof),
+                _ => None,
+            };
+            let Some(f) = face else { continue };
+            let Some(id) = super::shell::face_near(body, &f.face, Point3::from(f.hint)) else {
+                continue;
+            };
+            let curved = body.face(id).is_some_and(|x| {
+                x.outer.coedges.iter().any(|ce| {
+                    body.edge_faces(ce.edge)
+                        .into_iter()
+                        .any(|g| g != id && body.face_plane(g).is_none())
+                })
+            });
+            if curved {
+                return Err(format!(
+                    "section {} lies on a face next to curved faces: joining or cutting a loft \
+                     along that curved edge is not supported yet (the exact Boolean does not \
+                     finish); use New Solid",
+                    k + 1
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The index in `sections` of the `j`-th section that is not a point.
+    fn profile_index(&self, j: usize) -> usize {
+        (0..self.sections.len())
+            .filter(|&k| !matches!(self.sections[k], LoftSection::Point { .. }))
+            .nth(j)
+            .unwrap_or(j)
+    }
+
+    /// Every section but the points: planes and profiles, in order.
+    fn profiles(
+        &self,
+        sketches: &[PartSketch],
+        body: &BRep,
+    ) -> Result<Vec<(Plane, kx::ExactProfile)>, String> {
+        (0..self.sections.len())
+            .filter(|&k| !matches!(self.sections[k], LoftSection::Point { .. }))
+            .map(|k| self.profile(sketches, body, k))
+            .collect()
+    }
+
+    /// The guided builder's input (`sections`: [`Self::profiles`]).
     fn guided_input<'a>(
         &self,
         sketches: &[PartSketch],
         spaces: &[super::sketch3d::Sketch3d],
         body: &BRep,
+        works: &WorkGeom,
         sections: Vec<(Plane, &'a kx::ExactProfile)>,
     ) -> Result<kx::GuidedLoft<'a>, String> {
-        let n = sections.len();
+        let n = self.sections.len();
         let near = sections
             .first()
             .map(|s| s.0.origin)
@@ -654,26 +801,81 @@ impl LoftFeature {
         });
         let end = |k: usize| -> Result<kx::LoftEnd, String> {
             let c = self.condition(k);
+            let sec = self.sections.get(k);
+            if matches!(sec, Some(LoftSection::Point { .. })) {
+                let point = self.point(sketches, k)?;
+                return Ok(match c.kind {
+                    ConditionKind::TangentPoint => kx::LoftEnd::Apex {
+                        point,
+                        round: true,
+                        weight: c.weight,
+                        plane: None,
+                    },
+                    ConditionKind::TangentToPlane => {
+                        let r = c
+                            .plane
+                            .as_ref()
+                            .ok_or("Tangent to Plane: select the plane")?;
+                        let pl = super::placement::plane_of(r, body, works)
+                            .map_err(|e| format!("Tangent to Plane: {e}"))?;
+                        kx::LoftEnd::Apex {
+                            point,
+                            round: true,
+                            weight: c.weight,
+                            plane: Some(pl.normal.into_inner()),
+                        }
+                    }
+                    _ => kx::LoftEnd::Apex {
+                        point,
+                        round: false,
+                        weight: c.weight,
+                        plane: None,
+                    },
+                });
+            }
             Ok(match c.kind {
                 ConditionKind::Direction => kx::LoftEnd::Direction {
                     angle: c.angle,
                     weight: c.weight,
                 },
-                ConditionKind::Tangent => match self.sections.get(k) {
-                    Some(LoftSection::FaceLoop(f)) => kx::LoftEnd::Tangent {
-                        dirs: tangent_dirs(body, f)?,
-                        weight: c.weight,
+                ConditionKind::Tangent | ConditionKind::Smooth => kx::LoftEnd::Tangent {
+                    dirs: match sec {
+                        Some(LoftSection::FaceLoop(f)) => tangent_dirs(body, f)?,
+                        Some(LoftSection::Profile { .. }) => {
+                            let (plane, prof) = self.profile(sketches, body, k)?;
+                            let f = face_under(body, &plane, &prof).ok_or_else(|| {
+                                format!(
+                                    "{} needs the section next to the body: section {} is a \
+                                     sketch profile that does not lie on the outline of a face",
+                                    c.kind.label(),
+                                    k + 1
+                                )
+                            })?;
+                            tangent_dirs(body, &f)?
+                        }
+                        _ => return Err("the section no longer exists".into()),
                     },
-                    _ => return Err("Tangent needs a face loop".into()),
+                    weight: c.weight,
+                    smooth: c.kind == ConditionKind::Smooth,
                 },
                 _ => kx::LoftEnd::Free,
             })
         };
         let map = if self.manual_mapping() {
-            self.map_points
-                .iter()
-                .map(|m| m.points.iter().map(|p| Point3::from(*p)).collect())
-                .collect()
+            (0..self.map_points.len())
+                .map(|m| {
+                    (0..sections.len())
+                        .map(|k| self.map_point(sketches, body, m, k))
+                        .collect::<Option<Vec<_>>>()
+                        .ok_or_else(|| {
+                            format!(
+                                "point set {} needs one point on each of the {} sections",
+                                m + 1,
+                                sections.len()
+                            )
+                        })
+                })
+                .collect::<Result<Vec<_>, _>>()?
         } else {
             Vec::new()
         };
@@ -686,7 +888,25 @@ impl LoftFeature {
             end: end(n - 1)?,
             map,
             closed: self.closed_loop,
+            merge_tangent: self.merge_tangent_faces,
+            weight_reach: self.weight_reach,
         })
+    }
+
+    /// Runs `f` on the guided builder's input (previews, Section
+    /// Dimensions, default point sets).
+    fn with_guided<T>(
+        &self,
+        sketches: &[PartSketch],
+        body: &BRep,
+        works: &WorkGeom,
+        f: impl FnOnce(&kx::GuidedLoft) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let secs = self.profiles(sketches, body)?;
+        let refs: Vec<(Plane, &kx::ExactProfile)> =
+            secs.iter().map(|(p, s)| (p.clone(), s)).collect();
+        let g = self.guided_input(sketches, &[], body, works, refs)?;
+        f(&g)
     }
 
     /// The guided loft's stations (outlines in model space), for previews.
@@ -694,14 +914,100 @@ impl LoftFeature {
         &self,
         sketches: &[PartSketch],
         body: &BRep,
+        works: &WorkGeom,
     ) -> Result<Vec<Vec<Point3>>, String> {
-        let secs = (0..self.sections.len())
-            .map(|k| self.profile(sketches, body, k))
-            .collect::<Result<Vec<_>, _>>()?;
-        let refs: Vec<(Plane, &kx::ExactProfile)> =
-            secs.iter().map(|(p, s)| (p.clone(), s)).collect();
-        let g = self.guided_input(sketches, &[], body, refs)?;
-        kx::loft_stations(&g)
+        self.with_guided(sketches, body, works, kx::loft_stations)
+    }
+
+    /// The centre line as the loft runs along it (Center Line, Area Loft).
+    pub fn center_line_info(
+        &self,
+        sketches: &[PartSketch],
+        body: &BRep,
+        works: &WorkGeom,
+    ) -> Result<kx::LoftCenterLine, String> {
+        self.with_guided(sketches, body, works, kx::loft_center_line)
+    }
+
+    /// Area Loft: the section area (mm²) at each distance (mm along the
+    /// centre line from the first section).
+    pub fn areas_at(
+        &self,
+        sketches: &[PartSketch],
+        body: &BRep,
+        works: &WorkGeom,
+        at: &[Real],
+    ) -> Result<Vec<Real>, String> {
+        self.with_guided(sketches, body, works, |g| kx::area_loft_areas(g, at))
+    }
+
+    /// Distance (mm from the first section along the centre line) of a
+    /// placed section.
+    pub fn placed_distance(&self, p: &PlacedSection, span: Real) -> Real {
+        if p.proportional {
+            p.position * span
+        } else {
+            p.position
+        }
+    }
+
+    /// Inventor's default point sets (Automatic Mapping turned off): one
+    /// position per section each.
+    pub fn default_point_sets(
+        &self,
+        sketches: &[PartSketch],
+        body: &BRep,
+        works: &WorkGeom,
+    ) -> Result<Vec<MapPoint>, String> {
+        let mut def = self.clone();
+        def.automatic_mapping = true;
+        def.map_points.clear();
+        let sets = def.with_guided(sketches, body, works, kx::default_point_sets)?;
+        let secs = self.profiles(sketches, body)?;
+        Ok(sets
+            .into_iter()
+            .map(|pts| {
+                let positions = pts
+                    .iter()
+                    .zip(&secs)
+                    .map(|(q, (pl, prof))| kx::outline_position(pl, prof, q).map_or(0.0, |x| x.0))
+                    .collect();
+                MapPoint {
+                    points: pts.iter().map(|q| [q.x, q.y, q.z]).collect(),
+                    positions,
+                }
+            })
+            .collect())
+    }
+
+    /// The model point of point set `m` on (non-point) section `j`: from its
+    /// position when set, else the stored point.
+    pub fn map_point(
+        &self,
+        sketches: &[PartSketch],
+        body: &BRep,
+        m: usize,
+        j: usize,
+    ) -> Option<Point3> {
+        let set = self.map_points.get(m)?;
+        if let Some(&pos) = set.positions.get(j) {
+            let (pl, prof) = self.profile(sketches, body, self.profile_index(j)).ok()?;
+            return kx::outline_point(&pl, &prof, pos);
+        }
+        set.points.get(j).map(|p| Point3::from(*p))
+    }
+
+    /// The position (0…1 along its outline) of model point `q` on section
+    /// `j` (not a point), and how far `q` is from the outline (mm).
+    pub fn outline_position(
+        &self,
+        sketches: &[PartSketch],
+        body: &BRep,
+        j: usize,
+        q: &Point3,
+    ) -> Option<(Real, Real)> {
+        let (pl, prof) = self.profile(sketches, body, self.profile_index(j)).ok()?;
+        kx::outline_position(&pl, &prof, q)
     }
 
     /// Section `k`'s plane and outer outline (model space; for picking map
@@ -722,6 +1028,61 @@ impl LoftFeature {
         self.profile(sketches, body, k)
             .ok()
             .map(|(_, p)| kx::profile_area(&p))
+    }
+
+    /// Moves section `k` one place up (`up`) or down, its condition with it.
+    /// Map points follow (their per-section entries are swapped); returns
+    /// whether it moved.
+    pub fn move_section(&mut self, k: usize, up: bool) -> bool {
+        let n = self.sections.len();
+        let j = if up {
+            k.checked_sub(1)
+        } else {
+            (k + 1 < n).then_some(k + 1)
+        };
+        let Some(j) = j.filter(|_| k < n) else {
+            return false;
+        };
+        self.sections.swap(k, j);
+        if self.conditions.len() < n {
+            self.conditions.resize(n, LoftCondition::default());
+        }
+        self.conditions.swap(k, j);
+        while self
+            .conditions
+            .last()
+            .is_some_and(|c| *c == LoftCondition::default())
+        {
+            self.conditions.pop();
+        }
+        for m in &mut self.map_points {
+            if m.points.len() > k.max(j) {
+                m.points.swap(k, j);
+            }
+            if m.positions.len() > k.max(j) {
+                m.positions.swap(k, j);
+            }
+        }
+        true
+    }
+
+    /// Removes section `k` (its condition and map points with it).
+    pub fn remove_section(&mut self, k: usize) {
+        if k >= self.sections.len() {
+            return;
+        }
+        self.sections.remove(k);
+        if k < self.conditions.len() {
+            self.conditions.remove(k);
+        }
+        for m in &mut self.map_points {
+            if k < m.points.len() {
+                m.points.remove(k);
+            }
+            if k < m.positions.len() {
+                m.positions.remove(k);
+            }
+        }
     }
 
     /// A point section's model point.
@@ -779,9 +1140,109 @@ impl LoftFeature {
 /// bridge's edges are cubic splines through points on the surfaces' edges.
 const BRIDGE_STITCH: Real = 0.01;
 
-/// Tangent condition of a face-loop section: at points along the face's
-/// outline, the direction its neighbouring face runs on in past the edge.
-fn tangent_dirs(body: &BRep, r: &FaceRef) -> Result<Vec<(Point3, Vector3)>, String> {
+/// The planar face of `body` on `plane` whose outer loop is the profile's
+/// outline (a sketch on a face, its profile the face's boundary): Tangent
+/// and Smooth of a sketch section follow that face's neighbours.
+fn face_under(body: &BRep, plane: &Plane, prof: &kx::ExactProfile) -> Option<FaceRef> {
+    let pts = kx::profile_outline(plane, prof);
+    let size = pts
+        .iter()
+        .map(|p| (p - pts[0]).norm())
+        .fold(0.0, Real::max)
+        .max(1.0);
+    let tol = 0.01 + 1e-3 * size;
+    let opts = TessellationOptions::default();
+    body.faces().find_map(|(f, face)| {
+        let fp = body.face_plane(f)?;
+        let on = fp.normal.cross(&plane.normal).norm() < 1e-6
+            && (fp.origin - plane.origin).dot(&plane.normal).abs() < tol;
+        if !on {
+            return None;
+        }
+        let outline: Vec<Point3> = face
+            .outer
+            .coedges
+            .iter()
+            .filter_map(|ce| body.sample_edge(ce.edge, &opts).ok())
+            .flatten()
+            .collect();
+        if outline.len() < 2 {
+            return None;
+        }
+        // Every profile point near the face's outline, and the other way round.
+        let near = |q: &Point3, set: &[Point3]| {
+            set.windows(2).any(|w| {
+                let d = w[1] - w[0];
+                let t = if d.norm_squared() > 0.0 {
+                    ((q - w[0]).dot(&d) / d.norm_squared()).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                (q - (w[0] + d * t)).norm() < tol
+            })
+        };
+        let fits = pts.iter().all(|q| near(q, &outline))
+            && outline.iter().step_by(4).all(|q| near(q, &pts));
+        if !fits {
+            return None;
+        }
+        let name = face.name.clone()?;
+        let c = pts[0];
+        Some(FaceRef {
+            face: name,
+            hint: [c.x, c.y, c.z],
+        })
+    })
+}
+
+/// The normal curvature of a face's display mesh at `q` along the unit
+/// direction `d` (`d` continues past the edge, so the face lies along
+/// `u = −d`): from the vertex normals of the nearest vertices that way,
+/// `(n − n_q)·u / ((v − q)·u)` averaged (positive where the face bulges
+/// outwards).
+fn mesh_curvature(mesh: &crate::kernel::TriangleMesh, q: &Point3, d: &Vector3) -> Real {
+    let Some((i0, _)) = mesh
+        .positions
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (i, (p - q).norm()))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+    else {
+        return 0.0;
+    };
+    let (p0, n0) = (
+        mesh.positions[i0],
+        mesh.normals.get(i0).copied().unwrap_or_default(),
+    );
+    // Into the face, along u = −d: the normal turns by κ·(offset along u)
+    // in the direction u (a principal direction across a straight edge).
+    let u = -d;
+    let mut near: Vec<(Real, Real)> = mesh
+        .positions
+        .iter()
+        .zip(&mesh.normals)
+        .filter_map(|(v, n)| {
+            let off = v - p0;
+            let (l, a) = (off.norm(), off.dot(&u));
+            if l < 1e-6 {
+                return None;
+            }
+            (a / l > 0.7).then(|| (l, (n - n0).dot(&u) / a))
+        })
+        .collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let k: Vec<Real> = near.iter().take(6).map(|x| x.1).collect();
+    if k.is_empty() {
+        0.0
+    } else {
+        k.iter().sum::<Real>() / k.len() as Real
+    }
+}
+
+/// Tangent / Smooth condition of a face-loop section: at points along the
+/// face's outline, the direction its neighbouring face runs on in past the
+/// edge, that face's normal and its curvature along the direction.
+fn tangent_dirs(body: &BRep, r: &FaceRef) -> Result<Vec<kx::EdgeDir>, String> {
     let f = super::shell::face_near(body, &r.face, Point3::from(r.hint))
         .ok_or_else(|| format!("the face {} no longer exists", r.face))?;
     let face = body.face(f).ok_or("the section face no longer exists")?;
@@ -824,7 +1285,20 @@ fn tangent_dirs(body: &BRep, r: &FaceRef) -> Result<Vec<(Point3, Vector3)>, Stri
             if (q - inside).dot(&d) < 0.0 {
                 d = -d;
             }
-            out.push((q, d));
+            // The outward normal: the mesh's vertex normal nearest q.
+            let normal = mesh
+                .positions
+                .iter()
+                .zip(&mesh.normals)
+                .min_by(|a, b| (a.0 - q).norm().total_cmp(&(b.0 - q).norm()))
+                .map_or(nrm, |x| *x.1);
+            let normal = normal.try_normalize(1e-12).unwrap_or(nrm);
+            out.push(kx::EdgeDir {
+                at: q,
+                dir: d,
+                normal,
+                curvature: mesh_curvature(&mesh, &q, &d),
+            });
         }
     }
     if out.is_empty() {
