@@ -64,6 +64,134 @@ pub fn tr(s: &str) -> Cow<'_, str> {
 
 /// English → Bulgarian. Command names (before the colon) stay English.
 const TABLE: &[(&str, &str)] = &[
+    (
+        "Recognize Features: the part has no imported body (3D Model › Import)",
+        "Recognize Features: частта няма импортирано тяло (3D Model › Import)",
+    ),
+    ("Feature types", "Видове елементи"),
+    (
+        "Holes are always searched (spec 7.7b stage 1)",
+        "Отворите се търсят винаги (spec 7.7b, етап 1)",
+    ),
+    (
+        "Rounds of one radius and chamfers of straight and circular edges (spec 7.7b stage 2)",
+        "Закръгления с един радиус и фаски на прави и кръгови ръбове (spec 7.7b, етап 2)",
+    ),
+    ("Equal holes", "Еднакви отвори"),
+    (
+        "One hole and a Rectangular / Circular Pattern or a Mirror where the centres make one",
+        "Един отвор и Rectangular / Circular Pattern или Mirror, където центровете образуват такъв",
+    ),
+    (
+        "Nothing to recognise was found on the imported bodies.",
+        "По импортираните тела не е намерено нищо за разпознаване.",
+    ),
+    ("Left alone", "Оставено"),
+    ("Find Again", "Търси отново"),
+    (
+        "a round of varying radius or a free-form blend (not recognised yet)",
+        "закръгление с променлив радиус или свободна преходна повърхнина (още не се разпознава)",
+    ),
+    ("it does not open onto any face", "не излиза на никоя стена"),
+    (
+        "it has other shapes along its bore (steps, grooves)",
+        "по отвора има други форми (стъпала, канали)",
+    ),
+    (
+        "it is entered from a curved or inclined face",
+        "започва от извита или наклонена стена",
+    ),
+    (
+        "it is not all of the import (a later feature made part of it)",
+        "не е изцяло от импорта (част от него е направена от по-късен елемент)",
+    ),
+    (
+        "it is tangent to fewer than two faces (no sharp edge to go back to)",
+        "допира по-малко от две стени (няма остър ръб, към който да се върне)",
+    ),
+    (
+        "it is tangent to more than two faces (a corner patch or a setback)",
+        "допира повече от две стени (ъглова кръпка или отстъп)",
+    ),
+    (
+        "it runs into a free-form blend (a corner patch, a variable round or a setback)",
+        "стига до свободна преходна повърхнина (ъглова кръпка, променливо закръгление или отстъп)",
+    ),
+    (
+        "a corner patch where rounds meet (not recognised yet)",
+        "ъглова кръпка, където се срещат закръгления (още не се разпознава)",
+    ),
+    (
+        "its bore does not start at the entry face",
+        "отворът не започва от входната стена",
+    ),
+    (
+        "its bottom does not match its bore",
+        "дъното не отговаря на отвора",
+    ),
+    (
+        "its counterbore is as deep as the hole",
+        "зенкеровката е дълбока колкото отвора",
+    ),
+    ("its entry face has no name", "входната стена няма име"),
+    (
+        "Pockets, slots, steps and bosses with straight walls (spec 7.7b stage 3)",
+        "Джобове, канали, стъпала и издатини с прави стени (spec 7.7b, етап 3)",
+    ),
+    (
+        "What is left as a sketch + Extrude or Revolve, instead of the import (spec 7.7b stage 4)",
+        "Остатъкът като скица + Extrude или Revolve, вместо импорта (spec 7.7b, етап 4)",
+    ),
+    (
+        "the base is neither a prism nor a body of revolution (not recognised yet)",
+        "основата не е нито призма, нито ротационно тяло (още не се разпознава)",
+    ),
+    (
+        "it runs out over a curved face (not recognised yet)",
+        "излиза навън през извита стена (още не се разпознава)",
+    ),
+    (
+        "a spline edge in its outline (not recognised yet)",
+        "сплайн ръб в контура му (още не се разпознава)",
+    ),
+    (
+        "something is cut into its floor (not recognised yet)",
+        "нещо е изрязано в дъното му (още не се разпознава)",
+    ),
+    (
+        "an island in it is lower than its edge (not recognised yet)",
+        "остров в него е по-нисък от ръба му (още не се разпознава)",
+    ),
+    ("its outline is too small", "контурът му е твърде малък"),
+    ("its base face has no name", "основната стена няма име"),
+    (
+        "something is cut into its top (not recognised yet)",
+        "нещо е изрязано в горната му стена (още не се разпознава)",
+    ),
+    (
+        "its rails do not run along it",
+        "ръбовете на допиране не вървят по него",
+    ),
+    (
+        "its rounds end in a corner patch (a sphere where three rounds meet)",
+        "закръгленията завършват с ъглова кръпка (сфера, където се срещат три закръгления)",
+    ),
+    (
+        "its seat does not match its bore",
+        "гнездото не отговаря на отвора",
+    ),
+    (
+        "its shape along the axis is not a hole's",
+        "формата по оста не е на отвор",
+    ),
+    (
+        "its two faces are parallel (a full round)",
+        "двете стени са успоредни (пълно закръгление)",
+    ),
+    (
+        "rounds of different sizes run into one another (the order of the features is not known)",
+        "закръгления с различни размери преминават едно в друго (редът на елементите не е известен)",
+    ),
     ("No problems found", "Няма намерени проблеми"),
     ("No closed profile", "Няма затворен профил"),
     (

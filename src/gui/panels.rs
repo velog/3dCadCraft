@@ -58,6 +58,8 @@ enum BrowserCmd {
     BreakContext(usize),
     /// Break Link of a Reference Model import (it stops following its file).
     BreakImportLink(usize),
+    /// Recognize Features of an imported body (spec 7.7b).
+    RecognizeFeatures,
     /// Convert to Slot of the Hole feature at `k` (one way).
     ConvertToSlot(usize),
     /// Break Link of a derived feature (spec 3.10 §3.5).
@@ -571,6 +573,7 @@ impl CadCraftApp {
             }
             BrowserCmd::Suppress(k, on) => self.set_suppressed(k, on),
             BrowserCmd::BreakImportLink(k) => self.break_import_link(k),
+            BrowserCmd::RecognizeFeatures => self.recognize_start(),
             BrowserCmd::ConvertToSlot(k) => self.convert_to_slot(k),
             BrowserCmd::BreakDeriveLink(k) => self.break_derive_link(k),
             BrowserCmd::BreakContext(i) => {
@@ -1020,6 +1023,14 @@ impl CadCraftApp {
                 .clicked()
         {
             cmds.push(BrowserCmd::ConvertToSlot(k));
+            ui.close();
+        }
+        if let Feature::BodyOp(b) = f
+            && let crate::part::BodyOp::Import(o) = &b.op
+            && !o.is_mesh()
+            && ui.button("Recognize Features").clicked()
+        {
+            cmds.push(BrowserCmd::RecognizeFeatures);
             ui.close();
         }
         if let Feature::BodyOp(b) = f

@@ -222,6 +222,8 @@ pub enum AppCmd {
     ZoomWindow,
     /// Inspect → Measure (M): the Measure window.
     Measure,
+    /// Recognize Features of imported bodies (spec 7.7b).
+    RecognizeFeatures,
     /// Tools → Customize: the user's keys (Keyboard tab).
     Customize,
 }
@@ -841,6 +843,13 @@ pub static COMMANDS: &[Command] = &[
         .spec("7.7a-import.md")
         .tip("Brings a STEP file's bodies into the part as a base feature (File → Open reads STEP too)")
         .at(&[M_CREATE]),
+    c("part.recognize", "Recognize Features", "Разпознаване на елементи", Icon::Recognize)
+        .alias(&["RG"])
+        .run(Action::App(AppCmd::RecognizeFeatures))
+        .at(&[M_CREATE])
+        .env(PART)
+        .tip("Finds the holes of an imported body and proposes Hole and Pattern features that rebuild it")
+        .spec("7.7b-feature-recognition.md"),
     pp("part.decal", "Decal", "Стикер (Decal)", Icon::Decal, Pp::Decal)
         .alias(&["DCL"])
         .at(&[M_CREATE]),

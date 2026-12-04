@@ -974,6 +974,7 @@ fn tab_panels(tab: Tab, st: &State) -> Vec<PanelDef> {
                     c("part.emboss"),
                     c("part.derive").mini(),
                     c("part.import").mini(),
+                    c("part.recognize").mini(),
                     split("Decal", items(&["part.decal", "part.mark", "part.unwrap"])).mini(),
                 ],
             ),

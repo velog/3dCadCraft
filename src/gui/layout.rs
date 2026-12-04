@@ -96,6 +96,7 @@ const OWN_FIRST_PLACE: &[&str] = &[
     "interference",
     "import_update",
     "measure",
+    "recognize",
     "drawing_text",
 ];
 
@@ -830,6 +831,7 @@ const ESCAPE_CLOSES: &[&str] = &[
     "styles",
     "physical",
     "measure",
+    "recognize",
     "offset",
     "documents",
 ];
@@ -1249,6 +1251,7 @@ impl CadCraftApp {
             "parameters" => self.show_params = false,
             "offset" => self.offset_edit = None,
             "measure" => self.measure.open = false,
+            "recognize" => self.recognize.open = false,
             "documents" => self.docs.window = false,
             other => self.mat.close_window(other),
         }

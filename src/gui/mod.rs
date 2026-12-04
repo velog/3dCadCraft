@@ -144,6 +144,7 @@ mod plastic;
 mod plastic_diagram;
 mod presets;
 mod project;
+mod recognize;
 mod renderer;
 mod reps;
 mod ribbon;
@@ -1479,6 +1480,8 @@ struct CadCraftApp {
     mat: material::MaterialUi,
     /// Inspect → Measure window.
     measure: measure::MeasureUi,
+    /// Recognize Features' window (spec 7.7b).
+    recognize: recognize::RecognizeUi,
     /// Journal, autosave and Restore (`diag.rs`).
     diag: diag::DiagUi,
     /// Panels, floating windows, User Interface toggles (`layout.rs`).
@@ -1759,6 +1762,7 @@ impl CadCraftApp {
             list_hover: None,
             mat: material::MaterialUi::load(),
             measure: Default::default(),
+            recognize: Default::default(),
             diag: diag::DiagUi::new(),
             layout: layout::LayoutUi::default(),
             full_screen_cmd: None,
@@ -5185,6 +5189,7 @@ impl CadCraftApp {
             AppCmd::NextView => self.view_step(false),
             AppCmd::ZoomWindow => self.zoom_window = Some(None),
             AppCmd::Measure => self.toggle_measure(),
+            AppCmd::RecognizeFeatures => self.recognize_start(),
             AppCmd::Customize => self.customize.open = true,
         }
     }
@@ -9457,6 +9462,7 @@ impl eframe::App for CadCraftApp {
         self.suppress_if_window(&ctx);
         self.material_windows(&ctx);
         self.measure_window(&ctx);
+        self.recognize_window(&ctx);
         self.measure_requests(&ctx);
         self.measure_pick_window(&ctx);
         self.show_dims_requests(&ctx);
