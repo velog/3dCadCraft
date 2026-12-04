@@ -156,6 +156,12 @@ impl CadCraftApp {
                 }
             });
             ui.end_row();
+            // Rule 24: the standard planes one click away.
+            plabel(ui, "Planes");
+            if let Some(p) = super::command_ui::quick_planes(ui) {
+                d.pick(WpInput::Plane(p));
+            }
+            ui.end_row();
         });
         if let Some(k) = remove {
             d.picks.remove(k);

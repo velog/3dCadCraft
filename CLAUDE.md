@@ -250,6 +250,12 @@ changed (rebuilds body, re-resolves every sketch) → `scene_dirty = true`.
     now has, rebuild, run the kernel's lib tests and our suite, repin `[patch]` in `Cargo.toml`. On new SolidCraft
     commits in `crates/smlib` / `crates/kernel`: port them into `vendor/` with a README row. Report what changed.
 
+24. **Every plane input offers the standard planes at once** (owner's rule, 2026-12-04): wherever a command waits for a
+    plane or a planar face (sketch plane, Freeform, work plane, mirror plane, section, Split, Face Draft's pull…), the
+    origin planes XY, XZ and YZ (and the active UCS's) are one click away without opening the browser's Origin folder:
+    a quick choice next to the selector (buttons or a drop-down) and the origin planes shown in the view while that
+    selector is active. A new plane selector gets it through the shared plane-selector helper, never by hand.
+
 ## Exact kernel (SolidCraft / truck) — see `docs/SOLIDCRAFT.md`
 
 - **Branch `solidcore-probe`:** the kernel is SolidCraft `8f67c7f` on solidcore (`kernel/exact/compat.rs`, `vendor/README.md`), and notes below about truck describe main. Open items: `docs/ROADMAP.md`, "solidcore probe". A dense point path is a polyline with mitres there: give the kernel a spline's Bézier spans (`PathPiece::Spline`).
@@ -1534,6 +1540,13 @@ screenshot and measure first (crop + `-scale 300%` to locate small dots).
   The picture's numbers are the panel's rows (`num_mut`), so a new option needs only a `Pic::length` / `chip`. A section's
   polygons are filled as one mesh: separate antialiased triangles show their seams. Fields saved in a plastic op that change
   how an old file builds (`join_first`) default to the old way, or `tests/compat` catches the changed face names.
+- **Plane selectors (rule 24)**: `command_ui::selector_row` draws `quick_planes` (XY / XZ / YZ, the UCS planes set each
+  frame by `set_quick_ucs_planes`) under every selector whose kinds contain `PickKind::Plane` (`takes_planes`); the choice
+  comes back as `RowEvents::plane` and each panel applies it (planned panels `PartDialog::quick_plane`, Split, Face Draft,
+  sheet metal, the work feature panel); an origin plane as a pick is `select::origin_item` (`Origin:XY`), read back by
+  `plane_ref_of`, never as a work plane id. The sketch-plane pick shows the same buttons at the view's top left, and
+  `plane_selector_open` shows the origin planes while a plane selector is active. A selector of model faces only is no
+  plane input.
 - **Planned panels with logic** (`Planned::has_logic`): options still without it are drawn disabled through
   `Planned::option_off(label, choice)` (a check box, or one choice of a radio row). A selector of whole bodies (Copy
   Object's Body mode: kinds `Body`/`Surface` without `Face`) takes the body of the face under the ray

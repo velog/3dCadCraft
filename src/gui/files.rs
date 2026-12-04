@@ -3,11 +3,13 @@
 //! files list, unsaved-changes prompts before New / Open / closing, and
 //! opening a project dropped on the window (`docs/spec/0.6-files.md`).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
 
 use super::CadCraftApp;
+use crate::document::design_project::ActiveProject;
 use crate::document::format::{FilePreview, read_preview};
 use crate::document::{DocumentData, DocumentKind, FILE_EXTENSION, Project};
 use crate::part::PartDocument;
@@ -261,10 +263,40 @@ pub(super) enum Location {
     Dir(PathBuf),
 }
 
+/// How the list shows its entries.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum ViewMode {
+    /// Rows with Name, Date modified and Size (sortable columns).
+    #[default]
+    Details,
+    /// A grid of preview pictures (the kind's icon until a picture is read).
+    Thumbnails,
+}
+
+/// Preview pictures of the Thumbnails view, read on worker threads.
+#[derive(Clone, Default)]
+pub(super) struct Thumbs {
+    /// Path → its picture (`None`: read, but the file has none).
+    read: std::sync::Arc<std::sync::Mutex<HashMap<PathBuf, Option<egui::ColorImage>>>>,
+    textures: HashMap<PathBuf, egui::TextureHandle>,
+    /// Paths sent to a worker and not read yet.
+    asked: std::collections::HashSet<PathBuf>,
+    /// Paths read that have no picture (the icon stays).
+    missing: std::collections::HashSet<PathBuf>,
+}
+
+impl std::fmt::Debug for Thumbs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Thumbs")
+            .field("textures", &self.textures.len())
+            .finish()
+    }
+}
+
 /// A place of the navigation pane.
 #[derive(Clone, Debug)]
 pub(super) struct PlaceLink {
-    pub label: &'static str,
+    pub label: String,
     pub icon: super::icons::Icon,
     pub to: Location,
 }
@@ -303,6 +335,16 @@ pub(super) struct FileDialog {
     pub list_active: bool,
     /// The preview pane of the selected file.
     pub preview: PreviewSlot,
+    /// The search box: only names containing it (or matching `*` / `?`).
+    pub filter: String,
+    pub view_mode: ViewMode,
+    /// A row being renamed: its old name and the text typed.
+    pub renaming: Option<(String, String)>,
+    /// Give the rename box the keyboard focus (once).
+    pub rename_focus: bool,
+    /// A rename ended this frame (its Enter / Esc are not the dialog's).
+    pub rename_done: bool,
+    pub thumbs: Thumbs,
 }
 
 /// The preview pane's file, read on a worker thread.
@@ -345,6 +387,12 @@ impl FileDialog {
             view: (0.0, 0.0),
             list_active: false,
             preview: PreviewSlot::default(),
+            filter: String::new(),
+            view_mode: ViewMode::Details,
+            renaming: None,
+            rename_focus: false,
+            rename_done: false,
+            thumbs: Thumbs::default(),
         };
         d.refresh();
         d
@@ -354,6 +402,64 @@ impl FileDialog {
     pub(super) fn with_file(mut self, current: &str) -> Self {
         self.places = places(current);
         self
+    }
+
+    /// Adds the design project's folders (Workspace, libraries, frequent
+    /// subfolders) after Recent, as Inventor's Open dialog lists them.
+    pub(super) fn with_project(mut self, project: &ActiveProject) -> Self {
+        let at = 1.min(self.places.len());
+        let new = project_places(project);
+        self.places.splice(at..at, new);
+        self
+    }
+
+    /// Makes a new folder here ("New Folder", "New Folder (2)"…), selects it
+    /// and starts renaming it, as Explorer does.
+    pub(super) fn new_folder(&mut self) -> Result<String, String> {
+        if self.recent || self.at_drives() {
+            return Err("New Folder: open a folder first".into());
+        }
+        let name = new_folder_name(|n| self.dir.join(n).exists());
+        std::fs::create_dir(self.dir.join(&name)).map_err(|e| format!("New Folder: {e}"))?;
+        self.filter.clear();
+        self.refresh();
+        self.selected = Some(name.clone());
+        self.list_active = true;
+        self.renaming = Some((name.clone(), name.clone()));
+        self.rename_focus = true;
+        Ok(name)
+    }
+
+    /// Renames the entry `old` of this folder to `new`; failure changes nothing.
+    pub(super) fn rename(&mut self, old: &str, new: &str) -> Result<(), String> {
+        let new = new.trim();
+        if new == old {
+            return Ok(());
+        }
+        if new.is_empty() || new.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|']) {
+            return Err(format!("Rename: \"{new}\" is not a valid name"));
+        }
+        if self.recent || self.at_drives() {
+            return Err("Rename: open a folder first".into());
+        }
+        let (from, to) = (self.dir.join(old), self.dir.join(new));
+        // Only a change of case is allowed onto an existing name.
+        if to.exists() && !old.eq_ignore_ascii_case(new) {
+            return Err(format!("Rename: {new} already exists"));
+        }
+        std::fs::rename(&from, &to).map_err(|e| format!("Rename: {e}"))?;
+        self.refresh();
+        self.selected = Some(new.to_owned());
+        if self.name == old {
+            self.name = new.to_owned();
+        }
+        Ok(())
+    }
+
+    /// Sets the search text and lists the folder again.
+    pub(super) fn set_filter(&mut self, text: &str) {
+        self.filter = text.to_owned();
+        self.refresh();
     }
 
     /// The drive list is shown (Windows: Up from a drive's root).
@@ -401,6 +507,16 @@ impl FileDialog {
                     self.note = Some(format!("Cannot read {}: {e}", self.dir.display()));
                 }
             }
+        }
+        if !self.filter.trim().is_empty() {
+            let f = self.filter.clone();
+            self.entries.retain(|e| {
+                let name = Path::new(&e.name)
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(&e.name);
+                name_matches(name, &f)
+            });
         }
         if let Some(s) = &self.selected
             && !self.entries.iter().any(|e| &e.name == s)
@@ -580,7 +696,7 @@ fn places(current: &str) -> Vec<PlaceLink> {
             .find(|d| d.is_dir())
     };
     let mut v = vec![PlaceLink {
-        label: "Recent",
+        label: "Recent".into(),
         icon: Icon::Undo,
         to: Location::Recent,
     }];
@@ -589,7 +705,7 @@ fn places(current: &str) -> Vec<PlaceLink> {
         .filter(|p| !p.as_os_str().is_empty() && p.is_dir())
     {
         v.push(PlaceLink {
-            label: "Project Folder",
+            label: "Project Folder".into(),
             icon: Icon::Part,
             to: Location::Dir(p.to_path_buf()),
         });
@@ -597,7 +713,7 @@ fn places(current: &str) -> Vec<PlaceLink> {
     for label in ["Desktop", "Documents", "Downloads"] {
         if let Some(d) = known(label) {
             v.push(PlaceLink {
-                label,
+                label: label.into(),
                 icon: Icon::Folder,
                 to: Location::Dir(d),
             });
@@ -605,19 +721,81 @@ fn places(current: &str) -> Vec<PlaceLink> {
     }
     if let Some(h) = home.clone() {
         v.push(PlaceLink {
-            label: "Home",
+            label: "Home".into(),
             icon: Icon::Home,
             to: Location::Dir(h),
         });
     }
     if cfg!(windows) {
         v.push(PlaceLink {
-            label: "This PC",
+            label: "This PC".into(),
             icon: Icon::Ortho,
             to: Location::Drives,
         });
     }
     v
+}
+
+/// The design project's places: Workspace, its libraries, its frequent
+/// subfolders (folders that exist only).
+fn project_places(project: &ActiveProject) -> Vec<PlaceLink> {
+    use super::icons::Icon;
+    let p = &project.project;
+    let mut v = vec![PlaceLink {
+        label: "Workspace".into(),
+        icon: Icon::Project,
+        to: Location::Dir(project.workspace()),
+    }];
+    for (named, icon) in p
+        .libraries
+        .iter()
+        .map(|l| (l, Icon::Folder))
+        .chain(p.shortcuts.iter().map(|s| (s, Icon::Folder)))
+    {
+        v.push(PlaceLink {
+            label: named.name.clone(),
+            icon,
+            to: Location::Dir(project.resolve(&named.path)),
+        });
+    }
+    v.retain(|pl| matches!(&pl.to, Location::Dir(d) if d.is_dir()));
+    v
+}
+
+/// Whether a name passes the search box: empty passes; with `*` / `?` the
+/// whole name must match the pattern, else the text is looked for anywhere
+/// in it; letters in any case.
+pub(super) fn name_matches(name: &str, filter: &str) -> bool {
+    let f = filter.trim().to_lowercase();
+    if f.is_empty() {
+        return true;
+    }
+    let n = name.to_lowercase();
+    if !f.contains(['*', '?']) {
+        return n.contains(&f);
+    }
+    fn glob(p: &[char], n: &[char]) -> bool {
+        match (p.first(), n.first()) {
+            (None, None) => true,
+            (Some('*'), _) => glob(&p[1..], n) || (!n.is_empty() && glob(p, &n[1..])),
+            (Some('?'), Some(_)) => glob(&p[1..], &n[1..]),
+            (Some(a), Some(b)) if a == b => glob(&p[1..], &n[1..]),
+            _ => false,
+        }
+    }
+    let (p, n): (Vec<char>, Vec<char>) = (f.chars().collect(), n.chars().collect());
+    glob(&p, &n)
+}
+
+/// "New Folder", else "New Folder (2)", "(3)"… — the first that `taken` refuses.
+pub(super) fn new_folder_name(taken: impl Fn(&str) -> bool) -> String {
+    let mut name = "New Folder".to_owned();
+    let mut k = 2;
+    while taken(&name) {
+        name = format!("New Folder ({k})");
+        k += 1;
+    }
+    name
 }
 
 /// A recent file as a row (name = its full path).
@@ -667,6 +845,27 @@ pub(super) fn date_text(t: std::time::SystemTime) -> String {
     chrono::DateTime::<chrono::Local>::from(t)
         .format("%Y-%m-%d %H:%M")
         .to_string()
+}
+
+/// Open File Location: the file's folder in Explorer with the file selected
+/// (elsewhere the folder in the desktop's file manager).
+pub(super) fn reveal(path: &Path) -> std::io::Result<()> {
+    if cfg!(windows) {
+        std::process::Command::new("explorer")
+            .arg(format!("/select,{}", path.display()))
+            .spawn()
+            .map(|_| ())
+    } else {
+        let opener = if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        std::process::Command::new(opener)
+            .arg(path.parent().unwrap_or(path))
+            .spawn()
+            .map(|_| ())
+    }
 }
 
 /// A bare drive (`C:`) means its root (`C:\`); `C:` alone is "the current
@@ -1045,7 +1244,12 @@ impl CadCraftApp {
                 start_dir(&self.file_path, ws)
             }
         };
-        self.file_dialog = Some(FileDialog::new(purpose, dir, name).with_file(&self.file_path));
+        let project = self.active_project().clone();
+        self.file_dialog = Some(
+            FileDialog::new(purpose, dir, name)
+                .with_file(&self.file_path)
+                .with_project(&project),
+        );
     }
 
     /// New / Open open a tab of their own; Close / Close Tab ask to save
@@ -1356,6 +1560,47 @@ impl CadCraftApp {
                         d.go(p);
                     }
                 });
+                // Organise row: New Folder, the view, the search box (Explorer's).
+                ui.horizontal(|ui| {
+                    let in_folder = !d.recent && !d.at_drives();
+                    let clicked = ui
+                        .add_enabled(in_folder, egui::Button::new("New Folder"))
+                        .on_hover_text("Make a folder here and type its name (Ctrl+Shift+N)")
+                        .clicked();
+                    let keyed = in_folder
+                        && ui.input(|i| {
+                            i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(egui::Key::N)
+                        });
+                    if (clicked || keyed)
+                        && let Err(e) = d.new_folder()
+                    {
+                        d.note = Some(e);
+                    }
+                    ui.separator();
+                    ui.selectable_value(&mut d.view_mode, ViewMode::Details, "Details")
+                        .on_hover_text("Rows with name, date and size; click a column to sort");
+                    ui.selectable_value(&mut d.view_mode, ViewMode::Thumbnails, "Thumbnails")
+                        .on_hover_text("The files' preview pictures");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if !d.filter.is_empty()
+                            && super::theme::glyph(ui, super::theme::Glyph::Close)
+                                .on_hover_text("Clear the search")
+                                .clicked()
+                        {
+                            d.set_filter("");
+                        }
+                        let mut text = d.filter.clone();
+                        let r = ui.add(
+                            egui::TextEdit::singleline(&mut text)
+                                .hint_text("Search this folder")
+                                .desired_width(180.0),
+                        );
+                        if r.changed() {
+                            d.set_filter(&text);
+                        }
+                        r.on_hover_text("Names containing the text, or a pattern with * and ?");
+                    });
+                });
                 ui.separator();
                 let row_h = 22.0;
                 // File name, Files of type, the note and the buttons first, at the
@@ -1419,7 +1664,7 @@ impl CadCraftApp {
                             let here = d.location();
                             for pl in &d.places {
                                 let r =
-                                    icon_row(ui, w, row_h, Some(pl.icon), pl.label, here == pl.to);
+                                    icon_row(ui, w, row_h, Some(pl.icon), &pl.label, here == pl.to);
                                 if r.clicked() {
                                     go_place = Some(pl.to.clone());
                                 }
@@ -1437,7 +1682,10 @@ impl CadCraftApp {
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
                             ui.set_width(list_w);
-                            let (e, c) = file_list(ui, &mut d, list_h, row_h, step);
+                            let (e, c) = match d.view_mode {
+                                ViewMode::Details => file_list(ui, &mut d, list_h, row_h, step),
+                                ViewMode::Thumbnails => thumb_grid(ui, &mut d, list_h, step),
+                            };
                             enter = e;
                             chosen = chosen.take().or(c);
                         },
@@ -1448,10 +1696,12 @@ impl CadCraftApp {
                 if let Some(to) = go_place {
                     d.go_to(to);
                 }
-                if k_esc {
+                // Enter / Esc that ended a rename are not the dialog's.
+                let renamed = std::mem::take(&mut d.rename_done) || d.renaming.is_some();
+                if k_esc && !renamed {
                     cancel = true;
                 }
-                if k_enter && !path_enter && chosen.is_none() && enter.is_none() {
+                if k_enter && !path_enter && !renamed && chosen.is_none() && enter.is_none() {
                     let dir = d
                         .selected
                         .as_ref()
@@ -2007,6 +2257,322 @@ fn icon_row(
     r
 }
 
+/// The Thumbnails view: a grid of the entries' preview pictures (read on
+/// worker threads, four at a time; the kind's icon until then or without
+/// one). Returns (folder to enter, file chosen) like `file_list`.
+fn thumb_grid(
+    ui: &mut egui::Ui,
+    d: &mut FileDialog,
+    height: f32,
+    step: i32,
+) -> (Option<String>, Option<String>) {
+    use super::icons::{Icon, Palette};
+    rename_key(ui, d);
+    if step != 0 {
+        d.move_selection(step);
+        d.list_active = true;
+    }
+    if d.entries.is_empty() {
+        ui.add_space(6.0);
+        ui.weak("(no folders or matching files here)");
+        return (None, None);
+    }
+    // Pictures read since the last frame become textures.
+    let read: Vec<(PathBuf, Option<egui::ColorImage>)> =
+        crate::diagnostics::lock(&d.thumbs.read).drain().collect();
+    for (p, img) in read {
+        d.thumbs.asked.remove(&p);
+        if let Some(img) = img {
+            let t = ui.ctx().load_texture(
+                format!("file-thumb:{}", p.display()),
+                img,
+                egui::TextureOptions::LINEAR,
+            );
+            d.thumbs.textures.insert(p, t);
+        } else {
+            d.thumbs.missing.insert(p);
+        }
+    }
+    let (cell_w, cell_h, pic) = (112.0, 132.0, 96.0);
+    let w = ui.available_width();
+    let cols = ((w / cell_w).floor() as usize).max(1);
+    let rows = d.entries.len().div_ceil(cols);
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let (mut click, mut double, mut act) = (None, None, None);
+    let mut want: Vec<PathBuf> = Vec::new();
+    let mut ren = d.renaming.clone();
+    let ren_focus = std::mem::take(&mut d.rename_focus);
+    let mut ren_end = None;
+    egui::ScrollArea::vertical()
+        .id_salt("file_thumbs")
+        .max_height(height)
+        .min_scrolled_height(height)
+        .auto_shrink([false, false])
+        .show_rows(ui, cell_h, rows, |ui, range| {
+            for row in range {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    for k in row * cols..((row + 1) * cols).min(d.entries.len()) {
+                        let e = &d.entries[k];
+                        let (rect, r) = ui
+                            .allocate_exact_size(egui::vec2(cell_w, cell_h), egui::Sense::click());
+                        if r.double_clicked() {
+                            double = Some(k);
+                        } else if r.clicked() {
+                            click = Some(k);
+                        }
+                        row_menu(&r, d, k, &mut act);
+                        let sel = d.selected.as_deref() == Some(e.name.as_str());
+                        let vis = ui.visuals().clone();
+                        if sel {
+                            ui.painter().rect_filled(rect, 4.0, vis.selection.bg_fill);
+                        } else if r.hovered() {
+                            ui.painter()
+                                .rect_filled(rect, 4.0, vis.widgets.hovered.weak_bg_fill);
+                        }
+                        let pr = egui::Rect::from_center_size(
+                            egui::pos2(rect.center().x, rect.min.y + 6.0 + pic / 2.0),
+                            egui::vec2(pic, pic),
+                        );
+                        let path = if d.recent {
+                            PathBuf::from(&e.name)
+                        } else {
+                            d.dir.join(&e.name)
+                        };
+                        use crate::document::FileType;
+                        let ty = FileType::from_path(Path::new(&e.name));
+                        match d.thumbs.textures.get(&path) {
+                            Some(t) => {
+                                ui.painter().rect_filled(pr, 4.0, vis.extreme_bg_color);
+                                ui.painter().image(
+                                    t.id(),
+                                    pr.shrink(2.0),
+                                    egui::Rect::from_min_max(
+                                        egui::pos2(0.0, 0.0),
+                                        egui::pos2(1.0, 1.0),
+                                    ),
+                                    egui::Color32::WHITE,
+                                );
+                            }
+                            None => {
+                                if ty.is_some_and(|t| t != FileType::Project)
+                                    && !d.thumbs.missing.contains(&path)
+                                {
+                                    want.push(path.clone());
+                                }
+                                let icon = match ty {
+                                    Some(FileType::Assembly) => Some(Icon::Assembly),
+                                    Some(FileType::Drawing) => Some(Icon::Drawing),
+                                    Some(FileType::Project) => Some(Icon::Project),
+                                    Some(_) => Some(Icon::Part),
+                                    None if e.is_dir => Some(Icon::Folder),
+                                    None => None,
+                                };
+                                if let Some(i) = icon {
+                                    let ir = egui::Rect::from_center_size(
+                                        pr.center(),
+                                        egui::vec2(48.0, 48.0),
+                                    );
+                                    super::icons::paint(ui.painter(), ir, i, &Palette::enabled());
+                                }
+                            }
+                        }
+                        let label = Path::new(&e.name)
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or(&e.name)
+                            .to_owned();
+                        let name_rect = egui::Rect::from_min_max(
+                            egui::pos2(rect.min.x + 4.0, pr.max.y + 4.0),
+                            egui::pos2(rect.max.x - 4.0, rect.max.y - 2.0),
+                        );
+                        if let Some((old, text)) = ren.as_mut().filter(|(o, _)| *o == e.name) {
+                            let te = ui.put(
+                                name_rect,
+                                egui::TextEdit::singleline(text)
+                                    .id(ui.id().with(("file_rename", &*old))),
+                            );
+                            if ren_focus {
+                                super::valuefield::focus_all(ui.ctx(), &te, text);
+                            }
+                            if te.lost_focus() {
+                                ren_end = Some(ui.input(|i| i.key_pressed(egui::Key::Escape)));
+                            }
+                            continue;
+                        }
+                        let color = if sel {
+                            vis.selection.stroke.color
+                        } else {
+                            vis.text_color()
+                        };
+                        let galley = ui.painter().layout(
+                            label.clone(),
+                            font.clone(),
+                            color,
+                            name_rect.width(),
+                        );
+                        let clip = ui.painter().with_clip_rect(name_rect);
+                        clip.galley(
+                            egui::pos2(
+                                name_rect.center().x - galley.size().x / 2.0,
+                                name_rect.min.y,
+                            ),
+                            galley,
+                            color,
+                        );
+                        r.on_hover_text(label);
+                    }
+                });
+            }
+        });
+    // Ask for the visible pictures not read yet, a few at a time.
+    for p in want {
+        if d.thumbs.asked.len() >= 4 {
+            break;
+        }
+        if !d.thumbs.asked.insert(p.clone()) {
+            continue;
+        }
+        let slot = d.thumbs.read.clone();
+        let ctx = ui.ctx().clone();
+        let spawned = std::thread::Builder::new()
+            .name("file-thumb".into())
+            .spawn(move || {
+                let img = read_preview(&p).ok().and_then(|v| {
+                    let (w, h, rgba) = crate::part::thumbnail::decode_png(v.thumbnail.as_deref()?)?;
+                    Some(egui::ColorImage::from_rgba_unmultiplied(
+                        [w as usize, h as usize],
+                        &rgba,
+                    ))
+                });
+                crate::diagnostics::lock(&slot).insert(p, img);
+                ctx.request_repaint();
+            });
+        if spawned.is_err() {
+            break;
+        }
+    }
+    finish_rename(d, ren, ren_end);
+    row_act(d, act);
+    let (mut enter, mut chosen) = (None, None);
+    if let Some(k) = click {
+        let e = &d.entries[k];
+        d.selected = Some(e.name.clone());
+        d.list_active = true;
+        if !e.is_dir {
+            d.name = e.name.clone();
+            d.replace_ok = false;
+        }
+    }
+    if let Some(k) = double {
+        let e = d.entries[k].clone();
+        d.selected = Some(e.name.clone());
+        if e.is_dir {
+            enter = Some(e.name);
+        } else {
+            chosen = Some(e.name);
+        }
+    }
+    (enter, chosen)
+}
+
+/// What a row's right-click menu asked for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum RowAct {
+    Rename(usize),
+    NewFolder,
+    Reveal(usize),
+}
+
+/// A row's right-click menu: Rename, New Folder, Show in Explorer.
+fn row_menu(r: &egui::Response, d: &FileDialog, k: usize, act: &mut Option<RowAct>) {
+    let in_folder = !d.recent && !d.at_drives();
+    r.context_menu(|ui| {
+        if ui
+            .add_enabled(in_folder, egui::Button::new("Rename (F2)"))
+            .clicked()
+        {
+            *act = Some(RowAct::Rename(k));
+            ui.close();
+        }
+        if ui
+            .add_enabled(in_folder, egui::Button::new("New Folder"))
+            .clicked()
+        {
+            *act = Some(RowAct::NewFolder);
+            ui.close();
+        }
+        if !d.at_drives() && ui.button("Show in Explorer").clicked() {
+            *act = Some(RowAct::Reveal(k));
+            ui.close();
+        }
+    });
+}
+
+fn row_act(d: &mut FileDialog, act: Option<RowAct>) {
+    match act {
+        Some(RowAct::Rename(k)) => {
+            if let Some(e) = d.entries.get(k) {
+                d.selected = Some(e.name.clone());
+                d.renaming = Some((e.name.clone(), e.name.clone()));
+                d.rename_focus = true;
+            }
+        }
+        Some(RowAct::NewFolder) => {
+            if let Err(e) = d.new_folder() {
+                d.note = Some(e);
+            }
+        }
+        Some(RowAct::Reveal(k)) => {
+            if let Some(e) = d.entries.get(k) {
+                let p = if d.recent {
+                    PathBuf::from(&e.name)
+                } else {
+                    d.dir.join(&e.name)
+                };
+                if let Err(err) = reveal(&p) {
+                    d.note = Some(format!("Show in Explorer: {err}"));
+                }
+            }
+        }
+        None => {}
+    }
+}
+
+/// F2 renames the selected entry (Explorer's key) when no text box has the keys.
+fn rename_key(ui: &egui::Ui, d: &mut FileDialog) {
+    if d.renaming.is_some()
+        || d.recent
+        || d.at_drives()
+        || ui.ctx().egui_wants_keyboard_input()
+        || !ui.input(|i| i.key_pressed(egui::Key::F2))
+    {
+        return;
+    }
+    if let Some(s) = d.selected.clone() {
+        d.renaming = Some((s.clone(), s));
+        d.rename_focus = true;
+    }
+}
+
+/// Ends a rename whose box lost the focus: Esc drops it, else the new name
+/// is applied (an error goes to the note and nothing changes).
+fn finish_rename(d: &mut FileDialog, ren: Option<(String, String)>, end: Option<bool>) {
+    match (ren, end) {
+        (Some((old, new)), Some(escaped)) => {
+            d.renaming = None;
+            d.rename_done = true;
+            if !escaped && let Err(e) = d.rename(&old, &new) {
+                d.note = Some(e);
+            }
+        }
+        (ren, _) => {
+            // The renamed entry left the list (search, Refresh): stop.
+            d.renaming = ren.filter(|(o, _)| d.entries.iter().any(|e| &e.name == o));
+        }
+    }
+}
+
 /// The file dialog's list: a header that sorts, then only the visible rows.
 /// Returns (folder to enter, file chosen) from a double-click.
 fn file_list(
@@ -2106,7 +2672,12 @@ fn file_list(
         });
         return (None, None);
     }
+    rename_key(ui, d);
     let (mut click, mut double) = (None, None);
+    let mut ren = d.renaming.clone();
+    let ren_focus = std::mem::take(&mut d.rename_focus);
+    let mut ren_end = None;
+    let mut act = None;
     let out = area.show_rows(ui, row_h, d.entries.len(), |ui, range| {
         for k in range {
             let e = &d.entries[k];
@@ -2116,6 +2687,7 @@ fn file_list(
             } else if r.clicked() {
                 click = Some(k);
             }
+            row_menu(&r, d, k, &mut act);
             let vis = ui.visuals();
             let painter = ui.painter();
             let sel = d.selected.as_deref() == Some(e.name.as_str());
@@ -2167,6 +2739,20 @@ fn file_list(
                 egui::pos2(rect.min.x + 26.0, rect.min.y),
                 egui::pos2(rect.min.x + name_w - 6.0, rect.max.y),
             );
+            if let Some((old, text)) = ren.as_mut().filter(|(o, _)| *o == e.name) {
+                let te = ui.put(
+                    name_rect,
+                    egui::TextEdit::singleline(text).id(ui.id().with(("file_rename", &*old))),
+                );
+                if ren_focus {
+                    super::valuefield::focus_all(ui.ctx(), &te, text);
+                }
+                if te.lost_focus() {
+                    ren_end = Some(ui.input(|i| i.key_pressed(egui::Key::Escape)));
+                }
+                continue;
+            }
+            let painter = ui.painter();
             let clip = painter.with_clip_rect(name_rect.intersect(painter.clip_rect()));
             let g = clip.text(
                 egui::pos2(name_rect.min.x, cy),
@@ -2205,6 +2791,8 @@ fn file_list(
         }
     });
     d.view = (out.state.offset.y, out.inner_rect.height());
+    finish_rename(d, ren, ren_end);
+    row_act(d, act);
     let (mut enter, mut chosen) = (None, None);
     if let Some(k) = click {
         let e = &d.entries[k];
@@ -2332,6 +2920,81 @@ mod tests {
         d.go_back();
         assert_eq!(d.location(), Location::Dir(root.clone()));
         assert!(d.places.iter().any(|p| p.to == Location::Recent));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The search box, New Folder (named like Explorer's, renamed at once),
+    /// Rename (bad names and taken names change nothing) and the design
+    /// project's places.
+    #[test]
+    fn search_new_folder_rename_and_project_places() {
+        assert!(name_matches("Bracket.ccpart", ""));
+        assert!(name_matches("Bracket.ccpart", "brack"));
+        assert!(!name_matches("Bracket.ccpart", "plate"));
+        assert!(name_matches("Bracket.ccpart", "*.CCPART"));
+        assert!(name_matches("Bracket.ccpart", "br?cket*"));
+        assert!(!name_matches("Bracket.ccasm", "*.ccpart"));
+        assert_eq!(new_folder_name(|_| false), "New Folder");
+        assert_eq!(
+            new_folder_name(|n| n == "New Folder" || n == "New Folder (2)"),
+            "New Folder (3)"
+        );
+
+        let root = std::env::temp_dir().join(format!("cadcraft_dialog_nf_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("Parts")).unwrap();
+        std::fs::write(root.join("plate.ccpart"), b"x").unwrap();
+        std::fs::write(root.join("frame.ccasm"), b"x").unwrap();
+        let mut d = FileDialog::new(DialogPurpose::Open, root.clone(), String::new());
+        let names = |d: &FileDialog| d.entries.iter().map(|e| e.name.clone()).collect::<Vec<_>>();
+        d.set_filter("PLA");
+        assert_eq!(names(&d), ["plate.ccpart"]);
+        d.set_filter("*.ccasm");
+        assert_eq!(names(&d), ["frame.ccasm"]);
+        d.set_filter("");
+        assert_eq!(names(&d).len(), 3);
+
+        assert_eq!(d.new_folder().unwrap(), "New Folder");
+        assert!(root.join("New Folder").is_dir());
+        assert_eq!(d.renaming, Some(("New Folder".into(), "New Folder".into())));
+        assert_eq!(d.new_folder().unwrap(), "New Folder (2)");
+        assert!(d.rename("New Folder", "Parts").is_err(), "a taken name");
+        assert!(d.rename("New Folder", "a/b").is_err(), "a path is no name");
+        assert!(d.rename("New Folder", "  ").is_err());
+        assert!(root.join("New Folder").is_dir(), "failure changes nothing");
+        d.rename("New Folder", "Drawings").unwrap();
+        assert!(root.join("Drawings").is_dir() && !root.join("New Folder").exists());
+        assert_eq!(d.selected.as_deref(), Some("Drawings"));
+        d.name = "plate.ccpart".into();
+        d.rename("plate.ccpart", "base plate.ccpart").unwrap();
+        assert_eq!(d.name, "base plate.ccpart", "the file name follows");
+        d.go_to(Location::Recent);
+        assert!(d.new_folder().is_err() && d.rename("a", "b").is_err());
+
+        let mut project = crate::document::DesignProject::new("Test");
+        project.workspace = root.clone();
+        project
+            .shortcuts
+            .push(crate::document::design_project::NamedPath {
+                name: "Parts folder".into(),
+                path: root.join("Parts"),
+            });
+        project
+            .libraries
+            .push(crate::document::design_project::NamedPath {
+                name: "Gone".into(),
+                path: root.join("missing"),
+            });
+        let active = ActiveProject {
+            project,
+            file: None,
+        };
+        let d = FileDialog::new(DialogPurpose::Open, root.clone(), String::new())
+            .with_file("")
+            .with_project(&active);
+        let labels: Vec<&str> = d.places.iter().map(|p| p.label.as_str()).collect();
+        assert_eq!(&labels[..3], ["Recent", "Workspace", "Parts folder"]);
+        assert!(!labels.contains(&"Gone"), "a missing folder is no place");
         let _ = std::fs::remove_dir_all(&root);
     }
 

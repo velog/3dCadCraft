@@ -273,6 +273,24 @@ impl CadCraftApp {
                         s.active = k;
                     }
                     ui.end_row();
+                    // Rule 24: the standard planes one click away.
+                    super::panels::plabel(ui, "");
+                    if k <= s.planes.len()
+                        && let Some(plane) = super::command_ui::quick_planes(ui)
+                    {
+                        let new = SectionPlane {
+                            plane,
+                            offset: 0.0,
+                            flip: false,
+                        };
+                        if k < s.planes.len() {
+                            s.planes[k] = new;
+                        } else {
+                            s.planes.push(new);
+                        }
+                        s.active = (k + 1).min(s.kind.planes() - 1);
+                    }
+                    ui.end_row();
                     if let Some(p) = s.planes.get_mut(k) {
                         super::panels::plabel(ui, "Offset");
                         ui.add(ExprValue::new(&mut p.offset).suffix(" mm"));

@@ -2414,6 +2414,40 @@ impl PartDialog {
     /// [`Self::pick`] of a part item and the model point clicked on it. A
     /// selector of one input (a cutting tool, a direction, the new face)
     /// replaces its pick.
+    /// A standard plane from selector `key`'s quick choice (rule 24): it
+    /// replaces what the selector held. In an assembly an origin plane is
+    /// the assembly's own.
+    pub(super) fn quick_plane(&mut self, key: &'static str, plane: crate::part::PlaneRef) {
+        use crate::assembly::relation::{ASSEMBLY, GeomRef, OriginItem};
+        use crate::part::{OriginPlane, PlaneRef};
+        let (label, item) = match &plane {
+            PlaneRef::Origin(p) => (p.label().to_owned(), super::select::origin_item(*p)),
+            PlaneRef::Work(id) => (id.clone(), SelItem::Feature(id.clone())),
+            _ => return,
+        };
+        self.picks.insert(key, vec![label]);
+        self.items.insert(key, vec![(item, None)]);
+        if let (Planned::Asm(_), PlaneRef::Origin(p)) = (self.kind, &plane) {
+            let item = match p {
+                OriginPlane::XY => OriginItem::XyPlane,
+                OriginPlane::XZ => OriginItem::XzPlane,
+                OriginPlane::YZ => OriginItem::YzPlane,
+            };
+            self.refs.insert(
+                key,
+                vec![GeomRef::Origin {
+                    occurrence: ASSEMBLY,
+                    sub: Vec::new(),
+                    item,
+                }],
+            );
+        } else {
+            self.refs.remove(key);
+        }
+        self.active = Some(key);
+        self.advance(key);
+    }
+
     pub(super) fn pick_item(&mut self, what: String, item: SelItem, at: Option<[f64; 3]>) {
         let Some(key) = self.active else {
             return;
@@ -2907,6 +2941,9 @@ impl PartDialog {
             });
         if let Some(k) = ev.activate {
             self.active = Some(k);
+        }
+        if let Some((k, plane)) = ev.plane.take() {
+            self.quick_plane(k, plane);
         }
         if let Some(k) = ev.clear {
             self.picks.remove(k);
@@ -3524,8 +3561,13 @@ impl CadCraftApp {
             SelItem::Body(self.body_of_face(&name, Some([at.x, at.y, at.z]))?)
         } else {
             let edge = self.edge_under(p, rect);
-            let face = match (edge, self.plane_under(p, rect, false)) {
+            // A plane selector takes the origin planes in the view too (rule 24).
+            let planes = kinds.contains(&PickKind::Plane);
+            let face = match (edge, self.plane_under(p, rect, planes)) {
                 (None, Some(crate::part::PlaneRef::Face(n))) => Some(n),
+                (None, Some(crate::part::PlaneRef::Origin(o))) => {
+                    return Some(super::select::origin_item(o));
+                }
                 _ => None,
             };
             self.sel_item_at(p, rect, edge, face.as_deref())?
@@ -3977,6 +4019,65 @@ mod tests {
         d.set_active("features");
         d.pick("Face Box1:Top".into());
         assert!(d.picks.get("features").is_none_or(Vec::is_empty));
+    }
+
+    /// Rule 24: every selector that asks for a plane takes work / origin
+    /// planes, so its row offers XY / XZ / YZ (`command_ui::takes_planes`), and
+    /// the quick choice fills it with the origin plane.
+    #[test]
+    fn every_plane_selector_offers_the_standard_planes() {
+        let kinds: Vec<Planned> = PartPlanned::ALL
+            .into_iter()
+            .map(Planned::Part)
+            .chain(
+                super::super::asm_planned::AsmPlanned::ALL
+                    .into_iter()
+                    .map(Planned::Asm),
+            )
+            .collect();
+        let mut plane_rows = 0;
+        for kind in kinds {
+            let d = PartDialog::new(kind);
+            let flow = d.flow();
+            for page in kind.pages() {
+                for row in page.1 {
+                    let Sel(key, label, prompt, accepts) = *row else {
+                        continue;
+                    };
+                    let asks = format!("{label} {prompt}").to_lowercase();
+                    if !asks.contains("plane") {
+                        continue;
+                    }
+                    plane_rows += 1;
+                    assert!(
+                        accepts.contains(&PickKind::Plane),
+                        "{}: {label} asks for a plane but takes no work / origin plane",
+                        kind.title()
+                    );
+                    if let Some(s) = flow.selectors.iter().find(|s| s.key == key) {
+                        assert!(
+                            super::super::command_ui::takes_planes(s),
+                            "{}: {label}",
+                            kind.title()
+                        );
+                    }
+                }
+            }
+        }
+        assert!(plane_rows > 10, "{plane_rows} plane selectors found");
+        let mut d = PartDialog::new(PartPlanned::FreeformPlane);
+        assert_eq!(d.active, Some("plane"));
+        d.quick_plane(
+            "plane",
+            crate::part::PlaneRef::Origin(crate::part::OriginPlane::XY),
+        );
+        assert_eq!(d.picks.get("plane"), Some(&vec!["XY Plane".to_owned()]));
+        let (item, _) = &d.items["plane"][0];
+        assert_eq!(
+            *item,
+            super::super::select::origin_item(crate::part::OriginPlane::XY)
+        );
+        assert_eq!(d.active, Some("center"), "the next selector takes over");
     }
 
     /// A feature row is not a face; a face is.

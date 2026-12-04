@@ -217,6 +217,7 @@ Sources: [Dynamic input (HUD) in sketches](https://help.autodesk.com/cloudhelp/2
 | Rectangle selection (window / crossing) | ✅ ([0.9](0.9-selection.md)); Always Window / Crossing modes 🟡 ([0.9a](0.9a-selection-filters.md)) |
 | Selection filters (vertices, edges, faces, bodies, sketches, work features, Origin) and intersection with the command's selector | 🟡 ([0.9a](0.9a-selection-filters.md), waiting for a visual check) |
 | Selecting a row in Properties highlights the corresponding geometry | ✅ |
+| **Every plane input offers the standard planes at once** (owner's rule 24, 2026-12-04): XY / XZ / YZ (and the UCS planes) as one-click buttons under every plane selector, at the view's top left while a sketch plane is picked, and the origin planes shown and pickable in the view while a plane selector is active ([0.21](0.21-ui-modernisation.md) P0) | 🟡 2026-12-04 implemented |
 | **The active selector filters by itself** (owner's rule 19, 2026-10-31): only what the active input takes is highlighted and picked (a frame member's lines: edges and sketch lines; Chamfer: edges and faces, never a vertex); a selector's kinds may follow an option of its panel (Insert Frame's Select); a whole component lights up only for a body selector | 🟡 2026-10-31 checked for Insert Frame (Edge: the edge under the cursor orange, no face or component lit; Face / Body Edges: the face); other commands to audit |
 
 ### 3.3 In-place editing

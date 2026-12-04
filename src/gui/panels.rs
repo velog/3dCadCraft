@@ -248,6 +248,7 @@ impl CadCraftApp {
         self.browser_hover = None;
         let mut cmds = Vec::new();
         let mut activate = None;
+        let mut reveal: Option<std::path::PathBuf> = None;
         // Edit in place: Return, Return to Top and the path (spec 3.10 §3.2).
         if self.in_place_bar(ui) {
             return;
@@ -267,6 +268,11 @@ impl CadCraftApp {
             ui.horizontal(|ui| {
                 tree_icon(ui, Icon::Project);
                 let r = ui.selectable_label(self.selection == Selection::Project, project_label);
+                // The file's name and folder (Inventor 2023.2: the top node's tooltip).
+                let r = match self.file_path.trim() {
+                    "" => r.on_hover_text("Not saved yet"),
+                    p => r.on_hover_text(p),
+                };
                 if r.clicked() {
                     cmds.push(BrowserCmd::Select(Selection::Project));
                 }
@@ -276,6 +282,16 @@ impl CadCraftApp {
                     super::documents::new_in_file_menu(ui, &mut ask);
                     if let Some(c) = ask {
                         cmds.push(BrowserCmd::Doc(c, self.part_id));
+                    }
+                    ui.separator();
+                    let path = self.file_path.trim();
+                    if ui
+                        .add_enabled(!path.is_empty(), egui::Button::new("Open File Location"))
+                        .on_disabled_hover_text("Save the document first")
+                        .clicked()
+                    {
+                        reveal = Some(std::path::PathBuf::from(path));
+                        ui.close();
                     }
                 });
             });
@@ -391,6 +407,11 @@ impl CadCraftApp {
         }
         if let Some(id) = activate {
             self.open_document_in_tab(id);
+        }
+        if let Some(p) = reveal
+            && let Err(e) = super::files::reveal(&p)
+        {
+            self.file_status = Some(Err(format!("Open File Location: {e}")));
         }
     }
 
@@ -3788,6 +3809,21 @@ Adaptive: {ADAPTIVE_SKETCH_TIP}"
             }
             d.set_active(k);
         }
+        // Rule 24: a standard plane from a plane row's quick choice.
+        if let Some((k, p)) = ev.plane.take() {
+            match k {
+                "pull" => d.def.pull = Some(PullRef::Plane(p)),
+                "plane" => d.def.plane = Some(p),
+                "parting" => d.def.parting = Some(crate::part::PartingTool::Plane(p)),
+                _ => {}
+            }
+            let mut f = d.flow();
+            if f.picked()
+                && let Some(k) = f.active_key()
+            {
+                d.set_active(k);
+            }
+        }
         if let Some(l) = pick_axis {
             d.def.pull = Some(PullRef::Line(l));
             if d.input == super::draft::DraftInput::Pull {
@@ -4232,14 +4268,11 @@ Adaptive: {ADAPTIVE_SKETCH_TIP}"
                         new_input = Some(PatternInput::Plane);
                     }
                     ui.end_row();
-                    plabel(ui, "Origin plane");
-                    ui.horizontal(|ui| {
-                        for o in OriginPlane::ALL {
-                            if ui.small_button(format!("{o:?}")).clicked() {
-                                *plane = Some(PlaneRef::Origin(o));
-                            }
-                        }
-                    });
+                    // Rule 24: the shared quick choice (XY / XZ / YZ, UCS planes).
+                    plabel(ui, "");
+                    if let Some(p) = super::command_ui::quick_planes(ui) {
+                        *plane = Some(p);
+                    }
                     ui.end_row();
                 });
             }

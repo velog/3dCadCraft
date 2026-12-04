@@ -1029,6 +1029,11 @@ impl CadCraftApp {
         if let Some(k) = ev.activate {
             d.set_active(k, many);
         }
+        // Rule 24: XY / XZ / YZ (or a UCS plane) from the Tool row's quick choice.
+        if let Some(("tool", p)) = ev.plane.take() {
+            d.def.tool = Some(SplitToolRef::Plane(p));
+            d.picked(many);
+        }
         match ev.clear {
             Some("tool") => {
                 d.def.tool = None;

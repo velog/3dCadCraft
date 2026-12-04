@@ -17,12 +17,66 @@ use crate::command::flow::{EnterAction, Flow, MenuItem, PickKind, Selector};
 pub(super) const OR_OK: &str = ", or OK (Enter)";
 
 /// What the user did with the selector rows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct RowEvents {
     /// A row was clicked: make it active.
     pub activate: Option<&'static str>,
     /// Its `x` was clicked: clear it.
     pub clear: Option<&'static str>,
+    /// A standard plane taken from a plane selector's quick choice (rule 24):
+    /// the selector's key and the plane.
+    pub plane: Option<(&'static str, crate::part::PlaneRef)>,
+}
+
+/// Whether a selector is a plane input (it takes work / origin planes,
+/// usually planar faces too): such a selector offers the standard planes
+/// at once (rule 24). A selector of model faces only is not one.
+pub(super) fn takes_planes(s: &Selector) -> bool {
+    s.accepts.contains(&PickKind::Plane)
+}
+
+fn ucs_planes_id() -> egui::Id {
+    egui::Id::new("quick_plane_ucs")
+}
+
+/// The UCS planes the quick choice offers besides the origin planes
+/// (work plane id, label), set once a frame by the app.
+pub(super) fn set_quick_ucs_planes(ctx: &egui::Context, planes: Vec<(String, String)>) {
+    ctx.data_mut(|d| d.insert_temp(ucs_planes_id(), planes));
+}
+
+/// The quick choice of a plane selector (rule 24): XY, XZ, YZ and the UCS
+/// planes, one click each. Returns the plane chosen.
+pub(super) fn quick_planes(ui: &mut egui::Ui) -> Option<crate::part::PlaneRef> {
+    use crate::part::{OriginPlane, PlaneRef};
+    let mut out = None;
+    let ucs: Vec<(String, String)> = ui.data(|d| d.get_temp(ucs_planes_id())).unwrap_or_default();
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 3.0;
+        for p in [OriginPlane::XY, OriginPlane::XZ, OriginPlane::YZ] {
+            let short = p.label().trim_end_matches(" Plane");
+            if ui
+                .small_button(short)
+                .on_hover_text(format!("Take the origin's {} (no pick needed)", p.label()))
+                .clicked()
+            {
+                out = Some(PlaneRef::Origin(p));
+            }
+        }
+        if !ucs.is_empty() {
+            ui.menu_button("UCS", |ui| {
+                for (id, label) in &ucs {
+                    if ui.button(label).clicked() {
+                        out = Some(PlaneRef::Work(id.clone()));
+                        ui.close();
+                    }
+                }
+            })
+            .response
+            .on_hover_text("A plane of a user coordinate system");
+        }
+    });
+    out
 }
 
 fn color(c: [u8; 3]) -> Color32 {
@@ -93,6 +147,16 @@ pub(super) fn selector_row(
                 .on_hover_text("Required");
         }
     });
+    // Rule 24: a plane selector offers the standard planes under its row
+    // (the grid's label column stays empty there).
+    if takes_planes(s) {
+        ui.end_row();
+        super::panels::plabel(ui, "");
+        if let Some(p) = quick_planes(ui) {
+            ev.plane = Some((s.key, p));
+            ev.activate = Some(s.key);
+        }
+    }
     ui.end_row();
 }
 
@@ -601,4 +665,28 @@ pub(super) fn name_crumb(ui: &mut egui::Ui, crumb: &mut NameCrumb, shown: &str) 
             }
         }
     });
+}
+
+impl CadCraftApp {
+    /// Whether an open command waits on a plane input now (rule 24): the
+    /// origin planes are shown in the view while it does.
+    pub(super) fn plane_selector_open(&self) -> bool {
+        let takes = |f: &Flow| {
+            f.current()
+                .is_some_and(|s| s.accepts.contains(&PickKind::Plane))
+        };
+        self.body_cmd_flow().as_ref().is_some_and(takes)
+            || self.step_flow().as_ref().is_some_and(takes)
+    }
+
+    /// The origin plane a planned panel's active selector holds (lit in the view).
+    pub(super) fn planned_origin_pick(&self) -> Option<crate::part::OriginPlane> {
+        let d = self.part_planned.as_ref()?;
+        let key = d.active?;
+        let (item, _) = d.items.get(key)?.first()?;
+        match item {
+            super::select::SelItem::Feature(id) => super::select::origin_of(id),
+            _ => None,
+        }
+    }
 }

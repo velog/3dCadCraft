@@ -1945,6 +1945,19 @@ impl CadCraftApp {
         }
         d.sync();
         self.sm.draft = Some(d.clone());
+        // Rule 24: a standard plane from a plane row's quick choice (Cut To,
+        // a Flange's Between / Height To reference).
+        if let Some((k, p)) = ev.plane.take() {
+            let pick = if k == "to" {
+                Pick::Plane(p)
+            } else {
+                Pick::Ref(crate::part::sheet_metal::FlangeRef::Plane(p))
+            };
+            if let Some(sd) = self.sm.draft.as_mut() {
+                sd.active = k;
+            }
+            self.sm_pick(pick, false);
+        }
         if d.stub() {
             ui.add_space(4.0);
             ui.add(egui::Label::new(RichText::new(Planned::NOT_YET).weak()).wrap());

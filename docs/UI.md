@@ -141,6 +141,7 @@ By default they are **as in Inventor**. Your own keys: **Tools → Customize →
 | **P / C** | Place / Constrain (in an assembly; C starts Constrain at once: no longer alias of the assembly starts with C (2026-11-23 they moved: Change Size SZ, Create NC, Copy DPC, Create Derived Substitutes DSU, Assembly Family AFC, Contact Solver SOC, Contact Sets STC, Clevis Pin PCV, Cylindrical Cam YCM, Compression Spring SPC, Cable & Harness HRN, Customize TCS, Center of Gravity GRV); the sketch keeps C = Circle) | 🟡 waiting for the owner's check |
 | **Ctrl+Z / Ctrl+Y** (and Ctrl+Shift+Z) | Undo / Redo | ✅ |
 | **Ctrl+S / Ctrl+Shift+S** | Save / Save As | ✅ |
+| **Ctrl+Shift+N**, **F2** (file dialog) | New Folder; rename the selected file or folder (also on a row's right-click menu) | 🟡 |
 | **Ctrl+O / Ctrl+N** | Open / New (empty part; both ask about unsaved changes) | ✅ |
 | **Esc** | ends the current input (command, dialog, Select Other, Edit Feature); clears the selection (→ Previous Selection); in a sketch a second Esc returns to Select | ✅ |
 | **Ctrl** (held, while drawing) | no H/V/∥/⊥ inference, no tangent snap and no point alignment; snapping to points, midpoints and curves (and the constraints from it) **stays** | ✅ |

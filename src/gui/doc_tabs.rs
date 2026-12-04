@@ -510,12 +510,17 @@ impl CadCraftApp {
         let mut switch = None;
         let mut close = None;
         let mut close_others = false;
+        let mut reveal: Option<std::path::PathBuf> = None;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             self.home_tab(ui);
             // Home over an untouched Untitled: Home alone, as at Inventor's start.
             let only_home = self.home.shown && self.tabs.len() == 1 && self.active_is_blank();
             for k in 0..if only_home { 0 } else { self.tabs.len() } {
+                let path = match &self.tabs[k] {
+                    Some(t) => t.file_path.trim().to_owned(),
+                    None => self.file_path.trim().to_owned(),
+                };
                 let (title, dirty) = match &self.tabs[k] {
                     Some(t) => {
                         let dirty = if t.group == self.tab_group {
@@ -556,6 +561,22 @@ impl CadCraftApp {
                     if ui.button("Close Other").clicked() {
                         switch = Some(k);
                         close_others = true;
+                        ui.close();
+                    }
+                    ui.separator();
+                    // Inventor 2025: the document's folder from its tab.
+                    let saved = !path.is_empty();
+                    let r = ui.add_enabled(saved, egui::Button::new("Open File Location"));
+                    let r = r.on_disabled_hover_text("Save the document first");
+                    if r.clicked() {
+                        reveal = Some(std::path::PathBuf::from(&path));
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(saved, egui::Button::new("Copy Full Path"))
+                        .clicked()
+                    {
+                        ui.ctx().copy_text(path.clone());
                         ui.close();
                     }
                 });
@@ -603,6 +624,11 @@ impl CadCraftApp {
         }
         if let Some(k) = close {
             self.request_close_tab(k, now);
+        }
+        if let Some(p) = reveal
+            && let Err(e) = super::files::reveal(&p)
+        {
+            self.file_status = Some(Err(format!("Open File Location: {e}")));
         }
     }
 

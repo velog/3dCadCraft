@@ -179,6 +179,9 @@ impl CadCraftApp {
             SelItem::Feature(id) if part.work.planes.contains_key(id) => {
                 plane(&PlaneRef::Work(id.clone()))
             }
+            SelItem::Feature(id) if super::select::origin_of(id).is_some() => {
+                plane(&PlaneRef::Origin(super::select::origin_of(id)?))
+            }
             SelItem::Sketch(i) => {
                 let ps = part.sketches.get(*i)?;
                 let sk = &ps.sketch;
