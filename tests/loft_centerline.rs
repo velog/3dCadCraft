@@ -41,7 +41,7 @@ fn check(p: &PartDocument, h: Real) -> Real {
     }
     let l = the_loft(p);
     let tol = 1e-3;
-    for s in l.stations(&p.sketches, &p.body).unwrap() {
+    for s in l.stations(&p.sketches, &p.body, &p.work).unwrap() {
         for q in s {
             assert!(q.z > -tol && q.z < h + tol, "station point at z = {}", q.z);
         }

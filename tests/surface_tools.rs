@@ -290,6 +290,7 @@ fn patch_rect(p: &mut PartDocument, a: (Real, Real), b: (Real, Real)) -> String 
             profile: Some(ProfileRef::of(&r[0], r[0].interior_point())),
             solid: false,
             tangent: None,
+            smooth: false,
         }),
     )
 }
@@ -414,6 +415,7 @@ fn walls_and_two_patches_stitch_into_a_solid() {
             profile: None,
             solid: false,
             tangent: None,
+            smooth: false,
         }),
     );
     let e5 = rim(&p, 5.0);
@@ -426,6 +428,7 @@ fn walls_and_two_patches_stitch_into_a_solid() {
             profile: None,
             solid: false,
             tangent: None,
+            smooth: false,
         }),
     );
     assert_eq!(surfaces(&p), 3);
@@ -462,6 +465,7 @@ fn boundary_patch_of_a_sketch_region() {
             profile: Some(ProfileRef::of(&r[0], r[0].interior_point())),
             solid: false,
             tangent: None,
+            smooth: false,
         }),
     );
     assert_eq!(surfaces(&p), 1);
@@ -797,6 +801,7 @@ fn every_surface_command_survives_save_and_load() {
             profile: None,
             solid: false,
             tangent: None,
+            smooth: false,
         }),
         BodyOp::Trim(TrimOp {
             surface: "A".into(),
@@ -952,6 +957,7 @@ fn boundary_patch_output_solid_closes_an_open_box() {
             profile: None,
             solid: false,
             tangent: None,
+            smooth: false,
         }),
     );
     op(
@@ -973,6 +979,7 @@ fn boundary_patch_output_solid_closes_an_open_box() {
             profile: None,
             solid: true,
             tangent: None,
+            smooth: false,
         }),
     );
     assert_eq!(surfaces(&p), 0);
@@ -1344,6 +1351,7 @@ fn trim_by_a_tube_of_walls_cuts_only_inside_it() {
                 profile: Some(ProfileRef::of(&r[0], r[0].interior_point())),
                 solid: false,
                 tangent: None,
+                smooth: false,
             }),
         );
         let before = sheet_area(&p);
@@ -1376,8 +1384,8 @@ fn loft_between_edges_tangent_to_the_surfaces() {
         ..Default::default()
     };
     for (conds, top) in [
-        (vec![tangent, tangent], 12.5),
-        (vec![tangent], 12.5),
+        (vec![tangent.clone(), tangent.clone()], 12.5),
+        (vec![tangent.clone()], 12.5),
         (vec![], 10.0),
     ] {
         let mut p = PartDocument::default();
@@ -1458,6 +1466,7 @@ fn patch_polygon_at(p: &mut PartDocument, z: Real, pts: &[(Real, Real)]) -> Stri
             profile: Some(ProfileRef::of(&r[0], r[0].interior_point())),
             solid: false,
             tangent: None,
+            smooth: false,
         }),
     )
 }
@@ -1550,6 +1559,7 @@ fn patch_circle_at(p: &mut PartDocument, z: Real, r: Real) -> String {
             profile: Some(ProfileRef::of(&rg[0], rg[0].interior_point())),
             solid: false,
             tangent: None,
+            smooth: false,
         }),
     )
 }
@@ -1634,6 +1644,7 @@ fn holed_patch_at(p: &mut PartDocument, z: Real) -> String {
             profile: Some(ProfileRef::of(outer, outer.interior_point())),
             solid: false,
             tangent: None,
+            smooth: false,
         }),
     )
 }
@@ -1688,6 +1699,7 @@ fn tangent_patch_of_a_hole_in_a_plane_is_flat() {
                 profile: None,
                 solid: false,
                 tangent,
+                smooth: false,
             }),
         );
         close(sheet_area(&p) - before, 100.0, 1e-3);
@@ -1740,6 +1752,7 @@ fn tangent_patch_over_four_walls_is_a_dome() {
                 profile: None,
                 solid: false,
                 tangent,
+                smooth: false,
             }),
         );
         let patch = p
@@ -1898,4 +1911,156 @@ fn trim_a_curved_surface_by_a_closed_rectangle_keeps_its_corners() {
             .fold(Real::MAX, Real::min);
         assert!(d < 1e-3, "no rim point at corner ({x}, {y}): nearest {d}");
     }
+}
+
+/// The patch of a tube's rim (R `r` at height `h`, about Z): for each display vertex off the rim,
+/// its distance from the rim and the angle (radians) its exact normal makes with the plane of the
+/// wall's normal there (the wall's tangent plane is upright), sorted by the distance.
+fn turn_from_rim(p: &PartDocument, name: &str, r: Real, h: Real) -> Vec<(Real, Real)> {
+    use cadcraft3d::kernel::exact::face_normal_near;
+    let s = p
+        .exact_bodies
+        .0
+        .iter()
+        .find(|s| s.name.as_deref() == Some(name))
+        .unwrap();
+    let mut out: Vec<(Real, Real)> = s
+        .triangles()
+        .unwrap()
+        .iter()
+        .flatten()
+        .filter_map(|q| {
+            let rho = q.x.hypot(q.y);
+            let d = (r - rho).hypot(q.z - h);
+            if d < 1e-3 || rho < 1e-6 {
+                return None;
+            }
+            let n = face_normal_near(s, q)?.normalize();
+            let radial = cadcraft3d::kernel::Vector3::new(q.x / rho, q.y / rho, 0.0);
+            // At the rim the normal is horizontal and radial: the turn is its lift out of that.
+            Some((d, n.dot(&radial).abs().clamp(0.0, 1.0).acos()))
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.total_cmp(&b.0));
+    out.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-6);
+    out
+}
+
+/// An upright cylindrical surface R `r`, `h` high, on XY about the origin.
+fn tube(p: &mut PartDocument, r: Real, h: Real) -> String {
+    let i = p
+        .create_sketch(SketchPlacement::on_origin_plane(OriginPlane::XY), &opts())
+        .unwrap();
+    p.sketches[i]
+        .sketch
+        .add_circle(Point2::new(0.0, 0.0), r)
+        .unwrap();
+    let reg = p.sketches[i].sketch.regions();
+    let mut f = ExtrudeFeature::new(vec![ProfileRef::of(&reg[0], reg[0].interior_point())], h);
+    f.output = Output::Surface;
+    p.add_extrude(i, f).unwrap()
+}
+
+/// The free edges of the surfaces at height `z`, each by a point half way along it.
+fn free_edges_at(p: &PartDocument, z: Real) -> Vec<SurfEdge> {
+    let opts = cadcraft3d::kernel::TessellationOptions::default();
+    let mut out = Vec::new();
+    for (e, _) in p.body.edges() {
+        let faces = p.body.edge_faces(e);
+        let [f] = faces[..] else { continue };
+        let pts = p.body.sample_edge(e, &opts).unwrap();
+        let m = cadcraft3d::part::select::polyline_middle(&pts).unwrap();
+        if (m.z - z).abs() < 1e-6 {
+            out.push(SurfEdge {
+                face: p.body.face(f).and_then(|x| x.name.clone()).unwrap(),
+                hint: [m.x, m.y, m.z],
+            });
+        }
+    }
+    out
+}
+
+#[test]
+fn boundary_patch_smooth_g2_leaves_a_tube_without_curvature() {
+    // The top rim of an upright tube patched. Tangent (G1): the patch leaves the wall straight up
+    // and bends at once (its normal turns ∝ the distance s from the rim); Smooth (G2): the wall is
+    // straight along its height, so the patch's curvature across the rim is 0 there too — its
+    // normal turns ∝ s², far less near the rim (spec 5.4b).
+    for (r, h) in [
+        (10.0, 5.0),
+        (20.0, 8.0),
+        (6.0, 4.0),
+        (15.0, 15.0),
+        (30.0, 10.0),
+    ] {
+        let build = |smooth: bool| {
+            let mut p = PartDocument::default();
+            tube(&mut p, r, h);
+            let rim = free_edges_at(&p, h);
+            assert!(!rim.is_empty(), "R{r}: no rim");
+            let t0 = std::time::Instant::now();
+            op(
+                &mut p,
+                BodyOp::Patch(PatchOp {
+                    edges: rim,
+                    tangent: Some(1.0),
+                    smooth,
+                    ..Default::default()
+                }),
+            );
+            eprintln!(
+                "R{r} h{h} smooth {smooth}: {:.0} ms",
+                t0.elapsed().as_secs_f64() * 1e3
+            );
+            turn_from_rim(&p, "BoundaryPatch1", r, h)
+        };
+        let (g1, g2) = (build(false), build(true));
+        // The mean turn per mm of the eight display vertices nearest the rim.
+        let rate = |v: &[(Real, Real)]| {
+            let near = &v[..v.len().min(8)];
+            assert!(!near.is_empty(), "no vertices near the rim");
+            near.iter().map(|x| x.1 / x.0).sum::<Real>() / near.len() as Real
+        };
+        let (r1, r2) = (rate(&g1), rate(&g2));
+        eprintln!("R{r} h{h}: turn/mm near the rim G1 {r1:.5}, G2 {r2:.5}");
+        assert!(r1 > 1e-3, "G1 bends at the rim: {g1:?}");
+        assert!(r2 < 0.5 * r1, "G2 starts flatter: {r2} vs {r1}");
+    }
+}
+
+#[test]
+fn boundary_patch_smooth_g2_at_square_corners_is_refused() {
+    // Four upright flat walls: at each corner G2 asks the patch to have no curvature across two
+    // walls at once; the kernel's fill misses its tolerance there and the patch is refused with
+    // the reason, the part unchanged (never a silently weaker G1).
+    let mut p = PartDocument::default();
+    wall(
+        &mut p,
+        &[
+            (0.0, 0.0),
+            (20.0, 0.0),
+            (20.0, 10.0),
+            (0.0, 10.0),
+            (0.0, 0.0),
+        ],
+        5.0,
+    );
+    let rim = free_edges_at(&p, 5.0);
+    let n = p.features.len();
+    let tangent = PatchOp {
+        edges: rim,
+        tangent: Some(1.0),
+        ..Default::default()
+    };
+    let e = p
+        .add_body_op(BodyOpFeature::new(BodyOp::Patch(PatchOp {
+            smooth: true,
+            ..tangent.clone()
+        })))
+        .unwrap_err();
+    eprintln!("{e:?}");
+    assert!(format!("{e:?}").contains("do not bound a patch"), "{e:?}");
+    assert_eq!(p.features.len(), n);
+    // Tangent works there.
+    op(&mut p, BodyOp::Patch(tangent));
 }

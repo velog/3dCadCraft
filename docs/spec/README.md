@@ -100,6 +100,7 @@ One file per feature or mechanism. Each file describes **exactly what** the feat
 | [5.5-freeform.md](5.5-freeform.md) | Freeform: control-cage B-spline surfaces (Freeform Plane), Edit Form (pick and drag cage points, falloff), the steps to Cylinder / Torus and n-sided cages |
 | [5.5a-direct-edit.md](5.5a-direct-edit.md) | Direct Edit: Move / Size / Scale / Rotate / Delete of faces and solids on the body as it stands (`BodyOp::DirectEdit`) |
 | [5.4a-surface-workflow.md](5.4a-surface-workflow.md) | Review of surface work: highlight, visibility (Alt+V), Trim preview, Loft / Patch between surfaces, Creo-like chains; the order of work |
+| [5.4b-surface-conditions.md](5.4b-surface-conditions.md) | Continuity at the edges a surface starts from: Contact / Tangent / Smooth (G0–G2), Weight, Direction, command by command |
 | [2.14-delete-face.md](2.14-delete-face.md) | Delete Face: Individual Faces (Heal or open into a surface) or a whole Lump or Void; `BodyOp::DeleteFace` |
 | [2.14-thicken-offset.md](2.14-thicken-offset.md) | Thicken/Offset: faces or quilts thickened (Join, Cut, Intersect, New Solid) or offset into a surface; `Feature::BodyOp` |
 | [2.1-extrude.md](2.1-extrude.md) | Extrude, including consumed and shared sketches |

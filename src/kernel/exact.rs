@@ -2874,7 +2874,6 @@ fn offset_polygon(v: &[nalgebra::Point2<Real>], d: Real) -> Vec<nalgebra::Point2
         .collect()
 }
 
-/// A point on face `face` of `s` (see [`faces_named`]).
 /// The exact outward normal of the body's face nearest `p` at `p` (which should lie on it): from
 /// the face's own surface, not its mesh (tests measure tangency and curvature at an edge with it).
 pub fn face_normal_near(s: &ExactSolid, p: &Point3) -> Option<Vector3> {
@@ -2883,6 +2882,7 @@ pub fn face_normal_near(s: &ExactSolid, p: &Point3) -> Option<Vector3> {
     Some(Vector3::new(n.x, n.y, n.z))
 }
 
+/// A point on face `face` of `s` (see [`faces_named`]).
 pub fn face_point(s: &ExactSolid, face: usize) -> Option<Point3> {
     face_samples(s).ok()?.get(face).copied().flatten()
 }

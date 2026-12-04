@@ -71,6 +71,10 @@ pub struct PatchOp {
     /// face it bounds (a loop of edges of four sides); `None` = Contact (G0).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tangent: Option<Real>,
+    /// Condition Smooth (G2) (with `tangent`'s weight): curvature-continuous with the faces the
+    /// loop bounds, not only tangent (spec 5.4b).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub smooth: bool,
     /// Guide Rails: sketches (by id) whose curves the patch of a sketch region passes through.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub guides: Vec<String>,
@@ -235,6 +239,12 @@ impl PatchOp {
             }
             _ if !self.guides.is_empty() && self.tangent.is_some() => {
                 Err("the Tangent condition does not take guide rails".into())
+            }
+            _ if self.smooth && self.tangent.is_none() => {
+                Err("the Smooth (G2) condition needs its weight".into())
+            }
+            _ if self.tangent.is_some_and(|w| !(0.0..=50.0).contains(&w)) => {
+                Err("the weight must be between 0 and 50".into())
             }
             _ => Ok(()),
         }
@@ -568,7 +578,7 @@ pub(super) fn patch(
         let all: Vec<ExactSolid> = cur.iter().chain(sheets).cloned().collect();
         let b = edge_body(&all, &op.edges)?;
         let pts = edge_points(body, &op.edges)?;
-        let patch = surface_ops::patch_edges(&all[b], &pts, op.tangent, id)
+        let patch = surface_ops::patch_edges(&all[b], &pts, op.tangent, op.smooth, id)
             .map_err(|e| User(format!("the edges do not bound a patch ({e})")))?;
         if op.solid {
             // Sewn to the surface it closes: that surface is replaced by the result.
@@ -2034,7 +2044,7 @@ fn close_rims(s: &ExactSolid, id: &str) -> Option<ExactSolid> {
             .iter()
             .filter_map(|e| b.sample_edge(*e, &opts).ok().and_then(|q| middle(&q)))
             .collect();
-        let pr = surface_ops::patch_edges(s, &pts, None, id);
+        let pr = surface_ops::patch_edges(s, &pts, None, false, id);
         patches.push(pr.ok()?);
     }
     let mut parts: Vec<&ExactSolid> = vec![s];

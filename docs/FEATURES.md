@@ -1142,8 +1142,11 @@ rails), **Center Line** 🟡 (sections perpendicular to the curve, frames withou
 **Area Loft** 🟡 (placed sections with an area or a scale, Proportional / Absolute, Driving /
 Driven), the **Direction** (Angle, Weight) and **Tangent** (to the faces adjacent to a face
 loop) conditions 🟡, manual matching with **Map Point** 🟡 (twist), **Closed Loop** 🟡 (ring);
-tabs Curves / Conditions / Transition with the common selector flow. Smooth (G2), rounded
-point, Surface, conditions together with rails ⬜ (clear refusal). Waiting for a visual check.
+tabs Curves / Conditions / Transition with the common selector flow. 2026-12-04: **Smooth (G2)**,
+rounded point (**Tangent**, **Tangent to Plane**), weights that reach further but never through the
+next section, Map Point positions along the outline and **Merge Tangent Faces** 🟡. Conditions
+together with rails ⬜ (clear refusal). Waiting for a visual check. Conditions of all surface
+commands: [spec/5.4b-surface-conditions.md](spec/5.4b-surface-conditions.md).
 
 ## 5.3 Coil — 🟡 · M
 

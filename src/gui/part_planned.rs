@@ -861,6 +861,7 @@ impl PartPlanned {
                         &["Contact (G0)", "Tangent (G1)", "Smooth (G2)"],
                         0,
                     ),
+                    Num("Weight", 1.0, ""),
                     Check("Automatic Edge Chain", true),
                     Sel(
                         "rails",
@@ -1759,9 +1760,6 @@ impl Planned {
             (Planned::Part(PartPlanned::Lip), "Path Extents", Some("Between Points")) => {
                 Some("Comes later (spec 5.8 Lip: Path Extents)")
             }
-            (Planned::Part(PartPlanned::Patch), "Condition", Some("Smooth (G2)")) => Some(
-                "Comes later: Contact (G0) and Tangent (G1) are built (spec 5.4 Boundary Patch)",
-            ),
             (Planned::Part(PartPlanned::CopyObject), "Create New", Some("Group")) => Some(
                 "Needs the construction environment, not available yet (spec 2.13 Copy Object)",
             ),

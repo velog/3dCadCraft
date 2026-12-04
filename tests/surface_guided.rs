@@ -288,6 +288,7 @@ fn a_patch_of_a_wavy_hole_takes_a_guide() {
             profile: None,
             solid: false,
             tangent: None,
+            smooth: false,
             guides: vec![guide],
         })))
         .unwrap();

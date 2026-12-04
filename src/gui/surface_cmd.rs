@@ -307,8 +307,11 @@ impl CadCraftApp {
             }
             PartPlanned::Patch => {
                 let solid = d.index(t, "Output") == 1;
-                // Condition: Tangent (G1) with weight 1 (Smooth (G2) is disabled).
-                let tangent = (d.index(t, "Condition") == 1).then_some(1.0);
+                // Condition: Contact (G0), Tangent (G1) or Smooth (G2), with its weight.
+                let cond = d.index(t, "Condition");
+                let weight = d.num(t, "Weight").unwrap_or(1.0);
+                let tangent = (cond >= 1).then_some(weight);
+                let smooth = cond == 2;
                 let picks = d.items_of("boundary");
                 let sketch = picks.iter().find_map(|(item, at)| match item {
                     SelItem::Sketch(i) => Some((*i, *at)),
@@ -332,6 +335,7 @@ impl CadCraftApp {
                         profile: Some(crate::part::ProfileRef::of(region, region.interior_point())),
                         solid,
                         tangent: None,
+                        smooth: false,
                         guides: self.guide_sketches(d, Some(i), old),
                     })
                 } else {
@@ -348,6 +352,7 @@ impl CadCraftApp {
                         return Ok(BodyOp::Patch(PatchOp {
                             solid,
                             tangent: if o.sketch.is_some() { None } else { tangent },
+                            smooth: o.sketch.is_none() && smooth,
                             guides: self.guide_sketches(d, None, old),
                             ..o.clone()
                         }));
@@ -360,6 +365,7 @@ impl CadCraftApp {
                         profile: None,
                         solid,
                         tangent,
+                        smooth,
                     })
                 }
             }
@@ -962,7 +968,15 @@ impl CadCraftApp {
             }
             BodyOp::Patch(o) => {
                 d.set_index(0, "Output", usize::from(o.solid));
-                d.set_index(0, "Condition", usize::from(o.tangent.is_some()));
+                let cond = match (o.tangent, o.smooth) {
+                    (None, _) => 0,
+                    (Some(_), false) => 1,
+                    (Some(_), true) => 2,
+                };
+                d.set_index(0, "Condition", cond);
+                if let Some(w) = o.tangent {
+                    d.set_num(0, "Weight", w);
+                }
             }
             BodyOp::Trim(o) => d.set_check(0, "Invert Selection", o.invert),
             BodyOp::DirectEdit(o) => CadCraftApp::direct_fill(d, o, direct_picks),

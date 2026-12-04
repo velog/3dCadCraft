@@ -55,15 +55,24 @@ pub mod sk {
     }
 
     /// The patch of a closed loop, tangent to the faces round it with `tangent`'s weight (a fuller
-    /// middle above 1, a flatter one below).
-    pub fn patch_edges_tangent(b: &Body, at: &[Vec3], tangent: Option<f64>) -> Result<Body> {
+    /// middle above 1, a flatter one below); `smooth`: curvature-continuous (G2) with them too.
+    pub fn patch_edges_tangent(
+        b: &Body,
+        at: &[Vec3],
+        tangent: Option<f64>,
+        smooth: bool,
+    ) -> Result<Body> {
         match tangent {
             None => patch_edges(b, at),
             Some(w) => patch_edges_with(
                 b,
                 at,
                 &PatchSpec {
-                    continuity: Continuity::G1,
+                    continuity: if smooth {
+                        Continuity::G2
+                    } else {
+                        Continuity::G1
+                    },
                     crown: (w - 1.0).clamp(-0.9, 3.0),
                     ..PatchSpec::default()
                 },
