@@ -1008,6 +1008,44 @@ pub fn is_plain_value(text: &str) -> bool {
         || matches!(lex(text).as_deref(), Ok([Tok::Name(n)]) if matches!(n.as_str(), "true" | "false" | "True" | "False"))
 }
 
+/// Parameter names that complete the word being typed at the end of `text`
+/// (Inventor 2027.2's autocomplete in value fields): where the word starts
+/// and the matches, case ignored, the exact word itself left out. Nothing
+/// right after a number (a unit is typed there) and nothing for automatic
+/// names (`d0`, `d12`), which Inventor leaves out of the list too.
+pub fn completions<'a>(
+    text: &str,
+    names: impl IntoIterator<Item = &'a str>,
+) -> (usize, Vec<String>) {
+    let start = text
+        .char_indices()
+        .rev()
+        .find(|(_, c)| !(c.is_alphanumeric() || *c == '_'))
+        .map_or(0, |(i, c)| i + c.len_utf8());
+    let word = &text[start..];
+    let first = word.chars().next();
+    let before = text[..start].trim_end().chars().last();
+    if !first.is_some_and(|c| c.is_alphabetic() || c == '_')
+        || before.is_some_and(|c| c.is_ascii_digit() || c == '.' || c == ')')
+    {
+        return (start, Vec::new());
+    }
+    let lower = word.to_lowercase();
+    let automatic = |n: &str| {
+        n.strip_prefix('d')
+            .is_some_and(|r| !r.is_empty() && r.chars().all(|c| c.is_ascii_digit()))
+    };
+    let mut out: Vec<String> = Vec::new();
+    for n in names {
+        let l = n.to_lowercase();
+        if l.starts_with(&lower) && l != lower && !automatic(n) && !out.iter().any(|o| o == n) {
+            out.push(n.to_owned());
+        }
+    }
+    out.sort_by_key(|n| n.to_lowercase());
+    (start, out)
+}
+
 /// Is `name` usable as a parameter name?
 pub fn valid_name(name: &str) -> bool {
     let mut cs = name.chars();
@@ -1145,6 +1183,25 @@ mod tests {
         }
         assert!(is_plain_number("12.5") && is_plain_number("3 mm") && !is_plain_number("d0/2"));
         assert!(valid_name("wall_2") && !valid_name("2x") && !valid_name("mm"));
+        // Caps Lock on (Inventor 2026 reads these too).
+        assert!((ev("2 IN", Unit::Mm) - 50.8).abs() < 1e-12);
+        assert!((ev("20 MM + 1 CM", Unit::Mm) - 30.0).abs() < 1e-12);
+        assert!(is_plain_number("3 MM"));
+    }
+
+    #[test]
+    fn completions_follow_the_word_being_typed() {
+        let names = ["Width", "wall", "d0", "d12", "depth", "length"];
+        let (at, list) = completions("2 * wa", names);
+        assert_eq!((at, list), (4, vec!["wall".to_owned()]));
+        assert_eq!(completions("W", names).1, vec!["wall", "Width"]);
+        // Automatic names stay out, the typed word itself too.
+        assert_eq!(completions("d", names).1, vec!["depth"]);
+        assert!(completions("length", names).1.is_empty());
+        // After a number comes a unit, not a parameter.
+        assert!(completions("10 l", names).1.is_empty());
+        assert!(completions("10 + ", names).1.is_empty());
+        assert_eq!(completions("(width) + le", names).1, vec!["length"]);
     }
 
     #[test]
