@@ -84,12 +84,20 @@ impl CadCraftApp {
             single: true,
             keep_sketch_visible: false,
         };
-        let candidates: Vec<usize> = (0..self.part().sketches.len())
-            .filter(|&i| {
-                let ps = &self.part().sketches[i];
-                ps.visible && self.sketch_regions(&ps.sketch).len() == 1
-            })
-            .collect();
+        // A sketch selected first (its menu's Sweep) is the profile's sketch.
+        let selected = match self.selection {
+            super::Selection::Sketch(i) if i < self.part().sketches.len() => Some(i),
+            _ => None,
+        };
+        let candidates: Vec<usize> = match selected {
+            Some(i) if self.sketch_regions(&self.part().sketches[i].sketch).len() == 1 => vec![i],
+            _ => (0..self.part().sketches.len())
+                .filter(|&i| {
+                    let ps = &self.part().sketches[i];
+                    ps.visible && self.sketch_regions(&ps.sketch).len() == 1
+                })
+                .collect(),
+        };
         if let [i] = candidates[..] {
             let r = self.sketch_regions(&self.part().sketches[i].sketch);
             d.def.profiles = vec![ProfileRef::of(&r[0], r[0].interior_point())];

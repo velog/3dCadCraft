@@ -63,6 +63,10 @@ pub(super) enum Entry {
     Split,
     Extrude,
     Revolve,
+    /// Sweep / Coil / Rib with the sketch as their profile (rule 17).
+    Sweep,
+    Coil,
+    Rib,
     EditSketch,
     /// Sketch Doctor on the sketch (spec 1.9a).
     SketchDoctor,
@@ -103,6 +107,9 @@ impl Entry {
             Entry::Split => "Split",
             Entry::Extrude => "Extrude",
             Entry::Revolve => "Revolve",
+            Entry::Sweep => "Sweep",
+            Entry::Coil => "Coil",
+            Entry::Rib => "Rib",
             Entry::EditSketch => "Edit Sketch",
             Entry::SketchDoctor => "Sketch Doctor",
             Entry::EditFeature => "Edit Feature",
@@ -215,6 +222,9 @@ pub(super) fn entries(kind: SelKind, one: bool) -> Vec<Entry> {
             E::Separator,
             E::Extrude,
             E::Revolve,
+            E::Sweep,
+            E::Coil,
+            E::Rib,
             E::Hole,
             E::Slot,
             E::Planned(Pp::Emboss),
@@ -611,14 +621,16 @@ impl CadCraftApp {
                     self.body_cmd_pick(p);
                 }
             }
-            E::Extrude | E::Revolve => {
+            E::Extrude | E::Revolve | E::Sweep | E::Coil | E::Rib => {
                 if let Some(SelItem::Sketch(i)) = first {
                     self.selection = super::Selection::Sketch(i);
                 }
-                self.apply(if e == E::Extrude {
-                    Action::Extrude
-                } else {
-                    Action::Revolve
+                self.apply(match e {
+                    E::Extrude => Action::Extrude,
+                    E::Revolve => Action::Revolve,
+                    E::Sweep => Action::Sweep,
+                    E::Coil => Action::Coil,
+                    _ => Action::Rib,
                 });
             }
             E::EditSketch => {
@@ -776,5 +788,11 @@ mod tests {
         assert_eq!(entries(SelKind::SheetCorner, true)[0], E::CornerSeam);
         assert!(entries(SelKind::CurvedFace, true).contains(&E::Thread));
         assert!(entries(SelKind::Solid, false).contains(&E::Combine));
+        // Every command whose first input is a sketch profile (rule 17).
+        let sketch = entries(SelKind::Sketch, true);
+        for e in [E::Extrude, E::Revolve, E::Sweep, E::Coil, E::Rib] {
+            assert!(sketch.contains(&e), "{e:?}");
+            assert!(entry_icon(e).is_some(), "{e:?} has its command's icon");
+        }
     }
 }
