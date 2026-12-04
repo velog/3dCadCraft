@@ -118,6 +118,9 @@ pub struct Inputs<'a> {
     pub sketches: &'a [super::PartSketch],
     /// The part's parameters by name.
     pub vars: &'a crate::part::expr::Vars<'a>,
+    /// The exact solids of `body` (empty when it was built faceted: then the
+    /// faces' analytic surfaces serve).
+    pub exact: &'a [crate::kernel::exact::ExactSolid],
 }
 
 impl Inputs<'_> {
@@ -179,6 +182,96 @@ pub fn faces_with_normals(body: &BRep) -> Vec<Vec<(Tri, Vector3)>> {
             )
         })
         .collect()
+}
+
+/// The exact surfaces of named faces: the kernel's, else (a faceted body)
+/// the analytic surfaces of their pieces.
+pub struct FaceSnap {
+    exact: crate::kernel::exact::face_eval::FaceSurfaces,
+    analytic: Vec<crate::kernel::Surface>,
+    reach: Real,
+}
+
+impl FaceSnap {
+    /// The surfaces of the faces named `names` in `inp`.
+    pub fn new(inp: &Inputs<'_>, names: &[String], reach: Real) -> Self {
+        let exact = crate::kernel::exact::face_eval::face_surfaces_named(inp.exact, names);
+        let mut analytic = Vec::new();
+        if exact.is_empty() {
+            for (_, f) in inp.body.faces() {
+                if f.name.as_ref().is_some_and(|n| names.contains(n))
+                    && let Some(s) = inp.body.surface(f.facet_of.unwrap_or(f.surface))
+                    && !analytic.contains(s)
+                {
+                    analytic.push(s.clone());
+                }
+            }
+        }
+        FaceSnap {
+            exact,
+            analytic,
+            reach,
+        }
+    }
+}
+
+impl curves::Snap for FaceSnap {
+    fn foot(&self, p: Point3, near: Point3) -> Option<(Point3, Vector3)> {
+        if !self.exact.is_empty() {
+            return self.exact.foot(p, near, self.reach);
+        }
+        // The surface `near` lies on (the nearest within reach).
+        let s = self
+            .analytic
+            .iter()
+            .filter_map(|s| {
+                let (f, _) = curves::analytic_foot(s, near)?;
+                let d = (f - near).norm();
+                (d <= self.reach).then_some((s, d))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))?
+            .0;
+        curves::analytic_foot(s, p)
+    }
+}
+
+/// An input of an Intersection Curve as an exact surface.
+enum InputSnap {
+    Faces(FaceSnap),
+    Plane(crate::kernel::Plane),
+}
+
+impl curves::Snap for InputSnap {
+    fn foot(&self, p: Point3, near: Point3) -> Option<(Point3, Vector3)> {
+        match self {
+            InputSnap::Faces(f) => f.foot(p, near),
+            InputSnap::Plane(pl) => pl.foot(p, near),
+        }
+    }
+}
+
+fn input_snap(inp: &Inputs<'_>, s: &SurfaceInput, reach: Real) -> Result<InputSnap, String> {
+    Ok(match s {
+        SurfaceInput::Faces(names) => InputSnap::Faces(FaceSnap::new(inp, names, reach)),
+        SurfaceInput::Plane(r) => InputSnap::Plane(
+            plane_of(r, inp.body, inp.works).map_err(|e| format!("its plane: {e}"))?,
+        ),
+    })
+}
+
+/// The curves of 2D sketch `ps` (construction left out), each as a function
+/// of its parameter 0..1 in world coordinates.
+pub fn sketch_curves(ps: &super::PartSketch) -> Vec<Box<dyn Fn(Real) -> Point3 + '_>> {
+    let mut got: Vec<Box<dyn Fn(Real) -> Point3 + '_>> = Vec::new();
+    for (id, _) in ps.sketch.entities() {
+        if ps.sketch.style(id) == crate::sketch::Style::Construction {
+            continue;
+        }
+        if let Some(c) = ps.sketch.curve_of(id) {
+            got.push(Box::new(move |s| ps.sketch.to_world(&c.point(s))));
+        }
+    }
+    got
 }
 
 /// The curves of 2D sketch `ps` (construction left out) as world polylines.
@@ -276,6 +369,71 @@ pub fn curve_points(lines: Vec<Vec<Point3>>, steps: usize, size: Real) -> Vec<Ve
             }
         })
         .collect()
+}
+
+/// The points of the sketch curves definition `def` makes: [`compute`] and
+/// [`curve_points`], then for Project to Surface and Intersection Curve every
+/// point carried onto the exact surfaces and more points added until the
+/// splines through them keep within [`curves::Refine::for_size`]'s tolerance
+/// of the exact curve (a straight result stays two points).
+pub fn pieces(def: &CurveDef, inp: &Inputs<'_>, steps: usize) -> Result<Vec<Vec<Point3>>, String> {
+    let (_, size) = inp.frame();
+    let r = curves::Refine::for_size(size);
+    let straight = |l: Vec<Point3>| -> Vec<Point3> {
+        if l.len() > 2 && curves::is_straight(&l, r.tol.min(1e-6 * size).max(1e-7)) {
+            vec![l[0], l[l.len() - 1]]
+        } else {
+            l
+        }
+    };
+    let tiny = 1e-6 * size;
+    let long = |l: &Vec<Point3>| {
+        l.len() >= 2 && l.windows(2).map(|w| (w[1] - w[0]).norm()).sum::<Real>() > tiny
+    };
+    match def {
+        CurveDef::Project {
+            faces,
+            sketches,
+            how,
+        } => {
+            let tris = curves::face_triangles(inp.body, &faces_named(inp.body, faces)?);
+            let snap = FaceSnap::new(inp, faces, r.reach);
+            let mut src: Vec<Box<dyn Fn(Real) -> Point3 + '_>> = Vec::new();
+            let mut normal = None;
+            for id in sketches {
+                let ps = inp
+                    .sketches
+                    .iter()
+                    .find(|s| s.id == *id)
+                    .ok_or_else(|| format!("the sketch {id} is gone"))?;
+                normal.get_or_insert(ps.sketch.plane.normal.into_inner());
+                src.extend(sketch_curves(ps));
+            }
+            let how = match how {
+                ProjectHow::Along(d) => Projection::Along(Vector3::new(d[0], d[1], d[2])),
+                ProjectHow::SketchNormal => Projection::Along(normal.unwrap_or_else(Vector3::z)),
+                ProjectHow::Closest => Projection::Closest,
+            };
+            let src: Vec<&dyn Fn(Real) -> Point3> = src.iter().map(|b| b.as_ref()).collect();
+            let n = steps.clamp(2, 200);
+            Ok(curves::project_exact(&src, &tris, how, &snap, n, r)
+                .into_iter()
+                .filter(long)
+                .map(straight)
+                .collect())
+        }
+        CurveDef::Intersection { a, b } => {
+            let lines = compute(def, inp, steps)?;
+            let (sa, sb) = (input_snap(inp, a, r.reach)?, input_snap(inp, b, r.reach)?);
+            Ok(curve_points(lines, steps, size)
+                .into_iter()
+                .map(|l| curves::meet_exact(&l, &sa, &sb, r))
+                .filter(long)
+                .map(straight)
+                .collect())
+        }
+        _ => Ok(curve_points(compute(def, inp, steps)?, steps, size)),
+    }
 }
 
 impl Sketch3d {
@@ -397,13 +555,12 @@ impl Sketch3d {
         if self.derived.is_empty() {
             return problems;
         }
-        let (_, size) = inp.frame();
         let before = self.clone();
         for k in 0..self.derived.len() {
             let d = &self.derived[k];
             let label = d.def.label();
-            let pieces = match compute(&d.def, inp, d.steps) {
-                Ok(lines) => curve_points(lines, d.steps, size),
+            let pieces = match pieces(&d.def, inp, d.steps) {
+                Ok(p) => p,
                 Err(e) => {
                     problems.push(format!("{label}: {e}"));
                     continue;
@@ -446,3 +603,7 @@ impl Sketch3d {
 #[cfg(test)]
 #[path = "sketch3d_derived_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "sketch3d_exact_tests.rs"]
+mod exact_tests;

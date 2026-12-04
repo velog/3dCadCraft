@@ -29,6 +29,7 @@ Target times for interactive work:
 | Loft between two whole surfaces, Output Solid (4 bridges + sewing, `add_loft`) | 5000 ms | 3352 ms (2026-10-29, machine 67 % busy, others 55 %) |
 | Delete Face with Heal of the 36 hole walls of a plate (`add_body_op`, the step alone) | 300 ms | 39 ms (2026-10-27; 9 s before `faces_named_many` made the mesh once for all references) |
 | Project Cut Edges of a plate with 36 holes (outline + 36 circles) | 60 ms | 1.2 ms (2026-10-27; 7 s through the kernel's split and `to_brep` before the section came from the face triangles + exact surfaces) |
+| 3D sketch Project to Surface onto a revolved spline wall (a circle and a line, carried onto the exact surface and refined to 1e-5 × size) | 600 ms | 288 ms (2026-12-04; the 3 wall faces meet at the spline's knots: one face per Newton search from the same point, `FaceSurfaces` keeps where that point lay) |
 | Project Geometry of a face with 36 holes (every loop, linked) | 60 ms | 6.5 ms (2026-10-27) |
 | Frames: a SHS 40×40×3 member on each of the 12 edges of a box skeleton (12 member parts) + a solve | 400 ms | 217 ms (2026-10-29, machine 96 % busy, others 84 %); 98 ms (machine 44 % busy) |
 | Library flange DN 600 and tee NPS 24 built directly (`library_flange_and_tee_build_directly`, through the Boolean 5 s and 39 s) | 150 ms | 65-86 ms, 40 ms |

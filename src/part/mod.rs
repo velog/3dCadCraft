@@ -1414,7 +1414,7 @@ impl PartDocument {
                 {
                     done3d.push(id.to_owned());
                     update_sketch3d(
-                        &body,
+                        (&body, &solids),
                         &works,
                         &self.sketches,
                         s3,
@@ -2290,7 +2290,7 @@ impl PartDocument {
             for s3 in &mut self.sketches3d {
                 if !done3d.contains(&s3.id) {
                     update_sketch3d(
-                        &self.body,
+                        (&self.body, &self.exact_bodies.0),
                         &works,
                         &self.sketches,
                         s3,
@@ -3426,7 +3426,7 @@ fn pattern_sources<'t>(
 /// to the sketch's health (its id in `health`), the curves keep their last
 /// geometry.
 fn update_sketch3d(
-    body: &BRep,
+    (body, exact): (&BRep, &[crate::kernel::exact::ExactSolid]),
     works: &placement::WorkGeom,
     sketches: &[PartSketch],
     s3: &mut sketch3d::Sketch3d,
@@ -3441,6 +3441,7 @@ fn update_sketch3d(
         works,
         sketches,
         vars,
+        exact,
     };
     let problems = s3.update_derived(&inp);
     if !problems.is_empty() {

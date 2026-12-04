@@ -5943,6 +5943,7 @@ fn slot_rows(rows: &mut Rows<'_>) {
         works: &part.work,
         sketches: &part.sketches,
         vars: &vars,
+        exact: &part.exact_bodies.0,
     };
     let lines = derived::compute(&curve, &inp, 24).unwrap();
     let pieces = derived::curve_points(lines, 24, 200.0);
@@ -6802,4 +6803,89 @@ fn direct_edit_within_budget() {
         .map(|(case, budget, ms, _)| format!("{case}: {ms:.0} ms > {budget:.0} ms"))
         .collect();
     assert!(over.is_empty(), "over budget:\n{}", over.join("\n"));
+}
+
+/// Project to Surface onto a revolved spline wall (a circle and a slanted
+/// line from a plane above it): the display triangles' points carried onto
+/// the exact surface and refined until the spline keeps within 1e-5 × size
+/// (`part::sketch3d_curves::project_exact`). Measured 288 ms (test profile, 2026-12-04).
+const BUDGET_PROJECT_TO_SURFACE: f64 = 600.0;
+
+#[test]
+fn project_to_surface_within_budget() {
+    use cadcraft3d::part::sketch3d_derived::{CurveDef, Inputs, ProjectHow, pieces};
+    use cadcraft3d::part::work::{WorkDef, WorkFeature, WorkPlaneDef};
+    use cadcraft3d::part::{AxisRef, OriginPlane, PlaneRef, RevolveFeature};
+    use cadcraft3d::sketch::Point2;
+    let o = SketchOptions {
+        auto_project_origin: false,
+        auto_reference_edges: false,
+        ..Default::default()
+    };
+    let mut part = PartDocument::default();
+    let k = part
+        .create_sketch(SketchPlacement::on_origin_plane(OriginPlane::XY), &o)
+        .unwrap();
+    let sk = &mut part.sketches[k].sketch;
+    let mut p = |x: Real, y: Real| sk.add_fixed_point(Point2::new(x, y));
+    let (a, b, c, d) = (p(0.0, 0.0), p(10.0, 0.0), p(11.0, 36.0), p(0.0, 36.0));
+    let (m1, m2) = (p(13.0, 12.0), p(9.0, 24.0));
+    sk.add_line_between(a, b).unwrap();
+    sk.add_line_between(c, d).unwrap();
+    sk.add_line_between(d, a).unwrap();
+    sk.add_interp_spline(vec![b, m1, m2, c]).unwrap();
+    let r = sk.regions();
+    let pr = ProfileRef::of(&r[0], r[0].interior_point());
+    part.add_revolve(k, RevolveFeature::new(vec![pr], AxisRef::Origin(1)))
+        .unwrap();
+    // Every face: the rays from above meet the wall first.
+    let mut faces: Vec<String> = part
+        .body
+        .faces()
+        .filter_map(|(_, f)| f.name.clone())
+        .collect();
+    faces.dedup();
+    let wp = part
+        .add_work(WorkFeature::new(WorkDef::Plane(WorkPlaneDef::Offset {
+            base: PlaneRef::Origin(OriginPlane::XY),
+            distance: 40.0,
+        })))
+        .unwrap();
+    let placement = SketchPlacement {
+        plane: PlaneRef::Work(wp),
+        ..Default::default()
+    };
+    let i = part.create_sketch(placement, &o).unwrap();
+    let sk = &mut part.sketches[i].sketch;
+    let c = sk.add_fixed_point(Point2::new(0.0, 18.0));
+    sk.add_circle_at(c, 7.0).unwrap();
+    sk.add_line(Point2::new(-8.0, 4.0), Point2::new(8.0, 32.0));
+    let def = CurveDef::Project {
+        faces,
+        sketches: vec![part.sketches[i].id.clone()],
+        how: ProjectHow::Along([0.0, 0.0, 1.0]),
+    };
+    let vars = |_: &str| None;
+    let inp = Inputs {
+        body: &part.body,
+        works: &part.work,
+        sketches: &part.sketches,
+        vars: &vars,
+        exact: &part.exact_bodies.0,
+    };
+    let mut got = 0;
+    let ms = median_ms(3, || {
+        got = pieces(&def, &inp, 24).unwrap().len();
+    });
+    assert!(got >= 2, "the circle and the line");
+    let mut rows = Rows::default();
+    rows.push((
+        "project to surface (spline wall)",
+        BUDGET_PROJECT_TO_SURFACE,
+        ms,
+    ));
+    assert!(
+        within(ms, BUDGET_PROJECT_TO_SURFACE),
+        "project to surface: {ms:.0} ms > {BUDGET_PROJECT_TO_SURFACE:.0} ms"
+    );
 }

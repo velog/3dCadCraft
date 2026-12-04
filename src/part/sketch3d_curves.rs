@@ -342,6 +342,397 @@ pub fn silhouette(faces: &[Vec<(Tri, Vector3)>], dir: Vector3) -> Vec<[Point3; 2
         .collect()
 }
 
+// ---- exact refinement -------------------------------------------------------
+
+/// The exact surface a point found on display triangles is carried onto.
+pub trait Snap {
+    /// The point of the surface `near` lies on nearest `p` (searched from
+    /// `near`), with the surface's unit normal there; `None` when `near` lies
+    /// on none of its surfaces.
+    fn foot(&self, p: Point3, near: Point3) -> Option<(Point3, Vector3)>;
+}
+
+/// The nearest point of an analytic surface to `p` and the normal there, in
+/// closed form (planes, cylinders, cones, spheres, tori; `None` for others).
+pub fn analytic_foot(s: &crate::kernel::Surface, p: Point3) -> Option<(Point3, Vector3)> {
+    use crate::kernel::Surface as S;
+    let radial = |o: &Point3, a: &Vector3| {
+        let d = p - o;
+        let h = d.dot(a);
+        (d - a * h).try_normalize(1e-12).map(|u| (u, h))
+    };
+    Some(match s {
+        S::Plane(pl) => {
+            let n = pl.normal.into_inner();
+            (p - n * (p - pl.origin).dot(&n), n)
+        }
+        S::Cylinder(c) => {
+            let a = c.axis.into_inner();
+            let (u, h) = radial(&c.origin, &a)?;
+            (c.origin + a * h + u * c.radius, u)
+        }
+        S::Cone(c) => {
+            // The generator line in p's half-plane.
+            let a = c.axis.into_inner();
+            let (u, _) = radial(&c.origin, &a)?;
+            let l0 = c.origin + u * c.radius;
+            let g = (a + u * c.half_angle.tan()).normalize();
+            let (sn, cs) = c.half_angle.sin_cos();
+            (l0 + g * (p - l0).dot(&g), u * cs - a * sn)
+        }
+        S::Sphere(sp) => {
+            let u = (p - sp.center).try_normalize(1e-12)?;
+            (sp.center + u * sp.radius, u)
+        }
+        S::Torus(t) => {
+            let (u, _) = radial(&t.center, &t.axis.into_inner())?;
+            let ring = t.center + u * t.major;
+            let w = (p - ring).try_normalize(1e-12)?;
+            (ring + w * t.minor, w)
+        }
+        S::Extrusion(_) => return None,
+    })
+}
+
+/// A plane as a [`Snap`].
+impl Snap for Plane {
+    fn foot(&self, p: Point3, _near: Point3) -> Option<(Point3, Vector3)> {
+        let n = self.normal.into_inner();
+        Some((p - n * (p - self.origin).dot(&n), n))
+    }
+}
+
+/// Where the ray `o` + t·`d` meets the surface near `q` (a point found on the
+/// display triangles), by Newton's method on the distance along the normal;
+/// `None` when it does not converge, grazes the surface or ends farther than
+/// `reach` from `q`.
+pub fn ray_onto(snap: &dyn Snap, o: Point3, d: Vector3, q: Point3, reach: Real) -> Option<Point3> {
+    let d = d.try_normalize(1e-12)?;
+    // Start on the ray, at q's place along it.
+    let mut x = o + d * (q - o).dot(&d);
+    for _ in 0..30 {
+        let (f, n) = snap.foot(x, q)?;
+        let den = d.dot(&n);
+        if den.abs() < 1e-3 {
+            return None;
+        }
+        let t = (f - x).dot(&n) / den;
+        x += d * t;
+        if t.abs() < 1e-12 * (1.0 + x.coords.norm()) {
+            break;
+        }
+    }
+    let (f, _) = snap.foot(x, q)?;
+    ((f - x).norm() < 1e-7 && (x - q).norm() <= reach).then_some(x)
+}
+
+/// The nearest point of `tris`' faces to `p` on the exact surface: the
+/// surface's foot when it lies on the faces (near their triangles), else the
+/// display point carried onto the surface (the face's boundary is nearest).
+pub fn closest_onto(snap: &dyn Snap, tris: &[Tri], p: Point3, q: Point3, reach: Real) -> Point3 {
+    if let Some((f, _)) = snap.foot(p, q)
+        && closest_on(tris, f).is_some_and(|m| (m - f).norm() <= reach)
+    {
+        return f;
+    }
+    match snap.foot(q, q) {
+        Some((f, _)) if (f - q).norm() <= reach => f,
+        _ => q,
+    }
+}
+
+/// The point of both surfaces nearest `x` (alternating Newton steps onto the
+/// line where their tangent planes meet); `None` where they touch (parallel
+/// normals) or it does not converge within `reach` of `x`.
+pub fn meet_onto(
+    a: &dyn Snap,
+    b: &dyn Snap,
+    x: Point3,
+    near: Point3,
+    reach: Real,
+) -> Option<Point3> {
+    let mut y = x;
+    for _ in 0..40 {
+        let (fa, na) = a.foot(y, near)?;
+        let (fb, nb) = b.foot(y, near)?;
+        let (ra, rb) = ((fa - y).dot(&na), (fb - y).dot(&nb));
+        let c = na.dot(&nb);
+        let det = 1.0 - c * c;
+        if det < 1e-8 {
+            return None;
+        }
+        // y + α·na + β·nb on both tangent planes, nearest y.
+        let al = (ra - c * rb) / det;
+        let be = (rb - c * ra) / det;
+        let step = na * al + nb * be;
+        y += step;
+        if step.norm() < 1e-12 * (1.0 + y.coords.norm()) {
+            break;
+        }
+    }
+    let ok = |s: &dyn Snap| s.foot(y, near).is_some_and(|(f, _)| (f - y).norm() < 1e-7);
+    (ok(a) && ok(b) && (y - x).norm() <= reach).then_some(y)
+}
+
+/// A cubic Bézier span at `t`.
+pub fn bezier_at(s: &[Point3], t: Real) -> Point3 {
+    let u = 1.0 - t;
+    let w = [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t];
+    Point3::from(
+        s.iter()
+            .zip(w)
+            .fold(Vector3::zeros(), |acc, (p, w)| acc + p.coords * w),
+    )
+}
+
+/// Distance from `p` to a span (sampled finely, then the nearest piece).
+fn span_distance(span: &[Point3], p: Point3) -> Real {
+    let n = 32;
+    let pts: Vec<Point3> = (0..=n)
+        .map(|k| bezier_at(span, k as Real / n as Real))
+        .collect();
+    pts.windows(2)
+        .map(|w| {
+            let (a, b) = (w[0], w[1]);
+            let ab = b - a;
+            let t = ((p - a).dot(&ab) / ab.norm_squared().max(1e-300)).clamp(0.0, 1.0);
+            (a + ab * t - p).norm()
+        })
+        .fold(Real::INFINITY, Real::min)
+}
+
+/// How finely the curves are refined.
+#[derive(Clone, Copy, Debug)]
+pub struct Refine {
+    /// The largest distance the sketch's spline may keep from the exact curve
+    /// and surface (mm).
+    pub tol: Real,
+    /// How far an exact point may lie from the display one (mm).
+    pub reach: Real,
+    /// The most points of one curve.
+    pub cap: usize,
+}
+
+impl Refine {
+    /// The defaults for a part of `size` (its box's diagonal): 1e-5 × size,
+    /// within 1e-5 … 1e-3 mm.
+    pub fn for_size(size: Real) -> Self {
+        Refine {
+            tol: (1e-5 * size).clamp(1e-5, 1e-3),
+            reach: (2e-3 * size).max(0.05),
+            cap: 1000,
+        }
+    }
+}
+
+/// Points along a curve added until the interpolation spline through them
+/// stays within `r.tol` of the curve and of the surface: `at(s)` gives the
+/// curve's exact point at parameter `s` (`None` where it has none), `off(x)`
+/// how far a point lies from the surface(s). `pts` holds (parameter, point)
+/// pairs in order, the ends included.
+fn refine_run(
+    mut pts: Vec<(Real, Point3)>,
+    at: &dyn Fn(Real) -> Option<Point3>,
+    off: &dyn Fn(Point3, Point3) -> Real,
+    r: Refine,
+) -> Vec<Point3> {
+    for _ in 0..16 {
+        if pts.len() >= r.cap {
+            break;
+        }
+        let ps: Vec<Point3> = pts.iter().map(|x| x.1).collect();
+        let spans = crate::part::sketch3d::interpolation_spans(&ps);
+        let mut add: Vec<(usize, Real, Point3)> = Vec::new();
+        for (i, sp) in spans.iter().enumerate() {
+            let (s0, s1) = (pts[i].0, pts[i + 1].0);
+            let sm = 0.5 * (s0 + s1);
+            let Some(m) = at(sm) else { continue };
+            let mut err = span_distance(sp, m);
+            for t in [0.25, 0.5, 0.75] {
+                err = err.max(off(bezier_at(sp, t), pts[i].1));
+            }
+            if err > r.tol && (m - pts[i].1).norm() > 1e-9 && (m - pts[i + 1].1).norm() > 1e-9 {
+                add.push((i, sm, m));
+            }
+        }
+        if add.is_empty() {
+            break;
+        }
+        for (i, sm, m) in add.into_iter().rev() {
+            if pts.len() >= r.cap {
+                break;
+            }
+            pts.insert(i + 1, (sm, m));
+        }
+    }
+    pts.into_iter().map(|x| x.1).collect()
+}
+
+/// [`project_onto`] onto the exact surface `snap`, the source curves given as
+/// `src(s)`, `s` in 0..1: `n` + 1 points along each to start, then more
+/// until the spline through them follows the projected curve within
+/// `r.tol`; where a curve leaves the faces, its piece ends at the faces' edge
+/// (found by halving). Each projected point is the display triangles' one
+/// carried onto the exact surface (see [`ray_onto`], [`closest_onto`]).
+pub fn project_exact(
+    src: &[&dyn Fn(Real) -> Point3],
+    tris: &[Tri],
+    how: Projection,
+    snap: &dyn Snap,
+    n: usize,
+    r: Refine,
+) -> Vec<Vec<Point3>> {
+    let one = |p: Point3| -> Option<Point3> {
+        match how {
+            Projection::Along(d) => {
+                let d = d.try_normalize(1e-12)?;
+                let q = ray_hit(tris, p, d, true)?;
+                Some(ray_onto(snap, p, d, q, r.reach).unwrap_or(q))
+            }
+            Projection::Closest => {
+                let q = closest_on(tris, p)?;
+                Some(closest_onto(snap, tris, p, q, r.reach))
+            }
+        }
+    };
+    let off = |x: Point3, near: Point3| match snap.foot(x, near) {
+        Some((f, _)) => (f - x).norm(),
+        None => Real::INFINITY,
+    };
+    let n = n.clamp(2, r.cap);
+    let mut out = Vec::new();
+    for c in src {
+        let at = |s: Real| one(c(s));
+        let samples: Vec<(Real, Option<Point3>)> = (0..=n)
+            .map(|i| {
+                let s = i as Real / n as Real;
+                (s, at(s))
+            })
+            .collect();
+        // The edge of the faces between a hit `a` and a miss `b`.
+        let edge = |a: Real, b: Real| -> Option<(Real, Point3)> {
+            let (mut a, mut b) = (a, b);
+            let mut got = None;
+            for _ in 0..30 {
+                let m = 0.5 * (a + b);
+                match at(m) {
+                    Some(q) => {
+                        got = Some((m, q));
+                        a = m;
+                    }
+                    None => b = m,
+                }
+            }
+            got
+        };
+        let mut run: Vec<(Real, Point3)> = Vec::new();
+        let finish = |run: &mut Vec<(Real, Point3)>, out: &mut Vec<Vec<Point3>>| {
+            if run.len() >= 2 {
+                out.push(refine_run(std::mem::take(run), &at, &off, r));
+            }
+            run.clear();
+        };
+        for i in 0..samples.len() {
+            match samples[i] {
+                (s, Some(q)) => {
+                    if run.is_empty()
+                        && i > 0
+                        && let Some(e) = edge(s, samples[i - 1].0)
+                        && (e.1 - q).norm() > 1e-9
+                    {
+                        run.push(e);
+                    }
+                    run.push((s, q));
+                }
+                (s, None) => {
+                    if let Some(&(s0, q0)) = run.last()
+                        && let Some(e) = edge(s0, s)
+                        && (e.1 - q0).norm() > 1e-9
+                    {
+                        run.push(e);
+                    }
+                    finish(&mut run, &mut out);
+                }
+            }
+        }
+        finish(&mut run, &mut out);
+    }
+    out
+}
+
+/// A polyline of points on both surfaces (from their display triangles)
+/// carried onto the exact curve where they meet, then refined until the
+/// spline through its points stays within `r.tol` of both: each new point is
+/// the span's middle carried onto the curve. Points that cannot be carried
+/// keep their place.
+pub fn meet_exact(line: &[Point3], a: &dyn Snap, b: &dyn Snap, r: Refine) -> Vec<Point3> {
+    let carry = |x: Point3, near: Point3| meet_onto(a, b, x, near, r.reach);
+    let pts: Vec<(Real, Point3)> = line
+        .iter()
+        .enumerate()
+        .map(|(i, &x)| (i as Real, carry(x, x).unwrap_or(x)))
+        .collect();
+    let mut pts = pts;
+    pts.dedup_by(|x, y| (x.1 - y.1).norm() < 1e-9);
+    if pts.len() < 2 {
+        return pts.into_iter().map(|x| x.1).collect();
+    }
+    // The curve's point "at" a parameter: the current spline's middle carried
+    // onto the curve. Parameters are the polyline's indices, so the span is
+    // found again from them.
+    let off = |x: Point3, near: Point3| {
+        let d = |s: &dyn Snap| match s.foot(x, near) {
+            Some((f, _)) => (f - x).norm(),
+            None => Real::INFINITY,
+        };
+        d(a).max(d(b))
+    };
+    let mut cur = pts;
+    for _ in 0..16 {
+        if cur.len() >= r.cap {
+            break;
+        }
+        let ps: Vec<Point3> = cur.iter().map(|x| x.1).collect();
+        let spans = crate::part::sketch3d::interpolation_spans(&ps);
+        let mut add = Vec::new();
+        for (i, sp) in spans.iter().enumerate() {
+            let m = bezier_at(sp, 0.5);
+            let Some(y) = carry(m, ps[i]) else { continue };
+            let mut err = (y - m).norm();
+            for t in [0.25, 0.75] {
+                err = err.max(off(bezier_at(sp, t), ps[i]));
+            }
+            if err > r.tol && (y - ps[i]).norm() > 1e-9 && (y - ps[i + 1]).norm() > 1e-9 {
+                add.push((i, 0.5 * (cur[i].0 + cur[i + 1].0), y));
+            }
+        }
+        if add.is_empty() {
+            break;
+        }
+        for (i, s, y) in add.into_iter().rev() {
+            if cur.len() >= r.cap {
+                break;
+            }
+            cur.insert(i + 1, (s, y));
+        }
+    }
+    cur.into_iter().map(|x| x.1).collect()
+}
+
+/// The largest distance of the interpolation spline through `pts` (sampled
+/// `per_span` times a span) from the surface(s) `off` measures.
+pub fn spline_off(pts: &[Point3], per_span: usize, off: &dyn Fn(Point3, Point3) -> Real) -> Real {
+    let spans = crate::part::sketch3d::interpolation_spans(pts);
+    let mut worst: Real = 0.0;
+    for (i, sp) in spans.iter().enumerate() {
+        for k in 0..=per_span {
+            let x = bezier_at(sp, k as Real / per_span as Real);
+            worst = worst.max(off(x, pts[i]));
+        }
+    }
+    worst
+}
+
 /// Which coordinates an equation curve's three expressions give.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum EquationKind {

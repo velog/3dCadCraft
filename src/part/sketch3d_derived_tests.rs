@@ -31,6 +31,7 @@ fn part_with(def: CurveDef, steps: usize) -> PartDocument {
         works: &part.work,
         sketches: &part.sketches,
         vars: &vars,
+        exact: &part.exact_bodies.0,
     };
     let lines = compute(&def, &inp, steps).unwrap();
     let pieces = curve_points(lines, steps, 50.0);
@@ -127,6 +128,7 @@ fn equation_curve_follows_a_parameter() {
         works: &part.work,
         sketches: &part.sketches,
         vars: &vars,
+        exact: &part.exact_bodies.0,
     };
     let pieces = curve_points(compute(&def, &inp, 16).unwrap(), 16, 100.0);
     s.add_derived(def, 16, &pieces).unwrap();
@@ -180,6 +182,7 @@ fn projection_follows_the_face_and_the_sketch() {
         works: &part.work,
         sketches: &part.sketches,
         vars: &vars,
+        exact: &part.exact_bodies.0,
     };
     let pieces = curve_points(compute(&def, &inp, 24).unwrap(), 24, 50.0);
     assert_eq!(pieces.len(), 1);
@@ -222,6 +225,7 @@ fn silhouette_and_shape_changes_replace_the_curves() {
         works: &part.work,
         sketches: &part.sketches,
         vars: &vars,
+        exact: &part.exact_bodies.0,
     };
     let pieces = curve_points(compute(&def, &inp, 8).unwrap(), 8, 50.0);
     assert!(pieces.is_empty());
@@ -265,6 +269,7 @@ fn an_old_sketch_without_definitions_reads_and_stays() {
         works: &works,
         sketches: &[],
         vars: &vars,
+        exact: &[],
     };
     assert!(t.update_derived(&inp).is_empty());
     assert_eq!(t, s);
