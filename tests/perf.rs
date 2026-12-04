@@ -1022,6 +1022,138 @@ fn speed_budgets() {
                 ms,
             ));
         }
+        // Recognize Relationships' Find on a STEP import: 60 bolted joints (lower plate, upper
+        // plate, bolt, nut; 240 components) written as one STEP assembly and imported, curved
+        // parts meshed as the importer meshes them (spec 7.7c).
+        {
+            use cadcraft3d::assembly::import::step_project;
+            use cadcraft3d::assembly::recognize::{Options, recognize};
+            use cadcraft3d::assembly::tree::Linked;
+            use cadcraft3d::document::{DocRef, DocumentData, Project};
+            use cadcraft3d::kernel::exact::{StepProduct, step_bodies, step_text};
+            use cadcraft3d::part::primitive::add_primitive;
+            use cadcraft3d::part::{
+                ExtentDirection, ExtrudeFeature, Operation, OriginPlane, PlaneRef,
+                PrimitiveFeature, PrimitiveKind, SketchPlacement,
+            };
+            use cadcraft3d::sketch::Point2;
+            let xy = || SketchPlacement::on_origin_plane(OriginPlane::XY);
+            let on = |face: &str| SketchPlacement {
+                plane: PlaneRef::Face(face.into()),
+                ..Default::default()
+            };
+            let at0 = || [Point2::new(0.0, 0.0)];
+            // A block 2a × 2b × h with a hole of radius r through its centre.
+            let block = |a: Real, b: Real, h: Real, r: Real| {
+                let mut part = PartDocument::default();
+                let f = PrimitiveFeature::extrude(&part, h);
+                add_primitive(
+                    &mut part,
+                    PrimitiveKind::Box,
+                    xy(),
+                    &[at0()[0], Point2::new(a, b)],
+                    f,
+                )
+                .unwrap();
+                let mut e = ExtrudeFeature::new(Vec::new(), h + 2.0);
+                e.operation = Operation::Cut;
+                e.direction = ExtentDirection::Flipped;
+                add_primitive(
+                    &mut part,
+                    PrimitiveKind::Cylinder,
+                    on("Extrusion1:End"),
+                    &[at0()[0], Point2::new(r, 0.0)],
+                    PrimitiveFeature::Extrude(e),
+                )
+                .unwrap();
+                part
+            };
+            // A bolt: a head of radius 7 and height 5, a shank of radius 4 and length 21.
+            let bolt = || {
+                let mut part = PartDocument::default();
+                let f = PrimitiveFeature::extrude(&part, 5.0);
+                add_primitive(
+                    &mut part,
+                    PrimitiveKind::Cylinder,
+                    xy(),
+                    &[at0()[0], Point2::new(7.0, 0.0)],
+                    f,
+                )
+                .unwrap();
+                let mut e = ExtrudeFeature::new(Vec::new(), 21.0);
+                e.operation = Operation::Join;
+                add_primitive(
+                    &mut part,
+                    PrimitiveKind::Cylinder,
+                    on("Extrusion1:Start"),
+                    &[at0()[0], Point2::new(4.0, 0.0)],
+                    PrimitiveFeature::Extrude(e),
+                )
+                .unwrap();
+                part
+            };
+            let mut parts = [
+                block(20.0, 20.0, 10.0, 4.0),
+                block(20.0, 20.0, 6.0, 4.0),
+                bolt(),
+                block(7.0, 7.0, 5.0, 4.0),
+            ];
+            let mut solids = Vec::new();
+            for p in &mut parts {
+                p.regenerate().unwrap();
+                solids.extend(p.exact_bodies.0.iter().cloned());
+            }
+            let text = step_text(&solids, "Bolted").unwrap();
+            let mut read = step_bodies(&text, "Import1").unwrap();
+            let mut children = Vec::new();
+            for k in 0..60 {
+                let (x, y) = (100.0 * (k % 10) as Real, 100.0 * (k / 10) as Real);
+                for (b, (name, z)) in [
+                    ("Lower", 0.0),
+                    ("Upper", 10.0),
+                    ("Bolt", 16.0),
+                    ("Nut", -5.0),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    children.push(StepProduct {
+                        name: format!("{name}{k}"),
+                        transform: nalgebra::Matrix4::new_translation(&nalgebra::Vector3::new(
+                            x, y, z,
+                        )),
+                        bodies: vec![b],
+                        children: Vec::new(),
+                    });
+                }
+            }
+            read.tree = vec![StepProduct {
+                name: "Bolted".into(),
+                transform: nalgebra::Matrix4::identity(),
+                bodies: Vec::new(),
+                children,
+            }];
+            let mut p = Project::new("bolted");
+            let made = step_project(&read, &text, "bolted.step", &mut p).unwrap();
+            p.rebuild_unmeshed_parts();
+            let top = made.top.unwrap();
+            let Some(DocumentData::Assembly(a)) = p.document(top).map(|d| d.data.clone()) else {
+                panic!("no assembly");
+            };
+            let linked = Linked::new();
+            let mut n = 0;
+            let ms = median_ms(3, || {
+                n = recognize(&p, &linked, DocRef::local(top), &a, &Options::default())
+                    .proposals
+                    .len();
+            });
+            assert!(n >= 180, "every bolt, plate and nut related: {n}");
+            rows.push((
+                "assembly: Recognize Relationships' Find on a STEP import of 240 bolted components",
+                150.0,
+                ms,
+            ));
+        }
         rows.push((
             "frame analysis: static run of a grid of 312 beams",
             100.0,
