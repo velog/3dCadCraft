@@ -64,6 +64,9 @@ pub struct Session {
     /// The session is the running app's (spec 0.7 §3.9): the project tools that would replace
     /// the user's project are refused.
     pub hosted: bool,
+    /// A changing tool that changed nothing this time (`recognize_relationships` without
+    /// `apply`): no Undo step, the project stays unsaved or saved as it was.
+    pub unchanged: bool,
 }
 
 impl Default for Session {
@@ -84,6 +87,7 @@ impl Clone for Session {
             dirty: self.dirty,
             read_only: self.read_only,
             hosted: self.hosted,
+            unchanged: false,
         }
     }
 }
@@ -100,6 +104,7 @@ impl Session {
             dirty: false,
             read_only: false,
             hosted: false,
+            unchanged: false,
         }
     }
 

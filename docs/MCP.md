@@ -109,6 +109,13 @@ Faces are named persistently (`Extrusion1:End`); `faces` also gives each a short
 `Extrusion1:+X`) and its direction, and every face argument accepts the alias. `face_at` finds the face
 under a point or along a ray.
 
+## Imported parts
+
+`recognize_features` turns an imported STEP body into features (Recognize Features): called alone it
+lists the items it found (`index`, `kind`, `label`) and what it leaves with the reason, and changes
+nothing; `{apply: true}` adds them all, or `{apply: true, items: [0, 2]}` the chosen ones, as one Undo
+step. `blends`, `shapes`, `base` and `patterns` (default true) are the command's check boxes.
+
 ## Driving it by hand
 
 One JSON-RPC message per line on stdin, answers on stdout:

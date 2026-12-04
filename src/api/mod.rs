@@ -21,6 +21,7 @@ pub mod mcp;
 pub mod more;
 pub mod names;
 pub mod part;
+pub mod recognize;
 pub mod session;
 pub mod tools;
 

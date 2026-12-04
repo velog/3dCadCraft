@@ -214,6 +214,10 @@ impl CadCraftApp {
 
     /// Takes a changing call's result: one Undo step `AI: <command>` (spec 0.7 §3.9).
     pub(super) fn ai_take(&mut self, tool: &Tool, work: Session) {
+        if work.unchanged {
+            // Listed only: nothing to take, no Undo step.
+            return;
+        }
         self.checkpoint(&crate::api::host::job_label(tool));
         let empty = self.part().body.faces().next().is_none();
         let active = work.active;

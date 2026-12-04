@@ -1725,3 +1725,136 @@ fn a_tapered_block_is_no_base() {
         found.left
     );
 }
+
+/// A survey of the STEP files under `tests/` (spec 7.7b): one line per file
+/// with what was found, what was built, whether the base replaced the
+/// import, why anything was left and the time taken.
+///
+/// `cargo test --no-default-features -p cadcraft3d-core --lib recognize_corpus -- --ignored --nocapture`
+#[test]
+#[ignore = "a survey of the STEP files in tests/, run by hand"]
+fn recognize_corpus() {
+    use std::time::Instant;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests");
+    let mut files = Vec::new();
+    let mut dirs = vec![
+        root.join("step_corpus"),
+        root.join("data"),
+        root.join("oracle"),
+    ];
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else if p
+                .extension()
+                .and_then(|x| x.to_str())
+                .is_some_and(|x| x.eq_ignore_ascii_case("step") || x.eq_ignore_ascii_case("stp"))
+            {
+                files.push(p);
+            }
+        }
+    }
+    files.sort();
+    if let Ok(only) = std::env::var("RECOGNIZE_ONLY") {
+        files.retain(|f| f.to_string_lossy().contains(&only));
+    }
+    // Each file on a thread of its own, at most `RECOGNIZE_SECONDS` (60): a
+    // file that takes longer is reported with the phase it was in.
+    let cap = std::env::var("RECOGNIZE_SECONDS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(60);
+    for f in files {
+        let name = f
+            .strip_prefix(&root)
+            .unwrap_or(&f)
+            .to_string_lossy()
+            .replace(std::path::MAIN_SEPARATOR, "/");
+        let text = String::from_utf8_lossy(&std::fs::read(&f).unwrap()).into_owned();
+        let (tx, rx) = std::sync::mpsc::channel::<(bool, String)>();
+        let start = Instant::now();
+        std::thread::spawn(move || survey_one(&text, &tx));
+        let mut phase = String::from("import");
+        loop {
+            let left = std::time::Duration::from_secs(cap).saturating_sub(start.elapsed());
+            match rx.recv_timeout(left) {
+                Ok((true, line)) => {
+                    println!("{name}: {line}");
+                    break;
+                }
+                Ok((false, p)) => phase = p,
+                Err(_) => {
+                    println!("{name}: over {cap} s in {phase}");
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// One file of [`recognize_corpus`]: sends the phases as they start
+/// (`false`), then the result line (`true`).
+fn survey_one(text: &str, tx: &std::sync::mpsc::Sender<(bool, String)>) {
+    use std::time::Instant;
+    let t0 = Instant::now();
+    let mut q = PartDocument::default();
+    let ok = q
+        .add_body_op(BodyOpFeature::new(BodyOp::Import(ImportOp::new(
+            "part.step",
+            text,
+        ))))
+        .is_ok()
+        && q.feature_health.is_empty();
+    let solids = q.body.solids().filter(|(_, s)| !s.open).count();
+    if !ok || solids == 0 {
+        let _ = tx.send((true, format!("no solid ({} ms)", t0.elapsed().as_millis())));
+        return;
+    }
+    let t_import = t0.elapsed();
+    let faces = q.body.faces().count();
+    let _ = tx.send((false, format!("find ({faces} faces)")));
+    let t1 = Instant::now();
+    let found = find(&q, Standards::global());
+    let t_find = t1.elapsed();
+    let all: Vec<usize> = (0..found.items()).collect();
+    let labels: Vec<String> = all.iter().map(|&i| found.item_label(i)).collect();
+    let _ = tx.send((
+        false,
+        format!("propose ({faces} faces; found {})", labels.join("; ")),
+    ));
+    let t2 = Instant::now();
+    let (built, base, dropped) = if all.is_empty() {
+        (0, false, Vec::new())
+    } else {
+        match propose(&q, &found, &all, true) {
+            Ok(p) => (
+                all.len() - p.dropped.len(),
+                import_ids(&p.part).is_empty(),
+                p.dropped
+                    .iter()
+                    .map(|(i, e)| format!("{}: {e}", labels[*i]))
+                    .collect(),
+            ),
+            Err(e) => (0, false, vec![format!("all: {e}")]),
+        }
+    };
+    let t_prop = t2.elapsed();
+    let mut line = format!(
+        "{faces} faces, found {} [{}], built {built}, base {}, import {} ms, find {} ms, propose {} ms",
+        all.len(),
+        labels.join("; "),
+        if base { "replaced" } else { "kept" },
+        t_import.as_millis(),
+        t_find.as_millis(),
+        t_prop.as_millis(),
+    );
+    for l in &found.left {
+        line += &format!("\n    left: {}", l.reason);
+    }
+    for d in dropped {
+        line += &format!("\n    dropped: {d}");
+    }
+    let _ = tx.send((true, line));
+}

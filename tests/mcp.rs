@@ -803,3 +803,87 @@ fn library_lists_families() {
     );
     assert!(e.starts_with("Place from Library: "), "{e}");
 }
+
+#[test]
+fn recognize_features_lists_then_applies() {
+    use cadcraft3d::part::import::ImportOp;
+    use cadcraft3d::part::{BodyOp, BodyOpFeature, PartDocument};
+    // A plate with a clearance hole, written to STEP and imported into a new project.
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = plate(60.0, 40.0, 10.0);
+    ok(
+        &mut s,
+        "hole",
+        json!({"face": "Extrusion1:End", "centers": [[20, 20, 10]], "type": "simple", "diameter": 8, "through_all": true}),
+    );
+    let path = dir.path().join("plate.step");
+    ok(
+        &mut s,
+        "export",
+        json!({"path": path.display().to_string()}),
+    );
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut q = PartDocument::default();
+    q.add_body_op(BodyOpFeature::new(BodyOp::Import(ImportOp::new(
+        "plate.step",
+        text.as_str(),
+    ))))
+    .unwrap();
+    let mut project = Project::new("Imported");
+    project.add_document("Plate", DocumentData::Part(q));
+    let mut s = Session::new(project);
+    let v0 = volume(&mut s);
+
+    // Listing changes nothing: no Undo step.
+    let l = ok(&mut s, "recognize_features", json!({}));
+    let items = l["items"].as_array().unwrap();
+    let kinds: Vec<&str> = items.iter().map(|i| i["kind"].as_str().unwrap()).collect();
+    assert!(kinds.contains(&"holes"), "{l}");
+    assert!(kinds.contains(&"base"), "{l}");
+    assert!(l.get("applied").is_none());
+    assert_eq!(ok(&mut s, "status", json!({}))["undo"], Value::Null);
+    let only_holes = ok(
+        &mut s,
+        "recognize_features",
+        json!({"blends": false, "shapes": false, "base": false}),
+    );
+    assert!(
+        only_holes["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|i| i["kind"] == "holes"),
+        "{only_holes}"
+    );
+
+    // Applying adds the features as one Undo step, with the same volume.
+    let a = ok(&mut s, "recognize_features", json!({"apply": true}));
+    let added = a["applied"]["added"].as_array().unwrap();
+    assert!(
+        added
+            .iter()
+            .any(|f| f.as_str().unwrap().starts_with("Hole")),
+        "{a}"
+    );
+    assert!(
+        (volume(&mut s) - v0).abs() < 1e-3 * v0,
+        "{} vs {v0}",
+        volume(&mut s)
+    );
+    assert_eq!(
+        ok(&mut s, "status", json!({}))["undo"],
+        "Recognize Features"
+    );
+    // Nothing imported is left: a second call is refused.
+    let e = err(&mut s, "recognize_features", json!({}));
+    assert!(e.contains("no imported body"), "{e}");
+    ok(&mut s, "undo", json!({}));
+    assert_eq!(ok(&mut s, "status", json!({}))["undo"], Value::Null);
+    // A wrong index is refused and changes nothing.
+    let e = err(
+        &mut s,
+        "recognize_features",
+        json!({"apply": true, "items": [99]}),
+    );
+    assert!(e.contains("no item 99"), "{e}");
+}
