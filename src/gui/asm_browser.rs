@@ -282,6 +282,9 @@ impl CadCraftApp {
                     }
                 });
             }
+            if query.is_empty() {
+                self.motion_links_tree(ui);
+            }
             // Assembly features with their participants (spec 3.10 §3.8).
             if query.is_empty() {
                 self.asm_sketches_tree(ui);
