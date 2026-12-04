@@ -144,6 +144,16 @@ impl Section {
         }
     }
 
+    /// How fast its radius grows along the axis (dr/dz): 0 but for a cone.
+    pub fn slope(&self) -> f64 {
+        let (d1, d2) = self.diameters();
+        if self.length > 0.0 {
+            (d2 - d1) / 2.0 / self.length
+        } else {
+            0.0
+        }
+    }
+
     /// The diameter at `s` from its start (a groove's floor counts).
     pub fn diameter_at(&self, s: f64) -> f64 {
         let (d1, d2) = self.diameters();
@@ -373,7 +383,7 @@ impl ShaftDesign {
                 Some(q) => {
                     let (r2, rq) = (s.diameters().1 / 2.0, q.diameters().0 / 2.0);
                     let (e, _, _) = corner(r2, rq, s.end, q.start);
-                    corner_back(r2, rq, e)
+                    corner_back(r2, rq, e, s.slope())
                 }
             }
         } else {
@@ -387,7 +397,10 @@ impl ShaftDesign {
                     let (rp, rn) = (p.diameters().1 / 2.0, s.diameters().0 / 2.0);
                     let (_, st, _) = corner(rp, rn, p.end, s.start);
                     if rp > rn + 1e-9 {
-                        size(st)
+                        match st {
+                            EdgeFeature::Fillet(f) => fillet_reach(f, s.slope(), false),
+                            other => size(other),
+                        }
                     } else if rp < rn - 1e-9 {
                         chamfer(st)
                     } else {
@@ -418,19 +431,46 @@ impl ShaftDesign {
                 return Err(format!("section {n}: a polygon needs at least 3 sides"));
             }
             // A round section next to a polygon must clear its corners or stay
-            // inside its flats.
+            // inside its flats, where they meet (after a chamfer of the round
+            // side's edge there); two polygons must nest.
             if k > 0 {
                 let p = &self.sections[k - 1];
-                for (poly, round, r) in [(p, s, s.diameters().0), (s, p, p.diameters().1)] {
+                let chamfer = |e: EdgeFeature| match e {
+                    EdgeFeature::Chamfer(c) => 2.0 * c,
+                    _ => 0.0,
+                };
+                let meets = [
+                    (p, s, s.diameters().0 - chamfer(s.start)),
+                    (s, p, p.diameters().1 - chamfer(p.end)),
+                ];
+                for (poly, round, r) in meets {
                     if let SectionShape::Polygon { d, .. } = poly.shape
                         && !matches!(round.shape, SectionShape::Polygon { .. })
                     {
                         let inner = poly.diameters().0;
                         if r > inner - 1e-3 && r < d + 1e-3 {
                             return Err(format!(
-                                "section {n}: a round section beside a polygon must be larger                                  than its corners ({d:.2} mm) or smaller than its flats ({inner:.2} mm)"
+                                "section {n}: where a round section meets a polygon (after its chamfer) \
+                                 it must be larger than the corners ({d:.2} mm) or smaller than the \
+                                 flats ({inner:.2} mm)"
                             ));
                         }
+                    }
+                }
+                if let (SectionShape::Polygon { d: da, .. }, SectionShape::Polygon { d: db, .. }) =
+                    (p.shape, s.shape)
+                {
+                    let (corners, flats) = if da <= db {
+                        (da, s.diameters().0)
+                    } else {
+                        (db, p.diameters().0)
+                    };
+                    if corners > flats - 1e-3 {
+                        return Err(format!(
+                            "section {n}: two polygons side by side must nest: the smaller one's \
+                             corners (Ø{corners:.2} mm) inside the larger one's flats \
+                             (Ø{flats:.2} mm); make equal ones one section"
+                        ));
                     }
                 }
             }
@@ -452,7 +492,52 @@ impl ShaftDesign {
                 if g.at < a0 - 1e-9 || g.at + g.width > s.length - a1 + 1e-9 {
                     let side = if g.at < a0 - 1e-9 { "left" } else { "right" };
                     return Err(format!(
-                        "section {n}: a groove overlaps the chamfer or fillet at its {side} end                          (a relief takes the edge's place: remove one of them)"
+                        "section {n}: a groove overlaps the chamfer or fillet at its {side} end \
+                         (a relief takes the edge's place: remove one of them)"
+                    ));
+                }
+            }
+            // A groove right at a step's shoulder on the larger side ends where
+            // the fillet at the foot of the step begins at the latest.
+            for g in &s.grooves {
+                let r = d1 / 2.0;
+                let turned = |q: &Section| !matches!(q.shape, SectionShape::Polygon { .. });
+                let foot = if g.at <= 1e-9 {
+                    k.checked_sub(1)
+                        .map(|i| &self.sections[i])
+                        .filter(|p| turned(p))
+                        .and_then(|p| {
+                            let rp = p.diameters().1 / 2.0;
+                            match corner(rp, r, p.end, s.start).0 {
+                                EdgeFeature::Fillet(f) if rp < r => {
+                                    Some(rp + fillet_tangent(f, p.slope(), true))
+                                }
+                                _ => None,
+                            }
+                        })
+                } else {
+                    None
+                };
+                let foot = foot.or_else(|| {
+                    if g.at + g.width < s.length - 1e-9 {
+                        return None;
+                    }
+                    let q = self.sections.get(k + 1).filter(|q| turned(q))?;
+                    let rq = q.diameters().0 / 2.0;
+                    match corner(r, rq, s.end, q.start).1 {
+                        EdgeFeature::Fillet(f) if rq < r => {
+                            Some(rq + fillet_tangent(f, q.slope(), false))
+                        }
+                        _ => None,
+                    }
+                });
+                if let Some(top) = foot
+                    && r - g.depth < top - 1e-9
+                {
+                    return Err(format!(
+                        "section {n}: a groove at the step reaches into the fillet at its foot \
+                         (the groove's floor must stay at or above Ø{:.2} mm)",
+                        2.0 * top
                     ));
                 }
             }
@@ -462,6 +547,18 @@ impl ShaftDesign {
                 {
                     return Err(format!(
                         "section {n}: a chamfer or fillet must be shorter than the section"
+                    ));
+                }
+            }
+            if s.thread {
+                let SectionShape::Cylinder { d } = s.shape else {
+                    return Err(format!("section {n}: threads go on cylinders only"));
+                };
+                let name = format!("M{}", num(d));
+                if ThreadSpec::from_table(Standards::global(), ISO_METRIC, &name, false).is_none() {
+                    return Err(format!(
+                        "section {n}: there is no ISO metric coarse thread {name}: \
+                         give the cylinder a thread's diameter"
                     ));
                 }
             }
@@ -576,7 +673,8 @@ impl ShaftDesign {
                 }
             } else if let Some(p) = prev {
                 let rp = p.diameters().1 / 2.0;
-                step(segs, rp, r1, z0, p.end, s.start, &tag, k);
+                let slopes = (p.slope(), s.slope());
+                step(segs, (rp, r1), z0, (p.end, s.start), slopes, &tag, k);
             } else if segs.is_empty() {
                 // After a polygon: a chamfer of this section's start.
                 if let EdgeFeature::Chamfer(c) = s.start {
@@ -614,7 +712,7 @@ impl ShaftDesign {
                     let q = &self.sections[k + 1];
                     let rq = q.diameters().0 / 2.0;
                     let (end, _, _) = corner(r2, rq, s.end, q.start);
-                    let back = corner_back(r2, rq, end);
+                    let back = corner_back(r2, rq, end, s.slope());
                     let rb = r2 + (r1 - r2) * back / s.length;
                     segs.push(line(rb, z1 - back, &tag));
                 }
@@ -629,6 +727,29 @@ impl ShaftDesign {
                     format!("S{}:Shoulder", k + 2)
                 };
                 runs.push(turned(from, segs, &after));
+            }
+        }
+        // A groove at the shaft's very start or end, or beside a polygon: its
+        // side lies in the plane of the disc or the planar face joining the
+        // runs, which came back over it (the solid failed, or the bore into that
+        // end found nothing to cut). That face takes its place.
+        for run in &mut runs {
+            let AxialShape::Turned { from, segs } = &mut run.shape else {
+                continue;
+            };
+            while segs.len() > 1
+                && segs[0].arc.is_none()
+                && (segs[0].to[1] - from[1]).abs() <= 1e-12
+            {
+                *from = segs.remove(0).to;
+            }
+            while segs.len() > 1 {
+                let n = segs.len();
+                let a = segs[n - 2].to;
+                if (segs[n - 1].to[1] - a[1]).abs() > 1e-12 || segs[n - 1].arc.is_some() {
+                    break;
+                }
+                segs.pop();
             }
         }
         Ok(AxialOp {
@@ -663,7 +784,22 @@ fn corner(
     (end, start, false)
 }
 
-fn corner_back(r_end: f64, r_next: f64, end: EdgeFeature) -> f64 {
+/// How far from the corner a fillet of radius `f` touches the two lines meeting
+/// there, square to the shoulder and along a section of slope `s` (dr/dz): at
+/// the end of that section before a step up (`up`), or at its start after a
+/// step down. `f` for a cylinder; a cone leans the corner open or shut.
+fn fillet_tangent(f: f64, s: f64, up: bool) -> f64 {
+    let n = s.hypot(1.0);
+    f * if up { n - s } else { n + s }
+}
+
+/// How far along the axis that fillet reaches into its section.
+fn fillet_reach(f: f64, s: f64, up: bool) -> f64 {
+    fillet_tangent(f, s, up) / s.hypot(1.0)
+}
+
+/// `slope`: the section's dr/dz (a fillet on a cone touches it farther or nearer).
+fn corner_back(r_end: f64, r_next: f64, end: EdgeFeature, slope: f64) -> f64 {
     if r_end > r_next {
         // Stepping down: this section is the larger, its edge may be chamfered.
         match end {
@@ -673,7 +809,8 @@ fn corner_back(r_end: f64, r_next: f64, end: EdgeFeature) -> f64 {
     } else if r_end < r_next {
         // Stepping up: the corner at this section's end is concave.
         match end {
-            EdgeFeature::Fillet(f) | EdgeFeature::Chamfer(f) => f,
+            EdgeFeature::Fillet(f) => fillet_reach(f, slope, true),
+            EdgeFeature::Chamfer(f) => f,
             EdgeFeature::None => 0.0,
         }
     } else {
@@ -683,14 +820,14 @@ fn corner_back(r_end: f64, r_next: f64, end: EdgeFeature) -> f64 {
 
 /// The step between a section ending at radius `rp` and the next starting at
 /// `rn`, at height `z`. The previous segment ended `corner_back` before `z`.
-#[allow(clippy::too_many_arguments)]
+/// `slopes`: dr/dz of the previous section and of this one, so a fillet at
+/// the foot of the step is tangent to a cone as well as to the shoulder.
 fn step(
     segs: &mut Vec<AxialSeg>,
-    rp: f64,
-    rn: f64,
+    (rp, rn): (f64, f64),
     z: f64,
-    end: EdgeFeature,
-    start: EdgeFeature,
+    (end, start): (EdgeFeature, EdgeFeature),
+    (slope_p, slope_n): (f64, f64),
     tag: &str,
     k: usize,
 ) {
@@ -713,11 +850,14 @@ fn step(
         }
         match start {
             EdgeFeature::Fillet(f) => {
-                segs.push(line(rn + f, z, &format!("{tag}:Shoulder")));
+                // Tangent to the shoulder and to this section's side.
+                let t = fillet_tangent(f, slope_n, false);
+                let n = slope_n.hypot(1.0);
+                segs.push(line(rn + t, z, &format!("{tag}:Shoulder")));
                 segs.push(arc(
-                    rn,
-                    z + f,
-                    [rn + f, z + f],
+                    rn + slope_n * t / n,
+                    z + t / n,
+                    [rn + t, z + f],
                     &format!("{down_fillet}:Fillet"),
                 ));
             }
@@ -732,10 +872,12 @@ fn step(
         // the convex edge of this (larger) section.
         match end {
             EdgeFeature::Fillet(f) => {
+                // It starts where the previous side ended (`corner_back`).
+                let t = fillet_tangent(f, slope_p, true);
                 segs.push(arc(
-                    rp + f,
+                    rp + t,
                     z,
-                    [rp + f, z - f],
+                    [rp + t, z - f],
                     &format!("{up_fillet}:Fillet"),
                 ));
             }
@@ -773,36 +915,49 @@ fn arc(r: f64, z: f64, centre: [f64; 2], role: &str) -> AxialSeg {
 }
 
 fn turned(from: [f64; 2], segs: Vec<AxialSeg>, after: &str) -> AxialRun {
-    // A groove at a section's very start or end repeats a point, or goes on
-    // along the shoulder: drop segments of no length, join straight ones in line.
+    // A groove at a section's very start or end repeats a point, goes on along
+    // the shoulder, or comes back along it (a groove beside a step or beside a
+    // groove of the next section): drop segments of no length and join radial
+    // lines at one height into one, the way it finally goes. A meridian running
+    // back on itself made a face of no thickness, and the solid failed the
+    // Euler–Poincaré check.
     let mut out: Vec<AxialSeg> = Vec::with_capacity(segs.len());
-    let mut last = from;
-    let mut before = from;
+    let start_of = |out: &[AxialSeg], i: usize| if i == 0 { from } else { out[i - 1].to };
     for s in segs {
+        let last = out.last().map_or(from, |p| p.to);
         if (s.to[0] - last[0]).hypot(s.to[1] - last[1]) <= 1e-9 {
             continue;
         }
-        let a = [last[0] - before[0], last[1] - before[1]];
-        let b = [s.to[0] - last[0], s.to[1] - last[1]];
-        // Only radial lines (a groove's side going on along a shoulder): walls
-        // in line keep their own section names.
-        let in_line = a[1].abs() <= 1e-12 && b[1].abs() <= 1e-12 && a[0] * b[0] > 0.0;
-        if let Some(p) = out.last_mut()
+        let radial = |a: [f64; 2], b: [f64; 2]| (b[1] - a[1]).abs() <= 1e-12;
+        if let Some(p) = out.last()
             && p.arc.is_none()
             && s.arc.is_none()
-            && in_line
         {
-            p.to = s.to;
-            last = s.to;
-            continue;
+            let p0 = start_of(&out, out.len() - 1);
+            if radial(p0, p.to) && radial(last, s.to) {
+                // Walls in line keep their own section names only when they do
+                // not overlap; one radial line from p's start to s's end.
+                let same_way = (p.to[0] - p0[0]) * (s.to[0] - p0[0]) > 0.0;
+                if (s.to[0] - p0[0]).abs() <= 1e-9 {
+                    out.pop();
+                    continue;
+                }
+                let role = if same_way {
+                    p.role.clone()
+                } else {
+                    s.role.clone()
+                };
+                if let Some(p) = out.last_mut() {
+                    p.to = s.to;
+                    p.role = role;
+                }
+                continue;
+            }
         }
-        before = last;
-        last = s.to;
         out.push(s);
     }
-    let segs = out;
     AxialRun {
-        shape: AxialShape::Turned { from, segs },
+        shape: AxialShape::Turned { from, segs: out },
         after: Some(after.to_owned()),
     }
 }
@@ -1343,5 +1498,182 @@ mod tests {
         assert_eq!(d.diameter_at(10.0), 30.0);
         assert_eq!(d.diameter_at(50.0), 40.0);
         assert_eq!(d.diameter_at(110.0), 50.0);
+    }
+
+    fn groove(at: f64, width: f64, depth: f64, relief: bool) -> RingGroove {
+        RingGroove {
+            at,
+            width,
+            depth,
+            relief,
+        }
+    }
+
+    fn shaft(sections: Vec<Section>) -> ShaftDesign {
+        ShaftDesign {
+            sections,
+            ..ShaftDesign::default()
+        }
+    }
+
+    /// Every arc of the meridian starts and ends on its circle (the kernel takes
+    /// the radius from the start), and every fillet is tangent to the lines it
+    /// joins.
+    fn arcs_close(op: &AxialOp) {
+        for run in &op.runs {
+            let AxialShape::Turned { from, segs } = &run.shape else {
+                continue;
+            };
+            let mut last = *from;
+            for (i, s) in segs.iter().enumerate() {
+                if let Some((c, _)) = s.arc {
+                    let r0 = (last[0] - c[0]).hypot(last[1] - c[1]);
+                    let r1 = (s.to[0] - c[0]).hypot(s.to[1] - c[1]);
+                    assert!((r0 - r1).abs() < 1e-9, "{}: {r0} vs {r1}", s.role);
+                    // Tangent to the segment before: the radius is square to it.
+                    let before = if i == 0 { None } else { Some(i - 1) };
+                    if let Some(b) = before {
+                        let p0 = if b == 0 { *from } else { segs[b - 1].to };
+                        let t = [last[0] - p0[0], last[1] - p0[1]];
+                        let rad = [last[0] - c[0], last[1] - c[1]];
+                        let dot = (t[0] * rad[0] + t[1] * rad[1]) / t[0].hypot(t[1]) / r0;
+                        assert!(dot.abs() < 1e-9, "{}: not tangent ({dot})", s.role);
+                    }
+                }
+                last = s.to;
+            }
+        }
+    }
+
+    #[test]
+    fn a_fillet_beside_a_cone_is_tangent_to_it() {
+        // Owner's report class: a cone narrowing into a step up with a fillet at
+        // its foot gave an arc whose start was off its circle; the kernel refused.
+        for (d1, d2) in [(30.0, 24.0), (24.0, 30.0)] {
+            for f in [1.0, 2.5] {
+                let mut a = Section::cone(d1, d2, 30.0);
+                a.end = EdgeFeature::Fillet(f);
+                let up = shaft(vec![a, Section::cylinder(40.0, 30.0)]);
+                arcs_close(&up.axial_op().unwrap_or_else(|e| panic!("{e}")));
+                let p = built(&up);
+                let plain = built(&shaft(vec![
+                    Section::cone(d1, d2, 30.0),
+                    Section::cylinder(40.0, 30.0),
+                ]));
+                // The fillet fills the concave corner.
+                assert!(solid_volume(&p) > solid_volume(&plain));
+                // A step down into a cone, the fillet at the cone's start.
+                let mut b = Section::cone(d2, d1, 30.0);
+                b.start = EdgeFeature::Fillet(f);
+                let down = shaft(vec![Section::cylinder(50.0, 30.0), b]);
+                arcs_close(&down.axial_op().unwrap_or_else(|e| panic!("{e}")));
+                built(&down);
+            }
+        }
+    }
+
+    #[test]
+    fn grooves_meeting_across_sections_build() {
+        // The Euler-Poincaré failure: the first groove's side went out to the
+        // cylinder and the next one's came straight back (a face of no thickness).
+        let mut a = Section::cylinder(24.0, 30.0);
+        a.grooves.push(groove(27.0, 3.0, 1.0, false));
+        let mut b = Section::cylinder(24.0, 45.0);
+        b.grooves.push(groove(0.0, 1.1, 1.0, false));
+        let p = built(&shaft(vec![a, b]));
+        let pi = std::f64::consts::PI;
+        let expected = pi * 12.0 * 12.0 * 75.0 - pi * (12.0 * 12.0 - 11.0 * 11.0) * 4.1;
+        let v = solid_volume(&p);
+        assert!((v - expected).abs() < expected * 1e-4, "{v} vs {expected}");
+    }
+
+    #[test]
+    fn a_relief_at_a_step_meets_the_fillet_at_its_foot() {
+        // The relief's floor exactly where the fillet ends: the shoulder between
+        // them has no width left (the second Euler-Poincaré failure).
+        let mut b = Section::cylinder(24.0, 45.0);
+        b.start = EdgeFeature::Fillet(1.5);
+        b.grooves.push(groove(0.0, 1.6, 0.5, true));
+        let d = shaft(vec![Section::cylinder(20.0, 45.0), b.clone()]);
+        built(&d);
+        // Deeper than the fillet's top: refused, nothing built.
+        b.grooves[0].depth = 1.0;
+        let deep = shaft(vec![Section::cylinder(20.0, 45.0), b]);
+        let e = deep.validate().err().unwrap_or_default();
+        assert!(e.contains("fillet at its foot"), "{e}");
+        // The same at a step down, the groove at the larger section's end.
+        let mut a = Section::cylinder(24.0, 45.0);
+        a.grooves.push(groove(43.4, 1.6, 0.5, true));
+        let mut c = Section::cylinder(20.0, 45.0);
+        c.start = EdgeFeature::Fillet(1.5);
+        built(&shaft(vec![a.clone(), c.clone()]));
+        a.grooves[0].depth = 1.0;
+        assert!(shaft(vec![a, c]).validate().is_err());
+    }
+
+    #[test]
+    fn grooves_at_the_ends_and_beside_polygons_build() {
+        // The bore into a grooved end found nothing to cut; grooves beside a
+        // polygon made the kernel's Boolean fail.
+        let mut a = Section::cylinder(16.0, 45.0);
+        a.grooves.push(groove(43.9, 1.1, 1.0, false));
+        let mut d = shaft(vec![a]);
+        d.bore_right = Some(Bore { d: 4.0, depth: 5.0 });
+        built(&d);
+        let mut s = Section::cylinder(24.0, 30.0);
+        s.grooves.push(groove(0.0, 2.0, 1.0, false));
+        let mut d = shaft(vec![s]);
+        d.bore_left = Some(Bore {
+            d: 6.0,
+            depth: 10.0,
+        });
+        built(&d);
+        let mut a = Section::cylinder(40.0, 12.0);
+        a.grooves.push(groove(10.9, 1.1, 1.0, false));
+        let mut c = Section::cylinder(16.0, 12.0);
+        c.grooves.push(groove(0.0, 1.1, 0.5, false));
+        built(&shaft(vec![a, Section::polygon(6, 24.0, 30.0), c]));
+    }
+
+    #[test]
+    fn what_cannot_be_built_is_refused_by_the_panel() {
+        // A thread of no table size.
+        let mut s = Section::cylinder(13.0, 20.0);
+        s.thread = true;
+        assert!(shaft(vec![s]).validate().is_err());
+        let mut s = Section::cylinder(12.0, 20.0);
+        s.thread = true;
+        assert!(shaft(vec![s]).validate().is_ok());
+        // Polygons side by side that do not nest, and equal ones.
+        assert!(
+            shaft(vec![
+                Section::polygon(4, 30.0, 10.0),
+                Section::polygon(4, 40.0, 10.0)
+            ])
+            .validate()
+            .is_err()
+        );
+        assert!(
+            shaft(vec![
+                Section::polygon(6, 30.0, 10.0),
+                Section::polygon(6, 30.0, 10.0)
+            ])
+            .validate()
+            .is_err()
+        );
+        let nested = shaft(vec![
+            Section::polygon(6, 20.0, 10.0),
+            Section::polygon(6, 40.0, 10.0),
+        ]);
+        assert!(nested.validate().is_ok());
+        built(&nested);
+        // A round section that clears the corners, but not after its chamfer.
+        let mut r = Section::cylinder(42.0, 20.0);
+        r.start = EdgeFeature::Chamfer(2.5);
+        assert!(
+            shaft(vec![Section::polygon(6, 40.0, 10.0), r])
+                .validate()
+                .is_err()
+        );
     }
 }
