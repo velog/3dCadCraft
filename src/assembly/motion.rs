@@ -68,6 +68,11 @@ pub struct MotionLink {
     /// The driver's last reading, to follow a turn past ±180° (runtime only).
     #[serde(skip)]
     pub last: Option<Real>,
+    /// The picks and the typed ratio of a link made in the Constrain dialog's Motion or
+    /// Transitional tab (Edit opens the tab with them); none for one made in the Motion and
+    /// Contact window or by a generator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spec: Option<super::motion_link::LinkSpec>,
 }
 
 impl MotionLink {
@@ -593,6 +598,7 @@ mod tests {
             cam: None,
             suppressed: false,
             last: None,
+            spec: None,
         };
         assert!((l.driven_value(3.0) + 5.0).abs() < 1e-12);
         assert!((l.driver_value(-5.0).unwrap() - 3.0).abs() < 1e-12);
@@ -690,6 +696,7 @@ mod tests {
             cam: None,
             suppressed: false,
             last: Some(3.0),
+            spec: None,
         });
         let text = serde_json::to_string(&m).unwrap();
         let back: MotionData = serde_json::from_str(&text).unwrap();

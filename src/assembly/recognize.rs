@@ -555,6 +555,53 @@ fn rim_ref(p: &Placed, k: usize) -> GeomRef {
     }
 }
 
+/// Round faces of components other than `except` (first-level occurrence ids) whose axis
+/// lies on the line `(p, d)` (a point and a direction, assembly coordinates), within `tol`: the faces a part turning
+/// about that line could be held by (a shaft's bore, a bearing's seat). Grounded components
+/// come first, then the larger faces. Used by Motion to add what holds a gear about its axis.
+pub fn coaxial_faces(
+    project: &Project,
+    linked: &Linked,
+    top: DocRef,
+    asm: &AssemblyDocument,
+    except: u32,
+    (p, d): (Point3, Vector3),
+    tol: Real,
+) -> Vec<(u32, GeomRef)> {
+    let Some(d) = d.try_normalize(1e-12) else {
+        return Vec::new();
+    };
+    let mut geoms: HashMap<DocRef, std::rc::Rc<PartGeom>> = HashMap::new();
+    let mut found: Vec<(bool, Real, u32, GeomRef)> = Vec::new();
+    for l in tree::leaves(project, linked, top, asm) {
+        let Some(&top_id) = l.path.first() else {
+            continue;
+        };
+        if top_id == except {
+            continue;
+        }
+        let Some(part) = tree::part_of(project, linked, l.component) else {
+            continue;
+        };
+        let g = geoms
+            .entry(l.component)
+            .or_insert_with(|| std::rc::Rc::new(part_geom(&part.body)))
+            .clone();
+        let grounded = asm.find(top_id).is_some_and(|o| o.grounded);
+        let pl = placed(top_id, l.path[1..].to_vec(), String::new(), g, &l.world);
+        for (k, shape, _) in &pl.faces {
+            let Shape::Cylinder { p: q, d: e, r, .. } = shape else {
+                continue;
+            };
+            if e.cross(&d).norm() < 1e-6 && on_axis(&p, q, &d, tol) {
+                found.push((grounded, *r, top_id, face_ref(&pl, *k)));
+            }
+        }
+    }
+    found.sort_by(|x, y| y.0.cmp(&x.0).then(y.1.total_cmp(&x.1)));
+    found.into_iter().map(|(_, _, o, g)| (o, g)).collect()
+}
+
 fn on_axis(p: &Point3, q: &Point3, d: &Vector3, tol: Real) -> bool {
     let v = q - p;
     (v - d * v.dot(d)).norm() < tol

@@ -119,6 +119,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         cam: None,
         suppressed: false,
         last: Some(0.0),
+        spec: None,
     });
     a.motion.links.push(MotionLink {
         id: 3,
@@ -130,6 +131,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         cam: Some(ca),
         suppressed: false,
         last: None,
+        spec: None,
     });
 
     project.add_document("Assembly", DocumentData::Assembly(a));
