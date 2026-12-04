@@ -614,6 +614,7 @@ fn surfaces_r37() -> PartDocument {
         profile: Some(ProfileRef::of(&r[0], r[0].interior_point())),
         solid: false,
         tangent: None,
+        smooth: false,
     })))
     .unwrap();
     p

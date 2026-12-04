@@ -412,6 +412,12 @@ impl CadCraftApp {
             }
             return None;
         }
+        // Loft, Tangent to Plane: the plane the tip is tangent to.
+        if loft_takes(PickKind::Plane)
+            && let Some(r) = self.plane_under_pub(p, rect)
+        {
+            return Some((Pick::Plane(r), Vec::new()));
+        }
         if self.loft_draft.is_some() && !loft_takes(PickKind::SketchCurve) {
             return None;
         }
@@ -461,6 +467,21 @@ impl CadCraftApp {
     /// Applies a pick to the active selector (and moves on with Optimize
     /// for Single Selection).
     fn sweep_loft_pick(&mut self, pick: Pick) {
+        // Map Point: where on the outline (the point then follows edits of the section).
+        let map_pos = match (&self.loft_draft, &pick) {
+            (Some(d), Pick::MapPoint(q)) if d.input == "map" => {
+                let part = self.part();
+                let j = d
+                    .def
+                    .map_points
+                    .get(d.map_set)
+                    .map_or(0, |m| m.points.len());
+                d.def
+                    .outline_position(&part.sketches, &part.body, j, &Point3::from(*q))
+                    .map(|x| x.0)
+            }
+            _ => None,
+        };
         if let Some(d) = self.loft_draft.as_mut()
             && d.input != "sections"
         {
@@ -498,11 +519,28 @@ impl CadCraftApp {
                 }
                 ("map", Pick::MapPoint(q)) => {
                     let n = d.def.sections.len();
+                    let pos = map_pos;
                     if let Some(m) = d.def.map_points.get_mut(d.map_set)
                         && m.points.len() < n
                     {
+                        // Positions only while every point so far has one.
+                        match pos {
+                            Some(x) if m.positions.len() == m.points.len() => m.positions.push(x),
+                            _ => m.positions.clear(),
+                        }
                         m.points.push(q);
                     }
+                }
+                ("plane", Pick::Plane(r)) => {
+                    if let Some(c) = d
+                        .def
+                        .conditions
+                        .iter_mut()
+                        .find(|c| c.kind == crate::part::ConditionKind::TangentToPlane)
+                    {
+                        c.plane = Some(r);
+                    }
+                    d.picked();
                 }
                 _ => {}
             }
@@ -524,7 +562,7 @@ impl CadCraftApp {
                     return;
                 }
                 Pick::Boundary(edges) => LoftSection::Edges(edges),
-                Pick::Path(_) | Pick::Edge(_) | Pick::MapPoint(_) => return,
+                Pick::Path(_) | Pick::Edge(_) | Pick::MapPoint(_) | Pick::Plane(_) => return,
             };
             let Some(d) = self.loft_draft.as_mut() else {
                 return;
@@ -1034,6 +1072,8 @@ enum Pick {
     Boundary(Vec<crate::part::surface_op::SurfEdge>),
     /// A point on a loft section's outline (model space).
     MapPoint([crate::kernel::Real; 3]),
+    /// A plane (Loft, Tangent to Plane).
+    Plane(crate::part::PlaneRef),
 }
 
 impl CadCraftApp {

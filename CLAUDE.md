@@ -954,6 +954,12 @@ screenshot and measure first (crop + `-scale 300%` to locate small dots).
   to it cut through it (owner's journal `tests/data/loft_centerline_journal.jsonl`, wall below
   z = 0). The kernel accepts self-intersecting lofts, so `check_folds` refuses stations that fall
   behind the previous station's plane.
+- **Loft end conditions and merged faces** (spec 5.2, 5.4b): Smooth (G2) packs the stations towards its end and
+  gives them a quintic Hermite blend (the kernel's cubic interpolation cannot take a second derivative); a weight reaches
+  `exact::reach(w)` = 2w/(1+w) of the gap only when `LoftFeature::weight_reach` is on (new lofts; old files keep w × the
+  gap — never flip that default). Merge Tangent Faces goes through `sk::loft_matched_merged` (`merge[i]` joins segment i
+  to i+1); on solidcore an all-tangent loop lofts as one closed side face. Boundary Patch's Smooth is `PatchOp::smooth`
+  (G2 fill, `smooth` false = the G1 patch old files built).
 - **Selection filter** (`command::selection`, `docs/spec/0.9a-selection-filters.md`): the viewport
   sets `pick_filter` once per frame (`update_pick_filter`: the active selector's `PickKind`s ∩ the
   user filter, or the selector alone when that is empty). The shared pickers ask it (`cat_on`):

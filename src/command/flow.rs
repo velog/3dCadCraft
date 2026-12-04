@@ -421,7 +421,14 @@ pub mod loft_prompts {
     pub const CENTER: &str = "Select the centre line (a sketch curve or edges)";
     /// Map Point.
     pub const MAP: &str = "Click a point on each section's outline, in section order";
+    /// Tangent to Plane.
+    pub const PLANE: &str =
+        "Select the plane the tip is tangent to (a planar face or a work plane)";
+    /// Insert Section (Area Loft).
+    pub const PLACE: &str = "Click on the centre line to place a section";
 }
+
+const TIP_PLANES: &[PickKind] = &[PickKind::PlanarFace, PickKind::Plane];
 
 const SECTIONS: &[PickKind] = &[
     PickKind::Region,
@@ -473,6 +480,23 @@ pub fn loft_selectors(l: &crate::part::LoftFeature, map: Option<usize>) -> Vec<S
             count: usize::from(l.center_line.as_ref().is_some_and(|c| !c.is_empty())),
             color: colors::GUIDES,
         }),
+    }
+    // Tangent to Plane at a point section: the plane.
+    if let Some(c) = l
+        .conditions
+        .iter()
+        .find(|c| c.kind == crate::part::ConditionKind::TangentToPlane)
+    {
+        v.push(Selector {
+            key: "plane",
+            label: "Plane",
+            prompt: loft_prompts::PLANE,
+            accepts: TIP_PLANES,
+            single: true,
+            required: true,
+            count: usize::from(c.plane.is_some()),
+            color: colors::PLANE,
+        });
     }
     if let Some(k) = map {
         v.push(Selector {
@@ -822,5 +846,15 @@ mod tests {
         assert_eq!(f.active_key(), Some("sections"));
         let keys: Vec<_> = loft_selectors(&l, Some(0)).iter().map(|s| s.key).collect();
         assert_eq!(keys, ["sections", "center", "map"]);
+        // Tangent to Plane at a point: the Plane selector, required until set.
+        l.conditions = vec![crate::part::LoftCondition {
+            kind: crate::part::ConditionKind::TangentToPlane,
+            ..Default::default()
+        }];
+        let s = loft_selectors(&l, None);
+        assert_eq!(s[2].key, "plane");
+        assert!(s[2].required && s[2].is_empty() && s[2].takes(PickKind::Plane));
+        l.conditions[0].plane = Some(crate::part::PlaneRef::Work("Work1".into()));
+        assert_eq!(loft_selectors(&l, None)[2].count, 1);
     }
 }

@@ -257,7 +257,7 @@ fn loft_between_two_whole_surfaces() {
     let mut t = base;
     let mut def = LoftFeature::new(sections);
     def.output = Output::Solid;
-    def.conditions = vec![tangent, tangent];
+    def.conditions = vec![tangent.clone(), tangent.clone()];
     t.add_loft(def).unwrap();
     assert!(t.feature_health.is_empty(), "{:?}", t.feature_health);
     let vt = solid_volume(&t);
@@ -387,6 +387,7 @@ fn patch_of_a_hole_in_a_wavy_surface() {
                 profile: None,
                 solid: false,
                 tangent: Some(1.0),
+                smooth: false,
             })))
             .is_err()
         );
@@ -401,6 +402,7 @@ fn patch_of_a_hole_in_a_wavy_surface() {
             profile: None,
             solid: false,
             tangent: None,
+            smooth: false,
         }),
     );
     let patch = p

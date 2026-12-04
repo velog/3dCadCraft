@@ -771,6 +771,31 @@ fn loft_guided_part(kind: &str) -> PartDocument {
             d.center_line = Some(c);
             d
         }
+        "smooth" => {
+            // A 20 mm box's top joined to a 14 mm square 30 mm above, Smooth (G2) at the box.
+            part = PartDocument::with_box("Box1", [20.0, 20.0, 10.0]).unwrap();
+            let pl = height(&mut part, 40.0);
+            let k = on(&mut part, pl);
+            part.sketches[k]
+                .sketch
+                .add_rectangle_two_point(Point2::new(3.0, 3.0), Point2::new(17.0, 17.0))
+                .unwrap();
+            let mut d = LoftFeature::new(vec![
+                LoftSection::FaceLoop(cadcraft3d::part::FaceRef {
+                    face: "Box1:Top".into(),
+                    hint: [10.0, 10.0, 10.0],
+                }),
+                section(&part, k),
+            ]);
+            d.operation = cadcraft3d::part::Operation::Join;
+            d.conditions = vec![LoftCondition {
+                kind: ConditionKind::Smooth,
+                angle: std::f64::consts::FRAC_PI_2,
+                weight: 1.0,
+                plane: None,
+            }];
+            d
+        }
         "area" | "direction" => {
             let mut ks = Vec::new();
             for (z, w) in [
@@ -800,6 +825,7 @@ fn loft_guided_part(kind: &str) -> PartDocument {
                     kind: ConditionKind::Direction,
                     angle: 60f64.to_radians(),
                     weight: 0.5,
+                    plane: None,
                 }];
             }
             d
@@ -2688,7 +2714,7 @@ fn speed_budgets() {
             kind: cadcraft3d::part::ConditionKind::Tangent,
             ..Default::default()
         };
-        tangent.conditions = vec![t, t];
+        tangent.conditions = vec![t.clone(), t];
         rows.push((
             "loft between two whole surfaces, Tangent to both, Output Solid (add_loft)",
             2500.0,
@@ -5680,6 +5706,11 @@ fn speed_budgets() {
             "loft with a 60 deg Direction condition",
             120.0,
             loft_guided_part("direction"),
+        ),
+        (
+            "loft Smooth (G2) from a box's top face to a square (Join)",
+            400.0,
+            loft_guided_part("smooth"),
         ),
         (
             "closed-loop loft of 6 circles (ring)",

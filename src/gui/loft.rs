@@ -93,6 +93,11 @@ impl LoftDraft {
             "sections" => self.def.sections.clear(),
             "rails" => self.def.rails.clear(),
             "center" => self.def.center_line = None,
+            "plane" => {
+                for c in &mut self.def.conditions {
+                    c.plane = None;
+                }
+            }
             "map" => {
                 if let Some(m) = self.def.map_points.get_mut(self.map_set) {
                     m.points.clear();
@@ -206,6 +211,14 @@ impl CadCraftApp {
                     .center_line
                     .as_ref()
                     .map_or_else(String::new, |c| describe_path(c, part)),
+            ),
+            (
+                "plane",
+                d.def
+                    .conditions
+                    .iter()
+                    .find_map(|c| c.plane.as_ref())
+                    .map_or_else(String::new, super::pattern_feature::describe_plane),
             ),
             (
                 "map",
@@ -412,25 +425,37 @@ impl CadCraftApp {
                             c.kind = ConditionKind::SharpPoint;
                         }
                         ui.radio_value(&mut c.kind, ConditionKind::SharpPoint, "Sharp Point");
-                        for t in ["Tangent", "Tangent to Plane"] {
-                            ui.add_enabled(false, egui::RadioButton::new(false, t))
-                                .on_disabled_hover_text(
-                                    "Not supported yet: the kernel lofts to a point with straight sides only (docs/spec/5.2-loft.md)",
-                                );
-                        }
+                        ui.add_enabled_ui(!guided, |ui| {
+                            ui.radio_value(&mut c.kind, ConditionKind::TangentPoint, "Tangent")
+                        })
+                        .response
+                        .on_disabled_hover_text("Not with rails or a centre line yet")
+                        .on_hover_text("A rounded tip (a dome); the weight sets how full");
+                        ui.add_enabled_ui(!guided, |ui| {
+                            ui.radio_value(
+                                &mut c.kind,
+                                ConditionKind::TangentToPlane,
+                                "Tangent to Plane",
+                            )
+                        })
+                        .response
+                        .on_disabled_hover_text("Not with rails or a centre line yet")
+                        .on_hover_text("A rounded tip tangent to a plane you pick");
                     } else {
                         ui.radio_value(&mut c.kind, ConditionKind::Free, "Free");
                         let face = matches!(sec, LoftSection::FaceLoop(_));
                         let edges = matches!(sec, LoftSection::Edges(_));
-                        ui.add_enabled_ui((face || edges) && !guided, |ui| {
+                        let sketch = matches!(sec, LoftSection::Profile { .. });
+                        ui.add_enabled_ui((face || edges || sketch) && !guided, |ui| {
                             ui.radio_value(&mut c.kind, ConditionKind::Tangent, "Tangent")
                         })
                         .response
                         .on_disabled_hover_text(if guided {
                             "Not with rails or a centre line yet"
                         } else {
-                            "For a face loop or the edges of a surface: tangent to the faces next to them"
-                        });
+                            "Tangent to the faces next to the section"
+                        })
+                        .on_hover_text("Tangent (G1) to the faces next to the section (a face loop, or a sketch on a face's outline)");
                         ui.add_enabled_ui(!face && !edges && !guided, |ui| {
                             ui.radio_value(&mut c.kind, ConditionKind::Direction, "Direction")
                         })
@@ -440,8 +465,16 @@ impl CadCraftApp {
                         } else {
                             "For sketch sections: an angle to the section plane"
                         });
-                        ui.add_enabled(false, egui::RadioButton::new(false, "Smooth (G2)"))
-                            .on_disabled_hover_text("Not supported yet (docs/spec/5.2-loft.md)");
+                        ui.add_enabled_ui((face || sketch) && !guided, |ui| {
+                            ui.radio_value(&mut c.kind, ConditionKind::Smooth, "Smooth (G2)")
+                        })
+                        .response
+                        .on_disabled_hover_text(if guided {
+                            "Not with rails or a centre line yet"
+                        } else {
+                            "For a face loop or a sketch on a face's outline"
+                        })
+                        .on_hover_text("Curvature-continuous (G2) with the faces next to the section");
                     }
                 });
                     ui.end_row();
@@ -457,10 +490,10 @@ impl CadCraftApp {
                     }
                         ui.end_row();
                     }
-                    if matches!(c.kind, ConditionKind::Direction | ConditionKind::Tangent) {
+                    if c.kind.has_weight() {
                         plabel(ui, "Weight");
                         ui.add(ExprValue::new(&mut c.weight).range(0.0..=50.0))
-                        .on_hover_text("How far the condition reaches (× the distance to the next section)");
+                        .on_hover_text("How far the condition reaches: 0 none, 1 the distance to the next section, more bends further (up to twice)");
                         ui.end_row();
                     }
                 },
@@ -468,7 +501,16 @@ impl CadCraftApp {
             if point && c.kind == ConditionKind::SharpPoint {
                 c.kind = ConditionKind::Free;
             }
+            let to_plane = c.kind == ConditionKind::TangentToPlane;
+            let was = d.def.condition(k).kind == ConditionKind::TangentToPlane;
+            if !to_plane {
+                c.plane = None;
+            }
             d.set_condition(k, c);
+            if to_plane && !was {
+                // Tangent to Plane: the plane is picked next.
+                d.set_active("plane");
+            }
         }
     }
 
@@ -482,7 +524,7 @@ impl CadCraftApp {
             if auto != d.def.automatic_mapping {
                 d.def.automatic_mapping = auto;
                 if !auto && d.def.map_points.is_empty() {
-                    d.def.map_points.push(MapPoint { points: Vec::new() });
+                    d.def.map_points.push(MapPoint::default());
                     d.map_set = 0;
                 }
                 if !auto {
@@ -525,7 +567,7 @@ impl CadCraftApp {
             }
             plabel(ui, "");
             if ui.button("New Point Set").clicked() {
-                d.def.map_points.push(MapPoint { points: Vec::new() });
+                d.def.map_points.push(MapPoint::default());
                 d.map_set = d.def.map_points.len() - 1;
                 d.input = "map";
             }
@@ -568,7 +610,7 @@ mod tests {
         d.menu_option(0);
         assert_eq!(d.input, "rails");
         d.def.automatic_mapping = false;
-        d.def.map_points.push(MapPoint { points: Vec::new() });
+        d.def.map_points.push(MapPoint::default());
         let keys: Vec<_> = d.flow().selectors.iter().map(|s| s.key).collect();
         assert_eq!(keys, ["sections", "rails", "map"]);
         d.set_active("map");
@@ -580,9 +622,9 @@ mod tests {
             kind: ConditionKind::Direction,
             ..Default::default()
         };
-        d.set_condition(2, dir);
+        d.set_condition(2, dir.clone());
         assert_eq!(d.def.conditions.len(), 3);
-        assert_eq!(d.def.condition(2), dir);
+        assert_eq!(d.def.condition(2), dir.clone());
         d.set_condition(2, LoftCondition::default());
         assert!(d.def.conditions.is_empty());
     }

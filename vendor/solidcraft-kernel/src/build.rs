@@ -1261,6 +1261,24 @@ pub fn loft_matched(sections: &[(Plane, Loop2)]) -> Result<Body> {
     crate::smlib_sweeps::loft(&pieces, 0)
 }
 
+/// 3DCadCraft change (Merge Tangent Faces): [`loft_matched`] where `merge[i]` joins segment `i` of
+/// every section to segment `i + 1` into one curve, so the run gets one side face (the caller sets
+/// it where the segments meet tangentially in every section). The last entry is ignored: a run
+/// never wraps round past the first segment, so the caller turns the loops to start at a corner.
+pub fn loft_matched_merged(sections: &[(Plane, Loop2)], merge: &[bool]) -> Result<Body> {
+    let _span = solidcraft_profile::span("kernel", "loft_matched_merged");
+    let count = sections.first().map_or(0, |(_, l)| l.segs.len());
+    if sections.len() < 2 || count == 0 || sections.iter().any(|(_, l)| l.segs.len() != count) {
+        return Err(KernelError::Invalid("matched loft sections need equal segment counts".into()));
+    }
+    let numbered = numbered::number_loops(sections.iter().map(|(_, l)| l));
+    let pieces: Vec<(Plane, Vec<crate::smlib_sweeps::Piece>)> =
+        sections.iter().zip(&numbered).map(|((p, _), l)| (*p, crate::smlib_sweeps::pieces([l]))).collect();
+    // Piece i + 1 joins piece i.
+    let extra: Vec<bool> = std::iter::once(false).chain(merge.iter().take(count.saturating_sub(1)).copied()).collect();
+    crate::smlib_sweeps::loft_joined(&pieces, 0, &extra)
+}
+
 /// [`loft`] following 1…16 guide rails (polylines from the first section to the last,
 /// through every section's curve; see [`crate::loft_rails`]), `fit` saying how they reshape the
 type LoftPieces = Vec<(Plane, Vec<crate::smlib_sweeps::Piece>)>;

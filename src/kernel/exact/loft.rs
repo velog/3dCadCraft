@@ -641,22 +641,73 @@ pub enum LoftEnd {
     /// None.
     Free,
     /// The loft leaves the section plane at `angle` (radians; π/2 square to
-    /// it, below that leaning inwards, π flat outwards), `weight` × the
-    /// distance to the next section far.
+    /// it, below that leaning inwards, π flat outwards); `weight` sets how
+    /// far that direction reaches ([`reach`]).
     Direction {
         /// Angle to the section plane.
         angle: Real,
         /// Weight.
         weight: Real,
     },
-    /// Tangent to neighbouring faces: at points of the outline, the
-    /// direction the loft continues in (into the loft), `weight` as above.
+    /// Tangent (G1) to the faces next to the section, or with `smooth` also
+    /// curvature-continuous (G2) with them.
     Tangent {
-        /// Points of the outline with the continuing direction.
-        dirs: Vec<(Point3, Vector3)>,
+        /// Points of the outline with the direction the loft continues in.
+        dirs: Vec<EdgeDir>,
         /// Weight.
         weight: Real,
+        /// Smooth (G2): the loft also takes over the faces' curvature.
+        smooth: bool,
     },
+    /// The loft ends in a point beyond this end section (the point is not
+    /// among the sections): a cone-like tip (`round` false: Sharp Point) or
+    /// a dome (`round`: Tangent; with `plane`, Tangent to Plane — the tip is
+    /// tangent to the plane square to that unit normal).
+    Apex {
+        /// The tip.
+        point: Point3,
+        /// A rounded (dome) tip.
+        round: bool,
+        /// How full the dome is (as [`reach`]).
+        weight: Real,
+        /// Tangent to Plane: the plane's normal.
+        plane: Option<Vector3>,
+    },
+}
+
+impl LoftEnd {
+    fn apex(&self) -> Option<Point3> {
+        match self {
+            LoftEnd::Apex { point, .. } => Some(*point),
+            _ => None,
+        }
+    }
+}
+
+/// The face next to an end section at a point of its outline (Tangent and
+/// Smooth conditions).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EdgeDir {
+    /// The point (on the section's outline).
+    pub at: Point3,
+    /// Unit direction in which the face would continue past the edge.
+    pub dir: Vector3,
+    /// The face's unit outward normal there.
+    pub normal: Vector3,
+    /// The face's normal curvature along `dir` (1/mm; positive where it
+    /// bulges outwards, as a convex cylinder across its axis).
+    pub curvature: Real,
+}
+
+/// How far a condition of `weight` reaches: the end derivative as a
+/// multiple of the distance to the next section, `2w/(1 + w)` — 0 at 0, 1
+/// (the chord's own speed) at 1, rising towards 2. Saturating, so that a
+/// heavy weight bends the loft further without making its stations fold
+/// back (a cubic stays monotonic while both end speeds are at most 3× the
+/// chord).
+pub fn reach(weight: Real) -> Real {
+    let w = weight.clamp(0.0, 50.0);
+    2.0 * w / (1.0 + w)
 }
 
 /// A placed section of an Area Loft.
@@ -691,6 +742,12 @@ pub struct GuidedLoft<'a> {
     pub map: Vec<Vec<Point3>>,
     /// The last section joins the first.
     pub closed: bool,
+    /// Merge Tangent Faces: segments meeting tangentially on every section
+    /// give one side face.
+    pub merge_tangent: bool,
+    /// End weights reach as [`reach`] (saturating); `false`: `weight` × the distance to the
+    /// next section, as lofts saved before it.
+    pub weight_reach: bool,
 }
 
 /// One station of a loft (for previews and tests): its outline in model
@@ -700,7 +757,27 @@ pub type StationOutline = Vec<Point3>;
 /// The loft through `g`'s sections, faces named as by [`super::loft`]
 /// (`<prefix>:Side:<segment of the first section>`, `Start`, `End`).
 pub fn loft_guided(g: &GuidedLoft, prefix: &str) -> Result<ExactSolid, String> {
-    let stations = stations(g)?;
+    let Built {
+        secs: mut stations,
+        tangent,
+    } = stations(g)?;
+    // Merge Tangent Faces: edge i joins edge i + 1 where they meet
+    // tangentially on every section; the loops are turned so that no join
+    // wraps round past the start. A loop smooth all round stays in two
+    // halves: the kernel cannot close one edge on itself.
+    let mut merge = Vec::new();
+    if g.merge_tangent && tangent.iter().any(|t| *t) {
+        let n = tangent.len();
+        let r = tangent.iter().position(|t| !t).unwrap_or(0);
+        for s in stations.iter_mut() {
+            s.rotate_left(r);
+        }
+        merge = (0..n).map(|i| tangent[(r + i + 1) % n]).collect();
+        if n >= 2 && tangent.iter().all(|t| *t) {
+            merge[n / 2 - 1] = false;
+        }
+        merge[n - 1] = false;
+    }
     let names = stations
         .first()
         .map(|s| s.names.clone())
@@ -710,9 +787,9 @@ pub fn loft_guided(g: &GuidedLoft, prefix: &str) -> Result<ExactSolid, String> {
         .map(Sec::kernel)
         .collect::<Result<Vec<_>, _>>()?;
     let built = if g.closed {
-        guarded("loft", || sk::loft_matched_ring(&input))
+        guarded("loft", || sk::loft_matched_ring_merged(&input, &merge))
     } else {
-        guarded("loft", || sk::loft_matched(&input))
+        guarded("loft", || sk::loft_matched_merged(&input, &merge))
     };
     let body = built.map_err(|e| format!("this shape cannot be built ({e})"))?;
     let face_names = names_from(&body, &[], &side_names(&names, prefix));
@@ -729,6 +806,7 @@ pub fn loft_guided(g: &GuidedLoft, prefix: &str) -> Result<ExactSolid, String> {
 /// The stations' outlines (model space), the user's sections among them.
 pub fn loft_stations(g: &GuidedLoft) -> Result<Vec<StationOutline>, String> {
     Ok(stations(g)?
+        .secs
         .iter()
         .map(|s| {
             s.segs
@@ -742,10 +820,31 @@ pub fn loft_stations(g: &GuidedLoft) -> Result<Vec<StationOutline>, String> {
 
 // ------------------------------------------------------------ building ---
 
-fn stations(g: &GuidedLoft) -> Result<Vec<Sec>, String> {
+/// The stations and, per vertex of the matched loops, whether the pieces
+/// meeting there are tangent on every user section (Merge Tangent Faces).
+struct Built {
+    secs: Vec<Sec>,
+    tangent: Vec<bool>,
+}
+
+/// The user's sections oriented along the run in carried frames (before
+/// matching), whole circles among them, the centre line and the size.
+struct Prepared {
+    raw: Vec<Sec>,
+    circles: Vec<Option<(V2, Real)>>,
+    center: Option<CenterLine>,
+    size: Real,
+}
+
+fn prepare(g: &GuidedLoft) -> Result<Prepared, String> {
     let k = g.sections.len();
-    if k < 2 {
+    let (a0, a1) = (g.start.apex(), g.end.apex());
+    let apexes = usize::from(a0.is_some()) + usize::from(a1.is_some());
+    if k == 0 || k + apexes < 2 {
         return Err("a loft needs two sections or more".into());
+    }
+    if g.closed && apexes > 0 {
+        return Err("a loft to a point cannot be a closed loop".into());
     }
     if g.closed && k < 3 {
         return Err("Closed Loop needs at least three sections".into());
@@ -754,6 +853,9 @@ fn stations(g: &GuidedLoft) -> Result<Vec<Sec>, String> {
         return Err("Closed Loop with rails or a centre line is not supported yet".into());
     }
     let guided = !g.rails.is_empty() || g.center.is_some();
+    if guided && apexes > 0 {
+        return Err("a loft to a point with rails or a centre line is not supported yet".into());
+    }
     if guided && (g.start != LoftEnd::Free || g.end != LoftEnd::Free) {
         return Err("conditions together with rails or a centre line are not supported yet".into());
     }
@@ -789,6 +891,12 @@ fn stations(g: &GuidedLoft) -> Result<Vec<Sec>, String> {
     let travel: Vec<Vector3> = (0..k)
         .map(|i| match &center {
             Some(c) => c.tangents[i],
+            None if k == 1 => match (a0, a1) {
+                (Some(p), Some(q)) => q - p,
+                (Some(p), None) => cents[0] - p,
+                (None, Some(q)) => q - cents[0],
+                (None, None) => Vector3::z(),
+            },
             None => {
                 let (a, b) = if g.closed {
                     ((i + k - 1) % k, (i + 1) % k)
@@ -850,6 +958,22 @@ fn stations(g: &GuidedLoft) -> Result<Vec<Sec>, String> {
             *c = Some((area_centroid(&raw[i].segs).1, r));
         }
     }
+    Ok(Prepared {
+        raw,
+        circles,
+        center,
+        size,
+    })
+}
+
+fn stations(g: &GuidedLoft) -> Result<Built, String> {
+    let Prepared {
+        mut raw,
+        circles,
+        center,
+        size,
+    } = prepare(g)?;
+    let k = raw.len();
     // Rails: contacts (anchors) and arc lengths.
     let mut anchors: Vec<Vec<V2>> = vec![Vec::new(); k];
     let mut rails: Vec<(Track, Vec<Real>)> = Vec::new();
@@ -882,15 +1006,19 @@ fn stations(g: &GuidedLoft) -> Result<Vec<Sec>, String> {
     }
     let idx = matching(&mut raw, &circles, &anchors)?;
     let rail_idx: Vec<usize> = idx.iter().take(rails.len()).copied().collect();
+    let tangent = tangent_joints(&raw);
     // Stations.
     let mut out = if let Some(c) = &center {
-        center_line_stations(&raw, c, g.area.as_deref())?
+        center_line_stations(&raw, c, g.area.as_deref(), &[])?.0
+    } else if k == 1 {
+        // Only a point beyond the one section (or a point at each side).
+        vec![raw[0].clone()]
     } else {
-        let start = end_rates(&g.start, &raw, true)?;
-        let end = end_rates(&g.end, &raw, false)?;
+        let start = end_rates(&g.start, &raw, true, g.weight_reach)?;
+        let end = end_rates(&g.end, &raw, false, g.weight_reach)?;
         let conditions = start.is_some() || end.is_some();
         let spans = if g.closed { k } else { k - 1 };
-        let per = if !rails.is_empty() {
+        let mut per = if !rails.is_empty() {
             per_span(&raw, spans, 20, 2)
         } else if conditions {
             per_span(&raw, spans, 10, 5)
@@ -899,6 +1027,15 @@ fn stations(g: &GuidedLoft) -> Result<Vec<Sec>, String> {
         } else {
             vec![1; spans]
         };
+        // Smooth (G2) ends: more stations in their spans.
+        if start.as_ref().is_some_and(|r| r.accel.is_some()) {
+            per[0] = per[0].max(20);
+        }
+        if end.as_ref().is_some_and(|r| r.accel.is_some())
+            && let Some(last) = per.last_mut()
+        {
+            *last = (*last).max(20);
+        }
         let mut st = free_stations(&raw, &per, start.as_ref(), end.as_ref(), g.closed);
         if !rails.is_empty() {
             for s in st.iter_mut().filter(|s| !s.original) {
@@ -911,6 +1048,16 @@ fn stations(g: &GuidedLoft) -> Result<Vec<Sec>, String> {
         }
         st.into_iter().map(|s| s.sec).collect()
     };
+    // Point ends: the tip's stations beyond the end section.
+    if g.start.apex().is_some() {
+        let mut tip = apex_stations(&raw[0], &g.start);
+        tip.reverse();
+        tip.extend(out);
+        out = tip;
+    }
+    if g.end.apex().is_some() {
+        out.extend(apex_stations(&raw[k - 1], &g.end));
+    }
     check_folds(&out, g.closed)?;
     if out.len() > 50 {
         return Err(format!(
@@ -924,8 +1071,89 @@ fn stations(g: &GuidedLoft) -> Result<Vec<Sec>, String> {
     for s in out.iter_mut() {
         s.names = names.clone();
     }
-    Ok(out)
+    Ok(Built { secs: out, tangent })
 }
+
+/// Per vertex of the matched loops: whether the pieces meeting there are
+/// tangent (within 1e-3 rad) on every section.
+fn tangent_joints(secs: &[Sec]) -> Vec<bool> {
+    let n = secs.first().map_or(0, |s| s.segs.len());
+    (0..n)
+        .map(|i| {
+            secs.iter().all(|s| {
+                let a = s.segs[(i + n - 1) % n].deriv(1.0);
+                let b = s.segs[i % s.segs.len()].deriv(0.0);
+                match (a.try_normalize(1e-12), b.try_normalize(1e-12)) {
+                    (Some(a), Some(b)) => a.dot(&b) > 0.0 && a.perp(&b).abs() < 1e-3,
+                    _ => false,
+                }
+            })
+        })
+        .collect()
+}
+
+/// Stations from an end section `sec` to the tip of `end` (a
+/// [`LoftEnd::Apex`]), in that order, the tip last. The section shrinks
+/// about its centroid along a cubic meridian in (scale, height) from (1, 0)
+/// to (0, 1): straight for a Sharp Point; for a rounded tip arriving square
+/// to the axis (so the surface closes smoothly), the weight setting how full
+/// the dome is. Tangent to Plane turns the stations' planes to the given
+/// plane on the way. The last station is the section at 0.2 % of its size
+/// (the kernel cannot close a smooth face into a point): a tiny flat tip.
+fn apex_stations(sec: &Sec, end: &LoftEnd) -> Vec<Sec> {
+    let LoftEnd::Apex {
+        point,
+        round,
+        weight,
+        plane,
+    } = end
+    else {
+        return Vec::new();
+    };
+    let c2 = area_centroid(&sec.segs).1;
+    let c = sec.world(c2);
+    let n = sec.n();
+    let rot = plane.map(|m| {
+        let m = if m.dot(&n) < 0.0 { -m } else { m };
+        turn(&n, &m)
+    });
+    let k = (0.5 * reach(*weight)).clamp(0.05, 0.95);
+    let p1 = V2::new(2.0 / 3.0, 1.0 / 3.0);
+    let p2 = if *round {
+        V2::new(k, 1.0)
+    } else {
+        V2::new(1.0 / 3.0, 2.0 / 3.0)
+    };
+    let meridian = |t: Real| {
+        let u = 1.0 - t;
+        V2::new(1.0, 0.0) * (u * u * u)
+            + p1 * (3.0 * u * u * t)
+            + p2 * (3.0 * u * t * t)
+            + V2::new(0.0, 1.0) * (t * t * t)
+    };
+    const STEPS: usize = 12;
+    (1..=STEPS)
+        .map(|i| {
+            let q = meridian(i as Real / STEPS as Real);
+            let (scale, h) = (q.x.max(APEX_TIP), q.y.clamp(0.0, 1.0));
+            let r = rot.map_or_else(Rotation3::identity, |r| r.powf(h));
+            Sec {
+                o: c + (point - c) * h,
+                gx: r * sec.gx,
+                gy: r * sec.gy,
+                segs: sec
+                    .segs
+                    .iter()
+                    .map(|b| b.map(|p| (p - c2) * scale))
+                    .collect(),
+                names: sec.names.clone(),
+            }
+        })
+        .collect()
+}
+
+/// The size of a loft's last station at a point tip, relative to the section.
+pub const APEX_TIP: Real = 2e-3;
 
 /// Refuses stations that fold back: every point of a station must lie in
 /// front of the previous station's plane (the planes face the way the loft
@@ -1205,17 +1433,35 @@ struct Station {
 struct EndRates {
     normal: Real,
     inplane: Vec<Real>,
+    /// Smooth (G2): each control point's second derivative along its
+    /// outward normal.
+    accel: Option<Vec<Real>>,
 }
 
-fn end_rates(c: &LoftEnd, secs: &[Sec], start: bool) -> Result<Option<EndRates>, String> {
+/// How far an end condition of `weight` reaches, as a multiple of the distance to the next
+/// section: [`reach`], or for a loft saved before it the weight itself.
+fn end_reach(weight: Real, saturating: bool) -> Real {
+    if saturating {
+        reach(weight)
+    } else {
+        weight.clamp(0.0, 50.0)
+    }
+}
+
+fn end_rates(
+    c: &LoftEnd,
+    secs: &[Sec],
+    start: bool,
+    saturating: bool,
+) -> Result<Option<EndRates>, String> {
     let k = secs.len();
     let (i, j) = if start { (0, 1) } else { (k - 1, k - 2) };
     let len = (secs[j].o - secs[i].o).norm();
     let ncp = secs[i].segs.len() * N;
     match c {
-        LoftEnd::Free => Ok(None),
+        LoftEnd::Free | LoftEnd::Apex { .. } => Ok(None),
         LoftEnd::Direction { angle, weight } => {
-            let w = weight.clamp(0.0, 50.0) * len;
+            let w = end_reach(*weight, saturating) * len;
             let (s, co) = angle.sin_cos();
             // The loft leaves the plane along sin·n − cos·ν (ν outward); at
             // the end section it arrives, so the in-plane part turns round.
@@ -1223,31 +1469,56 @@ fn end_rates(c: &LoftEnd, secs: &[Sec], start: bool) -> Result<Option<EndRates>,
             Ok(Some(EndRates {
                 normal: s * w,
                 inplane: vec![inplane; ncp],
+                accel: None,
             }))
         }
-        LoftEnd::Tangent { dirs, weight } => {
+        LoftEnd::Tangent {
+            dirs,
+            weight,
+            smooth,
+        } => {
             if dirs.is_empty() {
                 return Err("the tangent condition has no neighbouring faces".into());
             }
-            let w = weight.clamp(0.0, 50.0) * len;
+            let w = end_reach(*weight, saturating) * len;
             let sec = &secs[i];
             let n = sec.n();
             let normals = control_normals(&sec.segs);
             let mut inplane = Vec::with_capacity(ncp);
+            let mut accel = Vec::with_capacity(ncp);
             for (q, nu) in sec.segs.iter().flat_map(|b| b.0.iter()).zip(normals.iter()) {
                 let p = sec.world(*q);
-                let d = dirs
+                let near = dirs
                     .iter()
-                    .min_by(|a, b| (a.0 - p).norm().total_cmp(&(b.0 - p).norm()))
-                    .map(|x| x.1)
-                    .unwrap_or(n);
+                    .min_by(|a, b| (a.at - p).norm().total_cmp(&(b.at - p).norm()));
+                let d = near.map_or(n, |x| x.dir);
                 let a = d.dot(&n).abs().max(0.2);
                 let nw = sec.gx * nu.x + sec.gy * nu.y;
                 let b = d.dot(&nw);
                 let sign = if start { 1.0 } else { -1.0 };
-                inplane.push(sign * (b / a).clamp(-5.0, 5.0) * w);
+                let rate = sign * (b / a).clamp(-5.0, 5.0) * w;
+                inplane.push(rate);
+                // G2: the cross curve's curvature along the face normal N
+                // equals the face's: A·N = −κ |M|², with A along ν only
+                // (the origin's second derivative is zero at this end).
+                if let Some(x) = near {
+                    let speed2 = w * w + rate * rate;
+                    let al = x.normal.dot(&nw);
+                    let al = if al.abs() < 0.2 {
+                        0.2_f64.copysign(al)
+                    } else {
+                        al
+                    };
+                    accel.push(-x.curvature * speed2 / al);
+                } else {
+                    accel.push(0.0);
+                }
             }
-            Ok(Some(EndRates { normal: w, inplane }))
+            Ok(Some(EndRates {
+                normal: w,
+                inplane,
+                accel: smooth.then_some(accel),
+            }))
         }
     }
 }
@@ -1264,6 +1535,46 @@ fn unflat(v: &[V2]) -> Vec<Bez> {
             Bez(p)
         })
         .collect()
+}
+
+/// Weights of `[p0, m0, a0, a1, m1, p1]` (end points, first and second
+/// derivatives) at `t`: the cubic Hermite blend when neither end has a
+/// second derivative, else the quintic one, a missing end's second
+/// derivative taken from the cubic (so that end keeps its cubic shape).
+fn blend_weights(t: Real, a0: bool, a1: bool) -> [Real; 6] {
+    if !a0 && !a1 {
+        let h = hermite(t);
+        return [h[0], h[1], 0.0, 0.0, h[3], h[2]];
+    }
+    let (t2, t3) = (t * t, t * t * t);
+    let (t4, t5) = (t3 * t, t3 * t2);
+    let mut w = [
+        1.0 - 10.0 * t3 + 15.0 * t4 - 6.0 * t5,
+        t - 6.0 * t3 + 8.0 * t4 - 3.0 * t5,
+        0.5 * t2 - 1.5 * t3 + 1.5 * t4 - 0.5 * t5,
+        0.5 * t3 - t4 + 0.5 * t5,
+        -4.0 * t3 + 7.0 * t4 - 3.0 * t5,
+        10.0 * t3 - 15.0 * t4 + 6.0 * t5,
+    ];
+    if !a0 {
+        // a0 = −6 p0 − 4 m0 + 6 p1 − 2 m1 (the cubic's).
+        let h = w[2];
+        w[0] -= 6.0 * h;
+        w[1] -= 4.0 * h;
+        w[5] += 6.0 * h;
+        w[4] -= 2.0 * h;
+        w[2] = 0.0;
+    }
+    if !a1 {
+        // a1 = 6 p0 + 2 m0 − 6 p1 + 4 m1.
+        let h = w[3];
+        w[0] += 6.0 * h;
+        w[1] += 2.0 * h;
+        w[5] -= 6.0 * h;
+        w[4] += 4.0 * h;
+        w[3] = 0.0;
+    }
+    w
 }
 
 fn hermite(t: Real) -> [Real; 4] {
@@ -1376,14 +1687,51 @@ fn free_stations(
             tau: 0.0,
             original: true,
         });
+        // Smooth (G2) ends: the second derivative of every control point
+        // along its outward normal (the origin's is zero there).
+        let acc = |r: Option<&EndRates>, segs: &[Bez]| -> Option<Vec<V2>> {
+            let a = r?.accel.as_ref()?;
+            let nu = control_normals(segs);
+            Some(nu.iter().zip(a).map(|(n, x)| n * *x).collect())
+        };
+        let aa = if !closed && a == 0 {
+            acc(start, &sa.segs)
+        } else {
+            None
+        };
+        let ab = if !closed && b == k - 1 {
+            acc(end, &unflat(&shape_b))
+        } else {
+            None
+        };
         let j = count.max(1);
         for step in 1..j {
-            let tau = step as Real / j as Real;
-            let h = hermite(tau);
+            // Stations closer together towards a Smooth end, so that the
+            // kernel's interpolation through them takes over the end's
+            // curvature (a smooth change of parameter: the shape is the
+            // same).
+            let u = step as Real / j as Real;
+            const A: Real = 0.4;
+            let tau = match (aa.is_some(), ab.is_some()) {
+                (false, false) => u,
+                (true, false) => A * u + (1.0 - A) * u * u,
+                (false, true) => 1.0 - (A * (1.0 - u) + (1.0 - A) * (1.0 - u) * (1.0 - u)),
+                (true, true) => A * u + (1.0 - A) * u * u * (3.0 - 2.0 * u),
+            };
+            let h = blend_weights(tau, aa.is_some(), ab.is_some());
             let r = rab.powf(tau);
-            let o = Point3::from(oa.coords * h[0] + moa * h[1] + ob.coords * h[2] + mob * h[3]);
+            let o = Point3::from(oa.coords * h[0] + moa * h[1] + ob.coords * h[5] + mob * h[4]);
             let shape: Vec<V2> = (0..m)
-                .map(|i| shape_a[i] * h[0] + ma[i] * h[1] + shape_b[i] * h[2] + mb[i] * h[3])
+                .map(|i| {
+                    let mut v = shape_a[i] * h[0] + ma[i] * h[1] + shape_b[i] * h[5] + mb[i] * h[4];
+                    if let Some(x) = &aa {
+                        v += x[i] * h[2];
+                    }
+                    if let Some(x) = &ab {
+                        v += x[i] * h[3];
+                    }
+                    v
+                })
                 .collect();
             out.push(Station {
                 sec: Sec {
@@ -1594,7 +1942,8 @@ fn center_line_stations(
     secs: &[Sec],
     c: &CenterLine,
     area: Option<&[LoftPlaced]>,
-) -> Result<Vec<Sec>, String> {
+    probe: &[Real],
+) -> Result<(Vec<Sec>, Vec<Real>), String> {
     let k = secs.len();
     let (s0, s1) = (c.s[0], c.s[k - 1]);
     let shapes: Vec<Vec<V2>> = secs.iter().map(|x| flat(&x.segs)).collect();
@@ -1735,7 +2084,216 @@ fn center_line_stations(
         }
     }
     out.push(secs[k - 1].clone());
-    Ok(out)
+    // Probes: the section area at each distance (the area law's where it
+    // has one, else the interpolated shape's).
+    let areas = probe
+        .iter()
+        .map(|d| {
+            let s = (s0 + d).clamp(s0, s1);
+            target(s).unwrap_or_else(|| area_centroid(&unflat(&shape_at(s).2)).0)
+        })
+        .collect();
+    Ok((out, areas))
+}
+
+/// A loft's centre line and where its sections sit on it (Area Loft's
+/// section dimensions and placed sections).
+#[derive(Clone, Debug)]
+pub struct LoftCenterLine {
+    track: Track,
+    /// Arc length of each section on the line.
+    pub s: Vec<Real>,
+}
+
+impl LoftCenterLine {
+    /// Distance along the line from the first section to the last.
+    pub fn span(&self) -> Real {
+        match (self.s.first(), self.s.last()) {
+            (Some(a), Some(b)) => b - a,
+            _ => 0.0,
+        }
+    }
+
+    /// The point `d` mm along the line from the first section.
+    pub fn point_at(&self, d: Real) -> Point3 {
+        self.track.at(self.s.first().copied().unwrap_or(0.0) + d)
+    }
+
+    /// The line's unit tangent `d` mm from the first section.
+    pub fn tangent_at(&self, d: Real) -> Vector3 {
+        self.track
+            .tangent(self.s.first().copied().unwrap_or(0.0) + d)
+    }
+
+    /// How far from the first section (mm) the line comes nearest `q`.
+    pub fn distance_of(&self, q: &Point3) -> Real {
+        self.track.nearest(q).0 - self.s.first().copied().unwrap_or(0.0)
+    }
+
+    /// The line's points.
+    pub fn polyline(&self) -> &[Point3] {
+        &self.track.pts
+    }
+}
+
+/// The centre line of a Center Line / Area Loft as the loft runs along it.
+pub fn loft_center_line(g: &GuidedLoft) -> Result<LoftCenterLine, String> {
+    let c = prepare(g)?.center.ok_or("the loft has no centre line")?;
+    Ok(LoftCenterLine {
+        track: c.track,
+        s: c.s,
+    })
+}
+
+/// The section area (mm²) of an Area Loft at each distance `at` (mm along
+/// the centre line from the first section): what a driven section shows.
+pub fn area_loft_areas(g: &GuidedLoft, at: &[Real]) -> Result<Vec<Real>, String> {
+    let Prepared {
+        mut raw,
+        circles,
+        center,
+        ..
+    } = prepare(g)?;
+    let c = center.ok_or("the loft has no centre line")?;
+    let anchors = vec![Vec::new(); raw.len()];
+    matching(&mut raw, &circles, &anchors)?;
+    Ok(center_line_stations(&raw, &c, g.area.as_deref(), at)?.1)
+}
+
+/// Inventor's default point sets when Automatic Mapping is turned off: the
+/// matched vertices where some section has a corner (all of them when no
+/// section has one), one model point per section each.
+pub fn default_point_sets(g: &GuidedLoft) -> Result<Vec<Vec<Point3>>, String> {
+    let Prepared {
+        mut raw, circles, ..
+    } = prepare(g)?;
+    let anchors = vec![Vec::new(); raw.len()];
+    matching(&mut raw, &circles, &anchors)?;
+    let n = raw.first().map_or(0, |s| s.segs.len());
+    let corner: Vec<usize> = (0..n)
+        .filter(|&i| {
+            raw.iter().any(|s| {
+                let a = s.segs[(i + n - 1) % n].deriv(1.0);
+                let b = s.segs[i].deriv(0.0);
+                match (a.try_normalize(1e-12), b.try_normalize(1e-12)) {
+                    (Some(a), Some(b)) => a.dot(&b) < 0.0 || a.perp(&b).abs() > 1e-3,
+                    _ => true,
+                }
+            })
+        })
+        .collect();
+    let take: Vec<usize> = if corner.is_empty() {
+        (0..n).collect()
+    } else {
+        corner
+    };
+    Ok(take
+        .iter()
+        .map(|&j| raw.iter().map(|s| s.world(s.vertex(j))).collect())
+        .collect())
+}
+
+/// Lengths of the pieces of a profile's outer loop, each with a table of
+/// arc length at 64 equal parameter steps.
+fn outline_tables(prof: &ExactProfile) -> Vec<Vec<Real>> {
+    prof.region
+        .outer
+        .segs
+        .iter()
+        .map(|s| {
+            let mut cum = vec![0.0];
+            let mut prev = s.point_at(0.0);
+            for j in 1..=64 {
+                let q = s.point_at(j as Real / 64.0);
+                let l = cum.last().copied().unwrap_or(0.0);
+                cum.push(l + ((q.x - prev.x).powi(2) + (q.y - prev.y).powi(2)).sqrt());
+                prev = q;
+            }
+            cum
+        })
+        .collect()
+}
+
+/// The point at `pos` (0…1: the fraction of the outer loop's length from
+/// its first vertex, in the profile's own direction) of a profile on
+/// `plane` (Transition: a map point's Position).
+pub fn outline_point(plane: &Plane, prof: &ExactProfile, pos: Real) -> Option<Point3> {
+    let tables = outline_tables(prof);
+    let total: Real = tables.iter().filter_map(|t| t.last()).sum();
+    if total <= 0.0 {
+        return None;
+    }
+    let mut rest = pos.rem_euclid(1.0) * total;
+    for (s, cum) in prof.region.outer.segs.iter().zip(&tables) {
+        let l = cum.last().copied().unwrap_or(0.0);
+        if rest <= l || std::ptr::eq(cum, tables.last()?) {
+            let j = cum.partition_point(|c| *c < rest).clamp(1, 64);
+            let (c0, c1) = (cum[j - 1], cum[j]);
+            let f = if c1 > c0 {
+                (rest - c0) / (c1 - c0)
+            } else {
+                0.0
+            };
+            let t = ((j - 1) as Real + f.clamp(0.0, 1.0)) / 64.0;
+            let p = s.point_at(t);
+            return Some(plane.point_at(p.x, p.y));
+        }
+        rest -= l;
+    }
+    None
+}
+
+/// Where on a profile's outer loop the point nearest `q` lies: its
+/// position (as [`outline_point`]) and distance (mm).
+pub fn outline_position(plane: &Plane, prof: &ExactProfile, q: &Point3) -> Option<(Real, Real)> {
+    let tables = outline_tables(prof);
+    let total: Real = tables.iter().filter_map(|t| t.last()).sum();
+    if total <= 0.0 {
+        return None;
+    }
+    let local = plane.project(q);
+    let lift = (q - plane.point_at(local.x, local.y)).norm();
+    let at = |s: &sg::Seg2, t: Real| {
+        let p = s.point_at(t);
+        ((p.x - local.x).powi(2) + (p.y - local.y).powi(2)).sqrt()
+    };
+    let mut best = (0.0, Real::MAX);
+    let mut before = 0.0;
+    for (s, cum) in prof.region.outer.segs.iter().zip(&tables) {
+        let mut t0 = 0.0;
+        let mut d0 = Real::MAX;
+        for j in 0..=64 {
+            let t = j as Real / 64.0;
+            let d = at(s, t);
+            if d < d0 {
+                (t0, d0) = (t, d);
+            }
+        }
+        let (mut lo, mut hi) = ((t0 - 1.0 / 64.0).max(0.0), (t0 + 1.0 / 64.0).min(1.0));
+        for _ in 0..40 {
+            let m1 = lo + (hi - lo) * 0.382;
+            let m2 = lo + (hi - lo) * 0.618;
+            if at(s, m1) < at(s, m2) {
+                hi = m2;
+            } else {
+                lo = m1;
+            }
+        }
+        let t = (lo + hi) / 2.0;
+        let d = at(s, t);
+        let (t, d) = if d < d0 { (t, d) } else { (t0, d0) };
+        if d < best.1 {
+            let x = t * 64.0;
+            let j = (x.floor() as usize).min(63);
+            let along = cum[j] + (cum[j + 1] - cum[j]) * (x - j as Real);
+            best = ((before + along) / total, d);
+        }
+        before += cum.last().copied().unwrap_or(0.0);
+    }
+    Some((
+        best.0.clamp(0.0, 1.0),
+        (best.1 * best.1 + lift * lift).sqrt(),
+    ))
 }
 
 /// Points along a profile's outer loop on `plane` (model space, closed: the

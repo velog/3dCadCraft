@@ -55,15 +55,24 @@ pub mod sk {
     }
 
     /// The patch of a closed loop, tangent to the faces round it with `tangent`'s weight (a fuller
-    /// middle above 1, a flatter one below).
-    pub fn patch_edges_tangent(b: &Body, at: &[Vec3], tangent: Option<f64>) -> Result<Body> {
+    /// middle above 1, a flatter one below); `smooth`: curvature-continuous (G2) with them too.
+    pub fn patch_edges_tangent(
+        b: &Body,
+        at: &[Vec3],
+        tangent: Option<f64>,
+        smooth: bool,
+    ) -> Result<Body> {
         match tangent {
             None => patch_edges(b, at),
             Some(w) => patch_edges_with(
                 b,
                 at,
                 &PatchSpec {
-                    continuity: Continuity::G1,
+                    continuity: if smooth {
+                        Continuity::G2
+                    } else {
+                        Continuity::G1
+                    },
                     crown: (w - 1.0).clamp(-0.9, 3.0),
                     ..PatchSpec::default()
                 },
@@ -71,8 +80,9 @@ pub mod sk {
         }
     }
 
-    /// A closed loop of sections: two lofts joined at their end sections.
-    pub fn loft_matched_ring(sections: &[(Plane, Loop2)]) -> Result<Body> {
+    /// A closed loop of sections: two lofts joined at their end sections, segments joined as by
+    /// `loft_matched_merged` (`merge` empty: none).
+    pub fn loft_matched_ring_merged(sections: &[(Plane, Loop2)], merge: &[bool]) -> Result<Body> {
         let n = sections.len();
         if n < 4 {
             return Err(KernelError::Invalid(
@@ -80,10 +90,10 @@ pub mod sk {
             ));
         }
         let half = n / 2;
-        let a = loft_matched(&sections[..=half])?;
+        let a = loft_matched_merged(&sections[..=half], merge)?;
         let mut rest: Vec<(Plane, Loop2)> = sections[half..].to_vec();
         rest.extend(sections.first().cloned());
-        let b = loft_matched(&rest)?;
+        let b = loft_matched_merged(&rest, merge)?;
         boolean(&a, &b, BoolOp::Union)?
             .ok_or_else(|| KernelError::Failed("closed loft: nothing joined".into()))
     }
