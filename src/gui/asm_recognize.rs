@@ -43,13 +43,22 @@ fn kind_icon(kind: ConstraintKind, axes: bool) -> Icon {
 impl CadCraftApp {
     /// Assemble › Recognize Relationships: searches the active assembly and opens the window.
     pub(super) fn open_recognize(&mut self) {
-        let opts = self.asm_recognize.as_ref().map(|w| w.opts).unwrap_or_default();
+        let opts = self
+            .asm_recognize
+            .as_ref()
+            .map(|w| w.opts)
+            .unwrap_or_default();
         let selected = self.asm.sel.clone();
         let only = !selected.is_empty();
         self.asm_recognize = self.asm_recognize_with(opts, selected, only);
     }
 
-    fn asm_recognize_with(&mut self, opts: Options, selected: Vec<u32>, only: bool) -> Option<RecWin> {
+    fn asm_recognize_with(
+        &mut self,
+        opts: Options,
+        selected: Vec<u32>,
+        only: bool,
+    ) -> Option<RecWin> {
         let asm = self.assembly()?.clone();
         let linked = self.linked();
         let t = std::time::Instant::now();
