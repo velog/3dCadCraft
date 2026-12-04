@@ -14,8 +14,9 @@
 //! Rules:
 //! - a sketch projects only from sketches *before* it in the history
 //!   ([`order_key`]); otherwise the link is sick;
-//! - circles and arcs project only onto a parallel plane (else they would be
-//!   ellipses, not supported yet);
+//! - circles and arcs keep their shape on a parallel plane; on a plane square
+//!   to theirs they are the segment they are seen as, on any other an
+//!   interpolation spline through the ellipse;
 //! - a missing source leaves the geometry frozen and the sketch sick
 //!   (`PartSketch::health`), never silently changed.
 //!
@@ -504,7 +505,20 @@ pub fn resolve(
                     sketches[k].name
                 ));
             }
-            sketch_shape(&sketches[k].sketch, *geo)
+            let shape = sketch_shape(&sketches[k].sketch, *geo)?;
+            // A circle or arc of another sketch seen on a plane not parallel
+            // to it: edge-on it is the segment it is seen as (Inventor; the
+            // owner's arc projected into a sketch square to it), otherwise an
+            // ellipse there, a spline through it — as model edges do.
+            let plane = sketches.get(i).map(|s| &s.sketch.plane);
+            Ok(match (&shape, plane) {
+                (Shape3::Circle { normal, .. } | Shape3::Arc { normal, .. }, Some(pl))
+                    if !Tolerance::default().are_parallel(normal, &pl.normal) =>
+                {
+                    edge_on_segment(&shape, pl).unwrap_or_else(|| round_as_spline(&shape))
+                }
+                _ => shape,
+            })
         }
         LinkSource::Edge { edge } => {
             let plane = sketches.get(i).map(|s| &s.sketch.plane);

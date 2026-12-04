@@ -203,10 +203,10 @@ fn line_arc_and_circle() {
     for e in ls.iter().filter_map(|l| l.curve) {
         assert!(p.sketches[b].is_reference(e));
     }
-    // Into a YZ sketch the circle would be an ellipse: refused.
+    // Into a YZ sketch the circle is seen edge-on: the segment across it
+    // (YZ: x = model Y, y = model Z), as Inventor projects it.
     let c = on(&mut p, OriginPlane::YZ, |_| {});
-    let before = p.sketches[c].sketch.points().count();
-    let err = p
+    let k = p
         .project_sketch_geometry(
             c,
             &id,
@@ -215,10 +215,12 @@ fn line_arc_and_circle() {
             },
             false,
         )
-        .unwrap_err();
-    assert!(err.to_string().contains("not parallel"), "{err}");
-    assert_eq!(p.sketches[c].sketch.points().count(), before);
-    assert!(p.sketches[c].links.is_empty());
+        .unwrap();
+    let seen = p.sketches[c].links[k].curve.unwrap();
+    let (s0, e0) = p.sketches[c].sketch.line_geometry(seen).unwrap();
+    let (lo, hi) = if s0.x < e0.x { (s0, e0) } else { (e0, s0) };
+    close(lo, Point2::new(-2.0, 0.0));
+    close(hi, Point2::new(12.0, 0.0));
     // The line projects (a segment along Y).
     p.project_sketch_geometry(
         c,
@@ -231,7 +233,7 @@ fn line_arc_and_circle() {
     .unwrap();
     let (s3, e3) = p.sketches[c]
         .sketch
-        .line_geometry(p.sketches[c].links[0].curve.unwrap())
+        .line_geometry(p.sketches[c].links[1].curve.unwrap())
         .unwrap();
     close(s3, Point2::new(0.0, 0.0));
     close(e3, Point2::new(10.0, 0.0));
@@ -785,4 +787,74 @@ fn project_work_point_axis_plane() {
         (q - Point2::new(1.0, 2.0)).norm() < 1e-9,
         "frozen where it was"
     );
+}
+
+/// The owner's case (2026-12-04): an arc on XY, a sketch on a plane square to
+/// it (XZ), the arc projected there is the segment it is seen as; a circle
+/// then goes through both of its ends.
+#[test]
+fn an_arc_projected_edge_on_takes_point_constraints() {
+    for (r, a0, a1) in [
+        (20.0, 0.0, 90.0),
+        (15.0, 30.0, 150.0),
+        (8.0, -45.0, 45.0),
+        (30.0, 10.0, 100.0),
+        (5.0, 200.0, 340.0),
+    ] {
+        let (a0, a1): (Real, Real) = (Real::to_radians(a0), Real::to_radians(a1));
+        let mut p = PartDocument::default();
+        let mut arc = None;
+        let a = on(&mut p, OriginPlane::XY, |s| {
+            let c = s.add_point(Point2::new(0.0, 0.0));
+            let st = s.add_point(Point2::new(r * a0.cos(), r * a0.sin()));
+            let en = s.add_point(Point2::new(r * a1.cos(), r * a1.sin()));
+            arc = Some(s.add_arc(c, st, en).unwrap());
+        });
+        let b = on(&mut p, OriginPlane::XZ, |_| {});
+        let id = p.sketches[a].id.clone();
+        let k = p
+            .project_sketch_geometry(
+                b,
+                &id,
+                SketchGeo::Curve {
+                    entity: arc.unwrap(),
+                },
+                false,
+            )
+            .unwrap();
+        let l = p.sketches[b].links[k].clone();
+        let sk = &mut p.sketches[b].sketch;
+        let (s0, e0) = sk.line_geometry(l.curve.unwrap()).unwrap();
+        // XZ: x = model X; the arc is seen between its extreme x values.
+        let mut xs: Vec<Real> = vec![r * a0.cos(), r * a1.cos()];
+        if a0 < std::f64::consts::PI && a1 > std::f64::consts::PI {
+            xs.push(-r);
+        }
+        if a0 < 0.0 && a1 > 0.0 {
+            xs.push(r);
+        }
+        let (lo, hi) = xs
+            .iter()
+            .fold((Real::MAX, Real::MIN), |(l, h), x| (l.min(*x), h.max(*x)));
+        assert!(
+            (s0.x.min(e0.x) - lo).abs() < 1e-9 && (s0.x.max(e0.x) - hi).abs() < 1e-9,
+            "{s0:?} {e0:?} vs {lo} {hi}"
+        );
+        let circle = sk
+            .add_circle(Point2::new(0.5 * (lo + hi), 8.0), 0.6 * (hi - lo))
+            .unwrap();
+        for q in l.points.clone() {
+            let c = sk.on_curve(q, circle).unwrap();
+            sk.add_constraint(c).unwrap();
+            assert_eq!(
+                sk.solve().unwrap().status,
+                crate::sketch::SolveStatus::Solved
+            );
+        }
+        let (cc, rr) = sk.circle_geometry(circle).unwrap();
+        for q in &l.points {
+            let at = sk.point(*q).unwrap().position;
+            assert!(((at - cc).norm() - rr).abs() < 1e-6);
+        }
+    }
 }
