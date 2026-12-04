@@ -146,7 +146,6 @@ mod plastic;
 mod plastic_diagram;
 mod presets;
 mod project;
-mod recognize;
 mod renderer;
 mod reps;
 mod ribbon;

@@ -116,6 +116,13 @@ lists the items it found (`index`, `kind`, `label`) and what it leaves with the 
 nothing; `{apply: true}` adds them all, or `{apply: true, items: [0, 2]}` the chosen ones, as one Undo
 step. `blends`, `shapes`, `base` and `patterns` (default true) are the command's check boxes.
 
+## Assemblies
+
+| Tool | What it does |
+|---|---|
+| `place`, `constrain`, `assembly_solve`, `components` | Place parts, add Mate / Flush / Insert / Angle, solve, list. |
+| `recognize_relationships` | Finds the relationships an imported assembly's components stand in (Insert, Mate of axes and planes, Flush, Tangent; `joints: true` proposes Rotational / Cylindrical / Planar joints instead). Lists them; `apply: true` adds them as one Undo step. `only` limits the search to some occurrences and what they touch. |
+
 ## Driving it by hand
 
 One JSON-RPC message per line on stdin, answers on stdout:

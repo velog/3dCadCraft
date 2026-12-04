@@ -239,3 +239,115 @@ pub fn components(s: &mut Session, a: &Args) -> Result<Value, ApiError> {
         .collect();
     Ok(json!({"components": occ, "relationships": rel}))
 }
+
+/// Schema of `recognize_relationships`.
+pub fn recognize_schema() -> Value {
+    let flag = |d: &str| json!({"type": "boolean", "description": d});
+    obj(
+        json!({"assembly": asm_prop(),
+               "apply": flag("Add the proposals (one Undo step); default false: only list them"),
+               "only": {"type": "array", "items": {"type": "string"}, "description": "Only these occurrences (names) and the components they touch"},
+               "tolerance": {"type": "number", "description": "How far apart faces may be and still touch, mm (default 0.01)"},
+               "insert": flag("Propose Insert (default true)"),
+               "axes": flag("Propose Mate of axes (default true)"),
+               "planes": flag("Propose Mate of planes (default true)"),
+               "flush": flag("Propose Flush (default true)"),
+               "tangent": flag("Propose Tangent (default true)"),
+               "joints": flag("Propose Rotational / Cylindrical / Planar joints instead (default false)"),
+               "ground": flag("Ground the largest component when none is grounded (default true)")}),
+        &[],
+    )
+}
+
+/// `recognize_relationships`.
+pub fn recognize(s: &mut Session, a: &Args) -> Result<Value, ApiError> {
+    use crate::assembly::recognize::{self, Options};
+    let on = |key: &str, default: bool| -> Result<bool, ApiError> {
+        match a.get(key) {
+            None => Ok(default),
+            Some(_) => a.flag(key),
+        }
+    };
+    let d = Options::default();
+    let o = Options {
+        tolerance: match a.opt_num("tolerance")? {
+            Some(t) if t > 0.0 => t,
+            Some(_) => return Err(a.err("'tolerance' must be above 0")),
+            None => d.tolerance,
+        },
+        insert: on("insert", d.insert)?,
+        axes: on("axes", d.axes)?,
+        planes: on("planes", d.planes)?,
+        flush: on("flush", d.flush)?,
+        tangent: on("tangent", d.tangent)?,
+        joints: on("joints", d.joints)?,
+        ground: on("ground", d.ground)?,
+    };
+    let apply = a.flag("apply")?;
+    let id = s.doc_id(a.cmd, a.opt_str("assembly")?)?;
+    let mut asm = s.assembly(a.cmd, a.opt_str("assembly")?)?.clone();
+    let mut only = Vec::new();
+    if let Some(v) = a.get("only") {
+        let names = v
+            .as_array()
+            .ok_or_else(|| a.err("'only' must be a list of occurrence names"))?;
+        for n in names {
+            let n = n.as_str().unwrap_or_default();
+            let o = asm
+                .occurrences
+                .iter()
+                .find(|o| o.name.eq_ignore_ascii_case(n))
+                .ok_or_else(|| a.err(format!("no occurrence named '{n}'")))?;
+            only.push(o.id);
+        }
+        if only.is_empty() {
+            return Err(a.err("'only' is empty"));
+        }
+    }
+    let linked = crate::assembly::tree::Linked::new();
+    let r = recognize::recognize_among(&s.project, &linked, DocRef::local(id), &asm, &o, &only);
+    let name = |id: u32| asm.find(id).map(|o| o.name.clone()).unwrap_or_default();
+    let proposals: Vec<Value> = r
+        .proposals
+        .iter()
+        .map(|p| {
+            json!({"kind": p.constraint.kind.label(), "held": name(p.pair[0]),
+                   "moved": name(p.pair[1]), "text": p.text})
+        })
+        .collect();
+    let mut out = json!({
+        "proposals": proposals,
+        "pairs": r.pairs,
+        "dof": r.dof.iter().map(|(k, v)| json!([name(*k), v])).collect::<Vec<_>>(),
+    });
+    if let Some(g) = r.ground {
+        out["ground"] = json!(name(g));
+    }
+    if !r.warnings.is_empty() {
+        out["warnings"] = json!(r.warnings);
+    }
+    if !apply || r.proposals.is_empty() {
+        s.unchanged = true;
+        out["applied"] = json!(false);
+        return Ok(out);
+    }
+    let ids = recognize::apply(&mut asm, &r, &[]);
+    let solved = solve_copy(s, &mut asm);
+    if !solved.converged {
+        return Err(a.err(format!(
+            "the assembly does not solve with them (residual {:.3e})",
+            solved.residual
+        )));
+    }
+    out["applied"] = json!(true);
+    out["relationships"] = json!(
+        ids.iter()
+            .filter_map(|k| asm.constraints.iter().find(|c| c.id == *k))
+            .map(|c| c.name.clone())
+            .collect::<Vec<_>>()
+    );
+    if let Some(DocumentData::Assembly(dst)) = s.project.document_mut(id).map(|d| &mut d.data) {
+        *dst = asm;
+    }
+    Ok(out)
+}

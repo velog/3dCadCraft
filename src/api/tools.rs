@@ -498,6 +498,14 @@ static TOOLS: &[Tool] = &[
         run: more::library_place,
     },
     Tool {
+        name: "recognize_relationships",
+        command: "Recognize Relationships",
+        description: "Finds the relationships an imported assembly's components stand in (Insert of round rims, Mate of axes and of touching planes, Flush, Tangent), each one kept only when it leaves the component where it stands and takes freedoms away. Lists them; with apply=true adds them all as one Undo step. joints=true proposes Rotational / Cylindrical / Planar joints instead.",
+        effect: Effect::Change,
+        schema: asm::recognize_schema,
+        run: asm::recognize,
+    },
+    Tool {
         name: "components",
         command: "Components",
         description: "The active assembly's components: occurrence name, part, position, grounded; and its relationships.",

@@ -36,6 +36,7 @@ fn kind_icon(kind: ConstraintKind, axes: bool) -> Icon {
         ConstraintKind::Mate if axes => Icon::Collinear,
         ConstraintKind::Flush => Icon::Parallel,
         ConstraintKind::Tangent => Icon::Tangent,
+        k if k.is_joint() => Icon::Rotate,
         _ => Icon::Coincident,
     }
 }
@@ -118,7 +119,7 @@ impl CadCraftApp {
                 .unwrap_or_default()
         };
         let win = egui::Window::new("Recognize Relationships")
-            .id(egui::Id::new("asm_recognize_window"))
+            .id(egui::Id::new("recognize_window"))
             .open(&mut open)
             .resizable(true)
             .default_width(460.0);
@@ -138,6 +139,15 @@ impl CadCraftApp {
                     ui.checkbox(&mut w.opts.planes, "Mate of planes");
                     ui.checkbox(&mut w.opts.flush, "Flush");
                     ui.checkbox(&mut w.opts.tangent, "Tangent");
+                    if ui
+                        .checkbox(&mut w.opts.joints, "Propose joints instead")
+                        .on_hover_text(
+                            "Insert becomes a Rotational joint, a Mate of axes a Cylindrical one, a Mate of planes a Planar one",
+                        )
+                        .changed()
+                    {
+                        find = true;
+                    }
                     ui.checkbox(
                         &mut w.opts.ground,
                         "Ground the first component when none is",

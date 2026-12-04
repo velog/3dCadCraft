@@ -591,3 +591,159 @@ fn a_grid_of_300_components_is_recognized() {
     }
     assert_eq!(r.dof.len(), 299);
 }
+
+/// `sets` bolted joints (lower plate, upper plate, bolt, nut) written as one STEP assembly and
+/// imported: curved parts meshed as the importer meshes them, one document per product.
+fn bolted_step(sets: usize) -> Built {
+    use cadcraft3d::assembly::import::step_project;
+    use cadcraft3d::kernel::exact::{StepProduct, step_bodies, step_text};
+    let mut parts = [
+        block(20.0, 20.0, 10.0, 4.0),
+        block(20.0, 20.0, 6.0, 4.0),
+        bolt(7.0, 5.0, 4.0, 21.0),
+        block(7.0, 7.0, 5.0, 4.0),
+    ];
+    let mut solids = Vec::new();
+    for p in &mut parts {
+        p.regenerate().unwrap();
+        solids.extend(p.exact_bodies.0.iter().cloned());
+    }
+    assert_eq!(solids.len(), 4);
+    let text = step_text(&solids, "Bolted").unwrap();
+    let mut read = step_bodies(&text, "Import1").unwrap();
+    let at = |x: Real, y: Real, z: Real| {
+        nalgebra::Matrix4::new_translation(&nalgebra::Vector3::new(x, y, z))
+    };
+    let mut children = Vec::new();
+    for k in 0..sets {
+        let (x, y) = (100.0 * (k % 10) as Real, 100.0 * (k / 10) as Real);
+        for (b, (name, z)) in [
+            ("Lower", 0.0),
+            ("Upper", 10.0),
+            ("Bolt", 16.0),
+            ("Nut", -5.0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            children.push(StepProduct {
+                name: format!("{name}{k}"),
+                transform: at(x, y, z),
+                bodies: vec![b],
+                children: Vec::new(),
+            });
+        }
+    }
+    read.tree = vec![StepProduct {
+        name: "Bolted".into(),
+        transform: nalgebra::Matrix4::identity(),
+        bodies: Vec::new(),
+        children,
+    }];
+    let mut project = Project::new("bolted");
+    let made = step_project(&read, &text, "bolted.step", &mut project).unwrap();
+    project.rebuild_unmeshed_parts();
+    let top = made.top.unwrap();
+    let Some(DocumentData::Assembly(asm)) = project.document(top).map(|d| d.data.clone()) else {
+        panic!("no assembly");
+    };
+    Built {
+        project,
+        asm,
+        top: DocRef::local(top),
+    }
+}
+
+#[test]
+fn a_step_import_of_240_bolted_components_is_recognized() {
+    let b = bolted_step(60);
+    assert_eq!(b.asm.occurrences.len(), 240);
+    let t = std::time::Instant::now();
+    let r = found(&b);
+    let ms = t.elapsed().as_secs_f64() * 1e3;
+    eprintln!(
+        "Find on 240 imported components: {ms:.0} ms, {} proposals, {} pairs",
+        r.proposals.len(),
+        r.pairs
+    );
+    // Every bolt inserted into its plate.
+    let bolts = b
+        .asm
+        .occurrences
+        .iter()
+        .filter(|o| o.name.starts_with("Bolt"));
+    for o in bolts {
+        assert!(
+            r.proposals
+                .iter()
+                .any(|p| p.pair[1] == o.id && p.constraint.kind == ConstraintKind::Insert),
+            "{}: {r:?}",
+            o.name
+        );
+    }
+}
+
+fn found_with(b: &Built, o: Options) -> Recognition {
+    let r = recognize(&b.project, &Linked::new(), b.top, &b.asm, &o);
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    r
+}
+
+fn joints() -> Options {
+    Options {
+        joints: true,
+        ..Options::default()
+    }
+}
+
+#[test]
+fn joints_instead_a_bolt_turns_in_its_plates() {
+    let b = assembly(
+        vec![
+            ("Lower", block(30.0, 20.0, 10.0, 4.0), [0.0; 3]),
+            ("Upper", block(20.0, 20.0, 6.0, 4.0), [0.0, 0.0, 10.0]),
+            ("Bolt", bolt(7.0, 5.0, 4.0, 16.0), [0.0, 0.0, 16.0]),
+        ],
+        true,
+    );
+    let r = found_with(&b, joints());
+    // One Rotational joint per pair (the Insert's rims), nothing more: each turns about the axis.
+    assert_eq!(
+        kinds(&r),
+        [ConstraintKind::Rotational, ConstraintKind::Rotational],
+        "{r:?}"
+    );
+    assert!(r.dof.iter().all(|d| d.1 == 1), "{r:?}");
+    holds(&b, &r);
+}
+
+#[test]
+fn joints_instead_a_pin_standing_out_is_cylindrical() {
+    let b = assembly(
+        vec![
+            ("Plate", block(30.0, 20.0, 10.0, 4.0), [0.0; 3]),
+            ("Pin", pin(4.0, 30.0), [0.0, 0.0, -7.0]),
+        ],
+        true,
+    );
+    let r = found_with(&b, joints());
+    assert_eq!(kinds(&r), [ConstraintKind::Cylindrical], "{r:?}");
+    assert_eq!(r.dof[0].1, 2);
+    holds(&b, &r);
+}
+
+#[test]
+fn joints_instead_blocks_that_only_touch_are_planar() {
+    let b = assembly(
+        vec![
+            ("Base", block(10.0, 10.0, 10.0, 0.0), [0.0; 3]),
+            ("Top", block(10.0, 10.0, 5.0, 0.0), [0.0, 0.0, 10.0]),
+        ],
+        true,
+    );
+    let r = found_with(&b, joints());
+    // No Flush among joints: the block slides and turns on the base.
+    assert_eq!(kinds(&r), [ConstraintKind::Planar], "{r:?}");
+    assert_eq!(r.dof[0].1, 3);
+    holds(&b, &r);
+}

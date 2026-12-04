@@ -51,6 +51,10 @@ pub struct Options {
     pub flush: bool,
     /// Propose Tangent (a round face lying on a plane, round faces side by side).
     pub tangent: bool,
+    /// Propose joints instead: an Insert becomes a Rotational joint, a Mate of axes a
+    /// Cylindrical one, a Mate of planes a Planar one; Flush is not proposed (no joint holds
+    /// it), Tangent stays a relationship.
+    pub joints: bool,
     /// Ground the first component when none is grounded.
     pub ground: bool,
 }
@@ -64,6 +68,7 @@ impl Default for Options {
             planes: true,
             flush: true,
             tangent: true,
+            joints: false,
             ground: true,
         }
     }
@@ -613,8 +618,12 @@ fn candidates(a: &Placed, b: &Placed, o: &Options) -> Vec<Candidate> {
                 {
                     continue;
                 }
-                let mut c =
-                    Constraint::new(ConstraintKind::Insert, rim_ref(a, *ra), rim_ref(b, *rb));
+                let kind = if o.joints {
+                    ConstraintKind::Rotational
+                } else {
+                    ConstraintKind::Insert
+                };
+                let mut c = Constraint::new(kind, rim_ref(a, *ra), rim_ref(b, *rb));
                 c.aligned = false;
                 out.push(Candidate {
                     // Rims of equal size first (a shank in its hole, not the head's rim), then the larger.
@@ -673,9 +682,21 @@ fn candidates(a: &Placed, b: &Placed, o: &Options) -> Vec<Candidate> {
                 } else {
                     (&a.name, &b.name)
                 };
+                let c = if o.joints {
+                    // A joint's origins face each other unless flipped: axes the same way are.
+                    let mut c = Constraint::new(
+                        ConstraintKind::Cylindrical,
+                        face_ref(a, *ka),
+                        face_ref(b, *kb),
+                    );
+                    c.aligned = da.dot(&db) > 0.0;
+                    c
+                } else {
+                    Constraint::new(ConstraintKind::Mate, face_ref(a, *ka), face_ref(b, *kb))
+                };
                 out.push(Candidate {
                     rank: (1, -hole),
-                    c: Constraint::new(ConstraintKind::Mate, face_ref(a, *ka), face_ref(b, *kb)),
+                    c,
                     text: format!("{inner} in {outer}, Ø{}", num(2.0 * hole)),
                 });
             }
@@ -692,7 +713,15 @@ fn candidates(a: &Placed, b: &Placed, o: &Options) -> Vec<Candidate> {
         for (ka, kb) in t {
             out.push(Candidate {
                 rank: (2, -size(ka, a).min(size(kb, b))),
-                c: Constraint::new(ConstraintKind::Mate, face_ref(a, ka), face_ref(b, kb)),
+                c: Constraint::new(
+                    if o.joints {
+                        ConstraintKind::Planar
+                    } else {
+                        ConstraintKind::Mate
+                    },
+                    face_ref(a, ka),
+                    face_ref(b, kb),
+                ),
                 text: format!("{} on {}", b.name, a.name),
             });
         }
@@ -700,7 +729,7 @@ fn candidates(a: &Placed, b: &Placed, o: &Options) -> Vec<Candidate> {
     if o.tangent {
         tangents(a, b, tol, &mut out);
     }
-    if o.flush {
+    if o.flush && !o.joints {
         for (ka, kb) in flush {
             out.push(Candidate {
                 rank: (3, -size(ka, a).min(size(kb, b))),
