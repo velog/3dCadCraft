@@ -2,6 +2,7 @@
 name = "cadcraft3d"
 version = "0.1.0"
 edition = "2024"
+default-run = "3dcadcraft"
 rust-version = "1.88" # let-chains
 description = "Open-source parametric 3D CAD in pure Rust: B-Rep kernel, 2D constraint solver, agent-ready API."
 license = "MIT OR Apache-2.0"

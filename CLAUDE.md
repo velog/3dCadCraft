@@ -250,6 +250,12 @@ changed (rebuilds body, re-resolves every sketch) → `scene_dirty = true`.
     now has, rebuild, run the kernel's lib tests and our suite, repin `[patch]` in `Cargo.toml`. On new SolidCraft
     commits in `crates/smlib` / `crates/kernel`: port them into `vendor/` with a README row. Report what changed.
 
+24. **Every plane input offers the standard planes at once** (owner's rule, 2026-12-04): wherever a command waits for a
+    plane or a planar face (sketch plane, Freeform, work plane, mirror plane, section, Split, Face Draft's pull…), the
+    origin planes XY, XZ and YZ (and the active UCS's) are one click away without opening the browser's Origin folder:
+    a quick choice next to the selector (buttons or a drop-down) and the origin planes shown in the view while that
+    selector is active. A new plane selector gets it through the shared plane-selector helper, never by hand.
+
 ## Exact kernel (SolidCraft / truck) — see `docs/SOLIDCRAFT.md`
 
 - **Branch `solidcore-probe`:** the kernel is SolidCraft `8f67c7f` on solidcore (`kernel/exact/compat.rs`, `vendor/README.md`), and notes below about truck describe main. Open items: `docs/ROADMAP.md`, "solidcore probe". A dense point path is a polyline with mitres there: give the kernel a spline's Bézier spans (`PathPiece::Spline`).
