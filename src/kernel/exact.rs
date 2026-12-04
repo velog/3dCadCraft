@@ -3079,6 +3079,36 @@ pub fn transformed(
     })
 }
 
+/// `s` mapped by the affine map `m` (Direct Edit's Non Uniform scale: planes stay planes, a circle
+/// becomes an ellipse, other faces go through the kernel's own transform). Names, the body's name
+/// and its kind are kept.
+pub fn affine(s: &ExactSolid, m: &nalgebra::Matrix4<Real>) -> Result<ExactSolid, String> {
+    let lin = m.fixed_view::<3, 3>(0, 0).into_owned();
+    let bottom = m[(3, 0)].abs() + m[(3, 1)].abs() + m[(3, 2)].abs() + (m[(3, 3)] - 1.0).abs();
+    if lin.determinant().abs() < 1e-12 || bottom > 1e-12 {
+        return Err("the transformation flattens the body".into());
+    }
+    let mut c = [[0.0; 4]; 4];
+    for (col, cc) in c.iter_mut().enumerate() {
+        for (row, x) in cc.iter_mut().enumerate() {
+            *x = m[(row, col)];
+        }
+    }
+    let placed = guarded("transform", || sk::transform_matrix(&s.body, c))?;
+    let mut face_names = names_from(&placed, &[s], &|_| None);
+    if face_names.iter().all(Option::is_none) && placed.face_count() == s.face_names.len() {
+        face_names = s.face_names.clone();
+    }
+    Ok(ExactSolid {
+        prism: None,
+        sheet: s.sheet,
+        name: s.name.clone(),
+        body: placed,
+        face_names,
+        profiles: Vec::new(),
+    })
+}
+
 /// `s` placed by the similarity `m` (a rigid motion, a reflection, a uniform
 /// scale about the origin, or a product of them — Derive's Scale Factor and
 /// Mirror). Names, the body's name and its kind are kept.
@@ -6076,12 +6106,17 @@ pub mod surface_ops;
 pub mod sheet_metal;
 
 mod delete_face;
+mod direct_edit;
 pub mod distance;
 pub mod simplify;
 mod sweep;
 mod thicken;
 mod through_cut;
 pub use delete_face::{delete_faces, delete_shell};
+pub use direct_edit::{
+    FaceShape, cylinder, face_areas, face_at, face_shape, offset_faces, same_surface,
+    transform_face,
+};
 pub use sweep::{
     Frame, PathPiece, check_bend, frame_point, loft, loft_frames, loft_surface, loft_to_point,
     path_points, spline_spans, sweep, sweep_surface,

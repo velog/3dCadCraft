@@ -6660,3 +6660,146 @@ fn assembly_hover_on_625_parts_within_budget() {
     );
     assert!(within(ms, 1.0), "{ms:.3} ms a pick > 1 ms");
 }
+
+/// Direct Edit (spec 5.5a): one edit of each kind on a small part, regenerated from scratch
+/// (the box, its round or hole, then the edit). Budgets: an OK within 100–200 ms (rule 20); a
+/// hole moved sideways goes through the kernel's general local operation.
+fn direct_edit_rows(rows: &mut Rows<'_>) {
+    use cadcraft3d::part::FaceRef;
+    use cadcraft3d::part::direct_edit::{DirectEditOp, DirectStep};
+    use cadcraft3d::part::{BodyOp, BodyOpFeature};
+    let fref = |name: &str, hint: [Real; 3]| FaceRef {
+        face: name.into(),
+        hint,
+    };
+    let timed = |base: &PartDocument, step: DirectStep| {
+        let f = BodyOpFeature::new(BodyOp::DirectEdit(DirectEditOp::of(step)));
+        median_ms(3, || {
+            let mut c = base.clone();
+            c.build_cache = Default::default();
+            c.add_body_op(f.clone()).unwrap();
+        })
+    };
+    let block = PartDocument::with_box("Box1", [40.0, 30.0, 20.0]).unwrap();
+    let mut rounded = block.clone();
+    rounded
+        .add_blend(BlendFeature::fillet(
+            vec![EdgeRef {
+                faces: ["Box1:Right".into(), "Box1:Top".into()],
+                hint: [40.0, 15.0, 20.0],
+            }],
+            4.0,
+        ))
+        .unwrap();
+    let round = rounded
+        .body
+        .faces()
+        .filter_map(|(_, f)| f.name.clone())
+        .find(|n| n.contains(":Round["))
+        .unwrap();
+    let a = std::f64::consts::FRAC_PI_4;
+    let on_round = [40.0 - 4.0 + 4.0 * a.cos(), 15.0, 20.0 - 4.0 + 4.0 * a.sin()];
+    let plate = box_with_circle([80.0, 60.0, 10.0], 30.0, 30.0, 5.0, true, 1.0);
+    let wall = plate
+        .body
+        .faces()
+        .find(|(_, f)| {
+            f.mesh.as_ref().is_some_and(|m| {
+                m.positions
+                    .iter()
+                    .all(|q| ((q.x - 30.0).powi(2) + (q.y - 30.0).powi(2) - 25.0).abs() < 0.05)
+            })
+        })
+        .and_then(|(_, f)| f.name.clone())
+        .unwrap();
+    let s = 0.5_f64.sqrt();
+    rows.push((
+        "Direct Edit: Press/Pull a box's top",
+        150.0,
+        timed(
+            &block,
+            DirectStep::Move {
+                faces: vec![fref("Box1:Top", [20.0, 15.0, 20.0])],
+                direction: [0.0, 0.0, 1.0],
+                distance: 5.0,
+                blending: true,
+            },
+        ),
+    ));
+    rows.push((
+        "Direct Edit: rotate a side 5°",
+        150.0,
+        timed(
+            &block,
+            DirectStep::Rotate {
+                faces: vec![fref("Box1:Right", [40.0, 15.0, 10.0])],
+                origin: [40.0, 0.0, 0.0],
+                axis: [0.0, 1.0, 0.0],
+                angle: 5.0_f64.to_radians(),
+                blending: true,
+            },
+        ),
+    ));
+    rows.push((
+        "Direct Edit: move a rounded side (Automatic Blending)",
+        250.0,
+        timed(
+            &rounded,
+            DirectStep::Move {
+                faces: vec![fref("Box1:Right", [40.0, 15.0, 5.0])],
+                direction: [s, 0.0, s],
+                distance: 5.0 / s,
+                blending: true,
+            },
+        ),
+    ));
+    rows.push((
+        "Direct Edit: round radius 4 -> 6",
+        150.0,
+        timed(
+            &rounded,
+            DirectStep::Radius {
+                faces: vec![fref(&round, on_round)],
+                radius: 6.0,
+            },
+        ),
+    ));
+    rows.push((
+        "Direct Edit: hole radius 5 -> 7 (cut again)",
+        200.0,
+        timed(
+            &plate,
+            DirectStep::Radius {
+                faces: vec![fref(&wall, [35.0, 30.0, 5.0])],
+                radius: 7.0,
+            },
+        ),
+    ));
+    rows.push((
+        "Direct Edit: hole moved 10 mm",
+        500.0,
+        timed(
+            &plate,
+            DirectStep::Move {
+                faces: vec![fref(&wall, [35.0, 30.0, 5.0])],
+                direction: [1.0, 0.0, 0.0],
+                distance: 10.0,
+                blending: true,
+            },
+        ),
+    ));
+}
+
+/// The Direct Edit cases alone (`cargo test --release --test perf direct_edit`).
+#[test]
+fn direct_edit_within_budget() {
+    let mut rows = Rows::default();
+    direct_edit_rows(&mut rows);
+    let over: Vec<String> = rows
+        .0
+        .iter()
+        .filter(|(_, budget, ms, _)| !within(*ms, *budget))
+        .map(|(case, budget, ms, _)| format!("{case}: {ms:.0} ms > {budget:.0} ms"))
+        .collect();
+    assert!(over.is_empty(), "over budget:\n{}", over.join("\n"));
+}

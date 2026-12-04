@@ -68,8 +68,26 @@ const SKETCH: &[PickKind] = &[PickKind::Sketch];
 const PROFILE: &[PickKind] = &[PickKind::Region, PickKind::Sketch];
 const CURVES: &[PickKind] = &[PickKind::SketchCurve, PickKind::Edge];
 const LINE: &[PickKind] = &[PickKind::SketchCurve];
-const AXIS: &[PickKind] = &[PickKind::StraightEdge, PickKind::Axis];
+const ROTATE_AXIS: &[PickKind] = &[PickKind::StraightEdge, PickKind::Axis, PickKind::Face];
 const PLANE: &[PickKind] = &[PickKind::PlanarFace, PickKind::Plane];
+/// Direct Edit's Measure From and Snap To: a face, a plane, an edge, an axis or a point.
+const REFERENCE: &[PickKind] = &[
+    PickKind::Face,
+    PickKind::PlanarFace,
+    PickKind::Plane,
+    PickKind::Edge,
+    PickKind::StraightEdge,
+    PickKind::Axis,
+    PickKind::Point,
+];
+/// Direct Edit's Locate: where the triad goes.
+const LOCATE: &[PickKind] = &[
+    PickKind::Point,
+    PickKind::Edge,
+    PickKind::StraightEdge,
+    PickKind::Face,
+    PickKind::PlanarFace,
+];
 const DIRECTION: &[PickKind] = &[
     PickKind::StraightEdge,
     PickKind::Axis,
@@ -625,49 +643,76 @@ impl PartPlanned {
                     Num("Rotation", 0.0, "°"),
                 ],
             )],
-            Direct => &[
-                Page(
-                    "Direct Edit",
-                    &[
-                        Radio(
-                            "Operation",
-                            &["Move", "Size", "Scale", "Rotate", "Delete"],
-                            0,
-                        ),
-                        Radio("Select", &["Faces", "Solids"], 0),
-                        Sel(
-                            "objects",
-                            "Objects",
-                            "Select the faces or bodies to edit",
-                            FEATURES,
-                        ),
-                        Button("Locate"),
-                        Check("Snap to geometry", true),
-                        Check("Automatic Face Chain", true),
-                    ],
-                ),
-                Page(
-                    "Values",
-                    &[
-                        Head("Move"),
-                        Combo("Move along", &["Free Move", "X", "Y", "Z"], 0),
-                        Num("X", 0.0, " mm"),
-                        Num("Y", 0.0, " mm"),
-                        Num("Z", 0.0, " mm"),
-                        Head("Size"),
-                        Radio("Size", &["Offset", "Radius", "Diameter"], 0),
-                        Num("Value", 0.0, " mm"),
-                        Head("Scale"),
-                        Radio("Scale", &["Uniform", "Non-uniform"], 0),
-                        Num("Factor", 1.0, ""),
-                        Head("Rotate"),
-                        Sel("axis", "Axis", "Select the rotation axis", AXIS),
-                        Num("Angle", 0.0, "°"),
-                        Head("Delete"),
-                        Check("Heal", true),
-                    ],
-                ),
-            ],
+            Direct => &[Page(
+                "Direct Edit",
+                &[
+                    Radio(
+                        "Operation",
+                        &["Move", "Size", "Scale", "Rotate", "Delete"],
+                        0,
+                    ),
+                    Radio("Select", &["Faces", "Solids"], 0),
+                    Sel(
+                        "objects",
+                        "Objects",
+                        "Select the faces or solids to edit",
+                        FEATURES,
+                    ),
+                    Head("Move"),
+                    Combo("Move along", &["Normal", "X", "Y", "Z", "Free Move"], 0),
+                    Radio("Triad", &["World", "Local"], 0),
+                    Button("Locate"),
+                    Sel(
+                        "locate",
+                        "Triad At",
+                        "Select where the triad goes (a vertex, an edge or a face)",
+                        LOCATE,
+                    ),
+                    Button("Measure From"),
+                    Sel(
+                        "from",
+                        "From",
+                        "Select the geometry the distance is measured from",
+                        REFERENCE,
+                    ),
+                    Check("Snap To", false),
+                    Sel(
+                        "snap",
+                        "Snap Target",
+                        "Select the geometry the faces move to",
+                        REFERENCE,
+                    ),
+                    Num("Distance", 5.0, " mm"),
+                    Num("Move X", 0.0, " mm"),
+                    Num("Move Y", 0.0, " mm"),
+                    Num("Move Z", 0.0, " mm"),
+                    Head("Size"),
+                    Radio("Size", &["Offset", "Radius", "Diameter"], 0),
+                    Num("Value", 1.0, " mm"),
+                    Head("Scale"),
+                    Radio("Scale", &["Uniform", "Non Uniform"], 0),
+                    Num("Factor", 1.0, ""),
+                    Num("Scale X", 1.0, ""),
+                    Num("Scale Y", 1.0, ""),
+                    Num("Scale Z", 1.0, ""),
+                    Head("Rotate"),
+                    Sel(
+                        "axis",
+                        "Axis",
+                        "Select the rotation axis (an edge, a work axis or a cylinder)",
+                        ROTATE_AXIS,
+                    ),
+                    Num("Angle", 5.0, "°"),
+                    Check("Snap Parallel", false),
+                    Sel(
+                        "parallel",
+                        "Parallel To",
+                        "Select the planar face or plane the face turns parallel to",
+                        PLANE,
+                    ),
+                    Check("Automatic Blending", true),
+                ],
+            )],
             CopyObject => &[Page(
                 "Copy Object",
                 &[
@@ -1666,6 +1711,7 @@ impl Planned {
                     | PartPlanned::Connection
                     | PartPlanned::SketchDrivenPattern
                     | PartPlanned::Simplify
+                    | PartPlanned::Direct
             )
         )
     }
@@ -1674,6 +1720,11 @@ impl Planned {
     /// whose logic exists: `Some(tooltip)` draws it disabled.
     pub fn option_off(self, label: &str, choice: Option<&str>) -> Option<&'static str> {
         match (self, label, choice) {
+            (Planned::Part(PartPlanned::Direct), _, _)
+                if super::direct_edit::option_off(label, choice).is_some() =>
+            {
+                super::direct_edit::option_off(label, choice)
+            }
             (Planned::Part(PartPlanned::Derive), "Derive Style", Some("Body as work surface"))
             | (
                 Planned::Part(PartPlanned::Derive),
@@ -1949,6 +2000,8 @@ pub(super) struct PartDialog {
     pub start_view: Option<super::camera::OrbitCamera>,
     /// The button whose result `note` is (shown under it only).
     pub note_for: Option<&'static str>,
+    /// Direct Edit: its triad's drag (`gui/direct_edit.rs`).
+    pub direct: super::direct_edit::Triad,
 }
 
 /// Insert Frame's list of picked lines (`PartDialog::skel`, spec 6.1 §3.1a).
@@ -2046,7 +2099,13 @@ const LIVE_BUTTONS: &[&str] = &[
 ];
 
 /// Buttons that switch an option on and off (kept like a check box).
-const TOGGLE_BUTTONS: &[&str] = &["Alternate All Faces", "Flip Direction", "Flip Members"];
+const TOGGLE_BUTTONS: &[&str] = &[
+    "Alternate All Faces",
+    "Flip Direction",
+    "Flip Members",
+    "Locate",
+    "Measure From",
+];
 
 /// The selector rows of `kind`, in order; a key on several tabs (Pattern
 /// Component's Components) is one selector.
@@ -2090,7 +2149,9 @@ pub(super) type PickedItem = (SelItem, Option<[f64; 3]>);
 
 /// Selectors that take one input: a new pick replaces the old one.
 // (Trim's Remove takes several areas, as Inventor's does.)
-const SINGLE_KEYS: &[&str] = &["tool", "vector", "to", "new", "land"];
+const SINGLE_KEYS: &[&str] = &[
+    "tool", "vector", "to", "new", "land", "locate", "from", "snap", "parallel",
+];
 
 /// Selectors where one item picked in another place is a new pick (Trim's areas, a sketch's
 /// regions, curves and points).
@@ -2152,6 +2213,7 @@ impl PartDialog {
             caps_edit: Vec::new(),
             start_view: None,
             note_for: None,
+            direct: Default::default(),
         }
     }
 
@@ -2284,6 +2346,13 @@ impl PartDialog {
                         PickKind::Edge,
                         PickKind::StraightEdge,
                     ]
+                }
+            }
+            (Planned::Part(PartPlanned::Direct), "objects") => {
+                if self.index(0, "Select") == 1 {
+                    BODIES
+                } else {
+                    FACES
                 }
             }
             (Planned::Part(PartPlanned::CopyObject), "objects") => {
@@ -2432,6 +2501,7 @@ impl PartDialog {
             (PartPlanned::Boss | PartPlanned::SnapFit, "direction") => {
                 self.index(0, "Placement") != 1
             }
+            (PartPlanned::Direct, _) => super::direct_edit::sel_hidden(self, key),
             (PartPlanned::Rest, "to") => self.index(0, "Platform") != 2,
             (PartPlanned::Rest, "land") => self.index(1, "Landing") != 1,
             (PartPlanned::Simplify, "envelope") => self.index(0, "Envelopes") != 3,
@@ -2888,7 +2958,11 @@ impl PartDialog {
             } else if self.takes_apply()
                 && ui
                     .button("Apply")
-                    .on_hover_text("Makes the members and keeps the panel open")
+                    .on_hover_text(if super::direct_edit::is_direct(self) {
+                        "Makes this edit and keeps the panel open for the next"
+                    } else {
+                        "Makes the members and keeps the panel open"
+                    })
                     .clicked()
             {
                 self.apply = true;
@@ -2903,6 +2977,8 @@ impl PartDialog {
         match self.kind {
             Planned::Asm(InsertFrame) => self.members.list.is_empty(),
             Planned::Asm(FrameChange) => true,
+            // Direct Edit: each Apply is one edit; Edit Feature has OK only.
+            Planned::Part(PartPlanned::Direct) => self.feature.is_none(),
             _ => false,
         }
     }
@@ -2911,6 +2987,10 @@ impl PartDialog {
     /// next members (Change keeps its members and shows their values).
     pub(super) fn applied(&mut self) {
         if self.kind == Planned::Asm(super::asm_planned::AsmPlanned::FrameChange) {
+            return;
+        }
+        if super::direct_edit::is_direct(self) {
+            super::direct_edit::applied(self);
             return;
         }
         for k in ["edges", "points", "align"] {
@@ -2938,6 +3018,11 @@ impl PartDialog {
         flow: &Flow,
         ev: &mut RowEvents,
     ) {
+        if self.kind == Planned::Part(PartPlanned::Direct)
+            && super::direct_edit::row_hidden(self, row)
+        {
+            return;
+        }
         match *row {
             Head(t) => {
                 ui.label(RichText::new(t).strong());
@@ -2965,6 +3050,7 @@ impl PartDialog {
                     .clicked()
                 {
                     self.bools.insert(at, !on);
+                    super::direct_edit::toggled(self, t, !on);
                 }
                 ui.end_row();
             }
@@ -3048,9 +3134,13 @@ impl PartDialog {
                     .or_else(|| super::gear_key::row_later(self, label));
                 let g = super::explain::generator_of(self);
                 let v = self.bools.entry(at).or_insert(on);
+                let mut changed = None;
                 plabel(ui, "");
                 ui.horizontal(|ui| {
                     let r = ui.add_enabled(off.is_none(), egui::Checkbox::new(v, label));
+                    if r.changed() {
+                        changed = Some(*v);
+                    }
                     if let Some(t) = off {
                         r.on_disabled_hover_text(t);
                     }
@@ -3060,6 +3150,9 @@ impl PartDialog {
                         super::explain::help_button(ui, g, e);
                     }
                 });
+                if let Some(now) = changed {
+                    super::direct_edit::toggled(self, label, now);
+                }
                 ui.end_row();
             }
             Radio(label, opts, def) => {
@@ -3558,7 +3651,7 @@ impl CadCraftApp {
         };
         self.simplify_preset_follow(&mut d);
         // A plastic command says why its definition cannot be built, before OK.
-        if super::plastic::is_plastic(&d) {
+        if super::plastic::is_plastic(&d) || super::direct_edit::is_direct(&d) {
             match self.plastic_preview() {
                 Err(e) if e == super::PREVIEW_PENDING => {
                     ui.label(e);
@@ -3628,6 +3721,11 @@ impl CadCraftApp {
         let done = match d.kind {
             Planned::Asm(super::asm_planned::AsmPlanned::InsertFrame) => self.frame_ok(&d),
             Planned::Asm(super::asm_planned::AsmPlanned::FrameChange) => self.change_ok(&d),
+            // Its job clears the picks once the edit is made (`direct_edit::applied`).
+            Planned::Part(PartPlanned::Direct) => {
+                self.surface_apply(&d);
+                false
+            }
             _ => false,
         };
         if !done && let Some(n) = self.asm.frame_naming.as_mut() {

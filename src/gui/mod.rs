@@ -58,6 +58,7 @@ mod demos;
 mod derive;
 mod design_projects;
 mod diag;
+mod direct_edit;
 mod doc_settings;
 mod doc_tabs;
 mod documents;
@@ -957,6 +958,8 @@ enum ManipOwner {
     Blend,
     /// The open sheet metal Flange (Width Extents arrows, `sm_handles`).
     SheetMetal,
+    /// The open Direct Edit panel (its distance arrow or angle arc, `direct_handles`).
+    Direct,
 }
 
 impl ManipOwner {
@@ -969,6 +972,7 @@ impl ManipOwner {
                 | ManipOwner::Hole
                 | ManipOwner::Blend
                 | ManipOwner::SheetMetal
+                | ManipOwner::Direct
         )
     }
 }
@@ -3231,6 +3235,14 @@ impl CadCraftApp {
             let hs = self.sm_handles();
             return (!hs.is_empty()).then_some((ManipOwner::SheetMetal, hs));
         }
+        if self
+            .part_planned
+            .as_ref()
+            .is_some_and(direct_edit::is_direct)
+        {
+            let hs = self.direct_handles();
+            return (!hs.is_empty()).then_some((ManipOwner::Direct, hs));
+        }
         if let Some(d) = &self.work_draft {
             return match d.def() {
                 Ok(WorkDef::Plane(WorkPlaneDef::Offset { base, distance })) => {
@@ -4197,6 +4209,18 @@ impl CadCraftApp {
         if self.sm.draft.is_some() {
             return self.sm_handle_value(h.field);
         }
+        if let Some(d) = self
+            .part_planned
+            .as_ref()
+            .filter(|d| direct_edit::is_direct(d))
+        {
+            return match h.field {
+                "distance" => d.num(0, "Distance"),
+                "value" => d.num(0, "Value"),
+                "angle" => d.num(0, "Angle").map(f64::to_radians),
+                _ => None,
+            };
+        }
         if let Some(d) = &self.work_draft {
             return match h.field {
                 "distance" => Some(d.distance),
@@ -4280,6 +4304,7 @@ impl CadCraftApp {
                 }
             }
             ManipOwner::Hole => {}
+            ManipOwner::Direct => self.direct_manip(field, v),
             ManipOwner::SheetMetal => self.sm_manip(field, v),
             ManipOwner::Blend => {
                 if let Some(d) = self.blend_draft.as_mut()
@@ -6616,6 +6641,8 @@ impl CadCraftApp {
         // Measure into a field takes the click first (`measure_pick`).
         if on_cube.is_none() {
             self.measure_pick_click(&mut response, rect);
+            // Direct Edit: its triad and glyphs take their clicks (`gui/direct_edit.rs`).
+            self.direct_view_click(&mut response, rect);
         }
         // --- picking a sketch plane ---
         let picking = matches!(self.mode, Mode::PickPlane(_));
@@ -7659,6 +7686,9 @@ impl CadCraftApp {
         if on_cube.is_none() {
             self.sk3_gizmo_input(&response, ui, rect);
         }
+        // --- Direct Edit: Snap values and the Move triad ---
+        self.direct_tick();
+        let direct_drag = on_cube.is_none() && self.direct_triad_input(&response, ui, rect);
         // --- manipulators (before sketch dragging and orbiting) ---
         let handles = self.handles();
         let hot_handle = match (&handles, pointer) {
@@ -7733,6 +7763,7 @@ impl CadCraftApp {
             && on_cube.is_none()
             && self.mouse == MousePreset::Inventor
             && self.part_planned_box_wanted()
+            && !direct_drag
             && !ui.input(|i| i.key_down(Key::F2) || i.key_down(Key::F3) || i.key_down(Key::F4))
             && let Some(press) = ui.input(|i| i.pointer.press_origin())
             && self.part_planned_item_at(press, rect).is_none()
@@ -8310,6 +8341,8 @@ impl CadCraftApp {
             self.draw_pattern_refs(&painter, rect);
             self.sk3_draw_plane(&painter, rect, pointer.filter(|_| on_cube.is_none()));
             self.sk3_draw_triad(&painter, rect, pointer.filter(|_| on_cube.is_none()));
+            self.direct_triad_draw(&painter, rect, pointer.filter(|_| on_cube.is_none()));
+            self.direct_glyphs_draw(&painter, rect, pointer.filter(|_| on_cube.is_none()));
             self.sk3_draw_align_hover(&painter, rect, pointer.filter(|_| on_cube.is_none()));
             self.draw_sketches3d(&painter, rect, pointer);
             self.sk3_draw_view(&painter, rect, pointer);
@@ -8375,7 +8408,11 @@ impl CadCraftApp {
                 Some(self.hole_preview())
             } else if self.thread_draft.is_some() {
                 Some(self.thread_preview())
-            } else if self.part_planned.as_ref().is_some_and(plastic::is_plastic) {
+            } else if self
+                .part_planned
+                .as_ref()
+                .is_some_and(|d| plastic::is_plastic(d) || direct_edit::is_direct(d))
+            {
                 Some(self.plastic_preview())
             } else {
                 None

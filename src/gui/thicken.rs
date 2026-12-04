@@ -623,6 +623,7 @@ impl CadCraftApp {
             BodyOp::Prism(_) => Icon::InsertFrame,
             BodyOp::Axial(_) => Icon::Revolve,
             BodyOp::BoltHole(_) => Icon::Hole,
+            BodyOp::DirectEdit(_) => Icon::Direct,
             BodyOp::Simplify(_) => Icon::Simplify,
             BodyOp::Freeform(_) => Icon::FfPlane,
         };

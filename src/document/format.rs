@@ -211,7 +211,10 @@ pub const FORMAT_VERSION: u32 = 1;
 ///   representation over an assembly view) (2026-11-19).
 /// - 78: Component Pattern along a path (`pattern::Layout::Path`: copies at
 ///   equal lengths along an edge, moved or turned with it) (2026-11-23).
-pub const FORMAT_REVISION: u32 = 78;
+/// - 80: Direct Edit (`BodyOp::DirectEdit`: faces moved, resized, turned or deleted on the
+///   body as it stands; spec 5.5a). 79 is left to another branch; renumbered at merge
+///   (2026-12-03).
+pub const FORMAT_REVISION: u32 = 80;
 
 const FORMAT_MAGIC: &str = "3dcadcraft";
 const MIMETYPE: &str = "application/vnd.3dcadcraft.project+zip";

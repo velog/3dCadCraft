@@ -1022,6 +1022,7 @@ impl CadCraftApp {
         if let Some(r) = self.preview_ready(&key) {
             return r;
         }
+        let names = CadCraftApp::direct_preview_faces(&f.op);
         let mut trial = self.part().clone();
         self.preview_async(key, move || {
             let built = match edit {
@@ -1032,9 +1033,16 @@ impl CadCraftApp {
                 None => trial.add_body_op(f),
             };
             built
-                .map(|id| {
-                    let own = format!("{id}:");
-                    super::combine_split::face_edges(&trial, |n| n.starts_with(&own))
+                .map(|id| match &names {
+                    // Direct Edit keeps the faces' names: their edges are the preview.
+                    Some(names) if !names.is_empty() => {
+                        super::combine_split::face_edges(&trial, |n| names.iter().any(|m| m == n))
+                    }
+                    Some(_) => super::combine_split::face_edges(&trial, |_| true),
+                    None => {
+                        let own = format!("{id}:");
+                        super::combine_split::face_edges(&trial, |n| n.starts_with(&own))
+                    }
                 })
                 .map_err(|e| e.to_string())
         })
