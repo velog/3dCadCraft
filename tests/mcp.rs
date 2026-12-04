@@ -362,6 +362,69 @@ fn assembly_place_and_mate() {
 }
 
 #[test]
+fn recognize_relationships_lists_then_applies_as_one_step() {
+    let mut s = plate(50.0, 30.0, 10.0);
+    ok(
+        &mut s,
+        "document_new",
+        json!({"kind": "assembly", "name": "Stack"}),
+    );
+    ok(&mut s, "place", json!({"component": "Plate"}));
+    // The second plate stands on the first, shifted along x: only the faces that touch hold it.
+    ok(
+        &mut s,
+        "place",
+        json!({"component": "Plate", "at": [7, 0, 10]}),
+    );
+    let undo = ok(&mut s, "status", json!({}))["undo"].clone();
+    let r = ok(&mut s, "recognize_relationships", json!({}));
+    assert_eq!(r["applied"], false, "{r}");
+    let kinds: Vec<&str> = r["proposals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds[0], "Mate", "{r}");
+    assert_eq!(r["proposals"][0]["moved"], "Plate:2", "{r}");
+    // Listing is no Undo step and changes nothing.
+    assert_eq!(ok(&mut s, "status", json!({}))["undo"], undo);
+    assert_eq!(
+        ok(&mut s, "components", json!({}))["relationships"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    // Joints instead: the touching planes become a Planar joint.
+    let j = ok(&mut s, "recognize_relationships", json!({"joints": true}));
+    assert_eq!(j["proposals"][0]["kind"], "Planar", "{j}");
+    // Applied: one Undo step, the plate where it stood.
+    let a = ok(&mut s, "recognize_relationships", json!({"apply": true}));
+    assert_eq!(a["applied"], true, "{a}");
+    assert_eq!(
+        ok(&mut s, "status", json!({}))["undo"],
+        "Recognize Relationships"
+    );
+    let c = ok(&mut s, "components", json!({}));
+    assert_eq!(c["relationships"].as_array().unwrap().len(), kinds.len());
+    let at = &c["components"][1]["at"];
+    assert!((at[0].as_f64().unwrap() - 7.0).abs() < 1e-6, "{c}");
+    assert!((at[2].as_f64().unwrap() - 10.0).abs() < 1e-6, "{c}");
+    // A second run finds nothing left to hold.
+    let again = ok(&mut s, "recognize_relationships", json!({}));
+    assert_eq!(again["proposals"].as_array().unwrap().len(), 0, "{again}");
+    ok(&mut s, "undo", json!({}));
+    assert_eq!(
+        ok(&mut s, "components", json!({}))["relationships"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+}
+
+#[test]
 fn export_files() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = plate(20.0, 10.0, 5.0);

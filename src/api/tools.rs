@@ -490,6 +490,14 @@ static TOOLS: &[Tool] = &[
         run: more::library_place,
     },
     Tool {
+        name: "recognize_relationships",
+        command: "Recognize Relationships",
+        description: "Finds the relationships an imported assembly's components stand in (Insert of round rims, Mate of axes and of touching planes, Flush, Tangent), each one kept only when it leaves the component where it stands and takes freedoms away. Lists them; with apply=true adds them all as one Undo step. joints=true proposes Rotational / Cylindrical / Planar joints instead.",
+        effect: Effect::Change,
+        schema: asm::recognize_schema,
+        run: asm::recognize,
+    },
+    Tool {
         name: "components",
         command: "Components",
         description: "The active assembly's components: occurrence name, part, position, grounded; and its relationships.",
@@ -526,7 +534,7 @@ pub fn run_on(work: &mut Session, t: &Tool, args: &Value) -> Result<Value, ApiEr
         return Err(ApiError::new(t.command, "the arguments must be an object"));
     }
     let v = (t.run)(work, &Args::new(t.command, args))?;
-    if t.effect == Effect::Change {
+    if t.effect == Effect::Change && !work.unchanged {
         work.dirty = true;
     }
     Ok(v)
@@ -536,6 +544,7 @@ pub fn run_on(work: &mut Session, t: &Tool, args: &Value) -> Result<Value, ApiEr
 pub fn finish(session: &mut Session, t: &Tool, work: Session) {
     match t.effect {
         Effect::Read | Effect::InPlace => {}
+        Effect::Change if work.unchanged => {}
         Effect::Change => session.commit(t.command, work),
         Effect::Replace => {
             session.commit(t.command, work);

@@ -109,6 +109,13 @@ Faces are named persistently (`Extrusion1:End`); `faces` also gives each a short
 `Extrusion1:+X`) and its direction, and every face argument accepts the alias. `face_at` finds the face
 under a point or along a ray.
 
+## Assemblies
+
+| Tool | What it does |
+|---|---|
+| `place`, `constrain`, `assembly_solve`, `components` | Place parts, add Mate / Flush / Insert / Angle, solve, list. |
+| `recognize_relationships` | Finds the relationships an imported assembly's components stand in (Insert, Mate of axes and planes, Flush, Tangent; `joints: true` proposes Rotational / Cylindrical / Planar joints instead). Lists them; `apply: true` adds them as one Undo step. `only` limits the search to some occurrences and what they touch. |
+
 ## Driving it by hand
 
 One JSON-RPC message per line on stdin, answers on stdout:

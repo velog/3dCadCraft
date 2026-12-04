@@ -36,6 +36,7 @@ fn kind_icon(kind: ConstraintKind, axes: bool) -> Icon {
         ConstraintKind::Mate if axes => Icon::Collinear,
         ConstraintKind::Flush => Icon::Parallel,
         ConstraintKind::Tangent => Icon::Tangent,
+        k if k.is_joint() => Icon::Rotate,
         _ => Icon::Coincident,
     }
 }
@@ -43,13 +44,22 @@ fn kind_icon(kind: ConstraintKind, axes: bool) -> Icon {
 impl CadCraftApp {
     /// Assemble › Recognize Relationships: searches the active assembly and opens the window.
     pub(super) fn open_recognize(&mut self) {
-        let opts = self.recognize.as_ref().map(|w| w.opts).unwrap_or_default();
+        let opts = self
+            .asm_recognize
+            .as_ref()
+            .map(|w| w.opts)
+            .unwrap_or_default();
         let selected = self.asm.sel.clone();
         let only = !selected.is_empty();
-        self.recognize = self.recognize_with(opts, selected, only);
+        self.asm_recognize = self.asm_recognize_with(opts, selected, only);
     }
 
-    fn recognize_with(&mut self, opts: Options, selected: Vec<u32>, only: bool) -> Option<RecWin> {
+    fn asm_recognize_with(
+        &mut self,
+        opts: Options,
+        selected: Vec<u32>,
+        only: bool,
+    ) -> Option<RecWin> {
         let asm = self.assembly()?.clone();
         let linked = self.linked();
         let t = std::time::Instant::now();
@@ -81,8 +91,8 @@ impl CadCraftApp {
     }
 
     /// The window (each frame while open).
-    pub(super) fn recognize_window(&mut self, ctx: &egui::Context) {
-        let Some(mut w) = self.recognize.take() else {
+    pub(super) fn asm_recognize_window(&mut self, ctx: &egui::Context) {
+        let Some(mut w) = self.asm_recognize.take() else {
             return;
         };
         if w.doc != self.part_id {
@@ -129,6 +139,15 @@ impl CadCraftApp {
                     ui.checkbox(&mut w.opts.planes, "Mate of planes");
                     ui.checkbox(&mut w.opts.flush, "Flush");
                     ui.checkbox(&mut w.opts.tangent, "Tangent");
+                    if ui
+                        .checkbox(&mut w.opts.joints, "Propose joints instead")
+                        .on_hover_text(
+                            "Insert becomes a Rotational joint, a Mate of axes a Cylindrical one, a Mate of planes a Planar one",
+                        )
+                        .changed()
+                    {
+                        find = true;
+                    }
                     ui.checkbox(
                         &mut w.opts.ground,
                         "Ground the first component when none is",
@@ -206,7 +225,7 @@ impl CadCraftApp {
                     cancel = ui.button("Cancel").clicked();
                 });
             });
-        if find && let Some(n) = self.recognize_with(w.opts, w.selected.clone(), w.only) {
+        if find && let Some(n) = self.asm_recognize_with(w.opts, w.selected.clone(), w.only) {
             w = n;
         }
         if ok {
@@ -228,13 +247,13 @@ impl CadCraftApp {
             }
         }
         if open && !cancel {
-            self.recognize = Some(w);
+            self.asm_recognize = Some(w);
         }
     }
 
     /// Lights the hovered proposal's two references in the view (rule 23).
-    pub(super) fn recognize_view(&self, painter: &egui::Painter, rect: Rect) {
-        let Some(w) = &self.recognize else {
+    pub(super) fn asm_recognize_view(&self, painter: &egui::Painter, rect: Rect) {
+        let Some(w) = &self.asm_recognize else {
             return;
         };
         let Some(p) = w.hover.and_then(|k| w.found.proposals.get(k)) else {
