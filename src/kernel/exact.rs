@@ -6131,6 +6131,7 @@ pub mod sheet_metal;
 mod delete_face;
 mod direct_edit;
 pub mod distance;
+pub mod face_eval;
 pub mod simplify;
 mod sweep;
 mod thicken;

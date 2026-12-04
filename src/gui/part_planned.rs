@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use eframe::egui::{self, RichText};
 
 use super::CadCraftApp;
-use super::command_ui::{RowEvents, selector_row};
+use super::command_ui::{RowEvents, selector_row_with};
 use super::icons::Icon;
 use super::panels::plabel;
 use super::select::SelItem;
@@ -2161,6 +2161,10 @@ const POINT_KEYS: &[&str] = &[
 /// on to the next selector.
 const MANY_KEYS: &[&str] = &["edges", "places"];
 
+/// Selectors of the design generators that take a list (every other one, an
+/// axis, a cylindrical face, a start or end plane, takes one input).
+const GENERATOR_MANY_KEYS: &[&str] = &["pulleys"];
+
 /// Selector colours by position (the dots of the rows).
 const COLORS: [[u8; 3]; 5] = [
     colors::FACES,
@@ -2416,7 +2420,7 @@ impl PartDialog {
         let Some(key) = self.active else {
             return;
         };
-        if SINGLE_KEYS.contains(&key) {
+        if self.single_key(key) {
             self.picks.insert(key, vec![what]);
             self.items.insert(key, vec![(item, at)]);
             self.advance(key);
@@ -2467,7 +2471,7 @@ impl PartDialog {
         let Some(key) = self.active else {
             return;
         };
-        if SINGLE_KEYS.contains(&key) {
+        if self.single_key(key) {
             if let Some((what, item, at)) = list.into_iter().next() {
                 self.pick_item(what, item, at);
             }
@@ -2510,6 +2514,86 @@ impl PartDialog {
             }),
             _ => false,
         }
+    }
+
+    /// Whether selector `key` takes one input (a new pick replaces the old
+    /// one and the next selector becomes active).
+    pub(super) fn single_key(&self, key: &str) -> bool {
+        SINGLE_KEYS.contains(&key)
+            || matches!(self.kind, Planned::Asm(a) if a.is_generator()
+                && !GENERATOR_MANY_KEYS.contains(&key))
+    }
+
+    /// The selector whose pick selector `key` takes while it holds none:
+    /// the second gear's start plane is the first's (the two gears of a pair
+    /// usually start on one plane), until it is picked itself.
+    pub(super) fn shared_from(&self, key: &str) -> Option<&'static str> {
+        use super::asm_planned::AsmPlanned as A;
+        match (self.kind, key) {
+            (Planned::Asm(A::SpurGear | A::WormGear | A::BevelGear), "start2") => Some("start1"),
+            _ => None,
+        }
+    }
+
+    /// The geometry selector `key` stands for: its own pick, else the one it
+    /// shares ([`Self::shared_from`]).
+    pub(super) fn ref_of(&self, key: &str) -> Option<&crate::assembly::GeomRef> {
+        self.refs.get(key).and_then(|v| v.first()).or_else(|| {
+            let from = self.shared_from(key)?;
+            self.refs.get(from).and_then(|v| v.first())
+        })
+    }
+
+    /// The icon of selector `key`'s pick (rule 23): a plane, an axis, a
+    /// point, a cylindrical face, an edge or a face.
+    pub(super) fn pick_icon(&self, key: &str) -> Option<Icon> {
+        use crate::assembly::relation::{GeomRef, OriginItem};
+        let kinds = selector_defs(self.kind)
+            .iter()
+            .find(|s| s.0 == key)
+            .map_or(&[][..], |s| s.3);
+        let planes = kinds
+            .iter()
+            .any(|k| matches!(k, PickKind::Plane | PickKind::PlanarFace));
+        let by_kinds = || {
+            if planes {
+                Icon::WorkPlane
+            } else if kinds.contains(&PickKind::Axis) {
+                Icon::WorkAxis
+            } else if kinds.contains(&PickKind::Face) {
+                Icon::Cylinder
+            } else if kinds
+                .iter()
+                .any(|k| matches!(k, PickKind::Edge | PickKind::StraightEdge))
+            {
+                Icon::FilletEdge
+            } else {
+                Icon::WorkPoint
+            }
+        };
+        if let Some(g) = self.ref_of(key) {
+            return Some(match g {
+                GeomRef::Origin { item, .. } => match item {
+                    OriginItem::XyPlane | OriginItem::XzPlane | OriginItem::YzPlane => {
+                        Icon::WorkPlane
+                    }
+                    OriginItem::XAxis | OriginItem::YAxis | OriginItem::ZAxis => Icon::WorkAxis,
+                    OriginItem::Center => Icon::WorkPoint,
+                },
+                GeomRef::Edge { .. } => Icon::FilletEdge,
+                GeomRef::FacePoint { .. } => Icon::WorkPoint,
+                GeomRef::Face { .. } | GeomRef::Work { .. } => by_kinds(),
+            });
+        }
+        let (item, _) = self.items_of(key).first()?;
+        Some(match item {
+            SelItem::Face(_) if planes => Icon::WorkPlane,
+            SelItem::Face(_) => Icon::SmFace,
+            SelItem::Edge(_) => Icon::FilletEdge,
+            SelItem::Vertex(_) | SelItem::Point(..) => Icon::WorkPoint,
+            SelItem::Feature(_) | SelItem::Body(_) => Icon::Combine,
+            SelItem::Sketch(_) => by_kinds(),
+        })
     }
 
     /// Selector `key` takes `g` alone (any earlier pick goes).
@@ -2654,6 +2738,7 @@ impl PartDialog {
         let Some(key) = self.active else {
             return;
         };
+        let single = single || self.single_key(key);
         let refs = self.refs.entry(key).or_default();
         let list = self.picks.entry(key).or_default();
         if single {
@@ -3102,12 +3187,28 @@ impl PartDialog {
                     return;
                 };
                 let s = &flow.selectors[i];
-                // One pick: its name (the description up to " · ").
+                // One pick: its name (the description up to " · "); a selector
+                // sharing another's pick shows it (Start Plane 2 = Start Plane 1).
+                let name = |one: &String| one.split(" · ").next().unwrap_or(one).to_owned();
                 let text = match self.picks.get(key).map(Vec::as_slice) {
-                    Some([one]) => one.split(" · ").next().unwrap_or(one).to_owned(),
-                    _ => String::new(),
+                    Some([one]) => name(one),
+                    Some([_, ..]) => String::new(),
+                    _ => match self
+                        .shared_from(key)
+                        .and_then(|k| Some((k, self.picks.get(k)?.first()?)))
+                    {
+                        Some((k, one)) => {
+                            let label = selector_defs(self.kind)
+                                .iter()
+                                .find(|d| d.0 == k)
+                                .map_or(k, |d| d.1);
+                            format!("{} (as {label})", name(one))
+                        }
+                        None => String::new(),
+                    },
                 };
-                selector_row(ui, s, flow.active == Some(i), &text, ev);
+                let icon = self.pick_icon(key);
+                selector_row_with(ui, s, flow.active == Some(i), &text, icon, ev);
                 ui.end_row();
                 // Insert Frame: the picked lines as a list (spec 6.1 §3.1a).
                 if key == "edges"

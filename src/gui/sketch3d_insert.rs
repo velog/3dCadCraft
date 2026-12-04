@@ -212,7 +212,38 @@ impl CadCraftApp {
             return;
         };
         let (_, size) = self.sk3_body_frame();
-        let pieces = derived::curve_points(lines, steps, size);
+        // Project to Surface and Intersection Curve: the exact curve, as the
+        // regeneration computes it (the display triangles' `lines` otherwise).
+        let exact = matches!(
+            def,
+            CurveDef::Project { .. } | CurveDef::Intersection { .. }
+        );
+        let pieces = if exact {
+            let part = self.part();
+            let table = part.parameter_table();
+            let vars = |n: &str| {
+                table
+                    .iter()
+                    .find(|r| r.name == n)
+                    .map(crate::part::params::ParamRow::as_value)
+            };
+            let inp = derived::Inputs {
+                body: &part.body,
+                works: &part.work,
+                sketches: &part.sketches,
+                vars: &vars,
+                exact: &part.exact_bodies.0,
+            };
+            match derived::pieces(&def, &inp, steps) {
+                Ok(p) => p,
+                Err(e) => {
+                    self.file_status = Some(Err(format!("{label}: {e}")));
+                    return;
+                }
+            }
+        } else {
+            derived::curve_points(lines, steps, size)
+        };
         if pieces.is_empty() {
             self.file_status = Some(Err(format!("{label}: no curve found")));
             return;

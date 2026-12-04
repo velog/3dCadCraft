@@ -1194,6 +1194,44 @@ fn bezier_points(c: &[Point3], out: &mut Vec<Point3>, n: usize) {
     }
 }
 
+/// The cubic Bézier spans of an interpolation spline through `pts` (two at
+/// least): tangents from the chords on either side of a point, weighted by
+/// their lengths; at the ends those of the parabola through the first / last
+/// three points. The geometry every interpolation spline of a 3D sketch has.
+pub fn interpolation_spans(pts: &[Point3]) -> Vec<Vec<Point3>> {
+    let n = pts.len();
+    if n < 2 {
+        return Vec::new();
+    }
+    let chord = |i: usize| (pts[i + 1] - pts[i]).norm();
+    let inner = |i: usize| -> Vector3 {
+        let (d0, d1) = (chord(i - 1), chord(i));
+        ((pts[i] - pts[i - 1]) / d0 * d1 + (pts[i + 1] - pts[i]) / d1 * d0).normalize()
+    };
+    let tangent = |i: usize| -> Vector3 {
+        if n == 2 {
+            (pts[1] - pts[0]) / chord(0)
+        } else if i == 0 {
+            ((pts[1] - pts[0]) / chord(0) * 2.0 - inner(1)).normalize()
+        } else if i == n - 1 {
+            ((pts[n - 1] - pts[n - 2]) / chord(n - 2) * 2.0 - inner(n - 2)).normalize()
+        } else {
+            inner(i)
+        }
+    };
+    (0..n - 1)
+        .map(|i| {
+            let h = chord(i);
+            vec![
+                pts[i],
+                pts[i] + tangent(i) * (h / 3.0),
+                pts[i + 1] - tangent(i + 1) * (h / 3.0),
+                pts[i + 1],
+            ]
+        })
+        .collect()
+}
+
 /// A spline as a path piece: cubic Bézier spans (exact for the kernel) and
 /// points along them. Interpolation: through every point, the inner
 /// tangents from the neighbours by chord length (Catmull-Rom), the ends'
@@ -1201,36 +1239,8 @@ fn bezier_points(c: &[Point3], out: &mut Vec<Point3>, n: usize) {
 /// vertex: a clamped uniform cubic B-spline of the points.
 fn spline_piece(pts: &[Point3], kind: SplineKind) -> Result<PathPiece, String> {
     let n = pts.len();
-    let chord = |i: usize| (pts[i + 1] - pts[i]).norm();
     let spans: Vec<Vec<Point3>> = match kind {
-        SplineKind::Interpolation => {
-            let inner = |i: usize| -> Vector3 {
-                let (d0, d1) = (chord(i - 1), chord(i));
-                ((pts[i] - pts[i - 1]) / d0 * d1 + (pts[i + 1] - pts[i]) / d1 * d0).normalize()
-            };
-            let tangent = |i: usize| -> Vector3 {
-                if n == 2 {
-                    (pts[1] - pts[0]) / chord(0)
-                } else if i == 0 {
-                    ((pts[1] - pts[0]) / chord(0) * 2.0 - inner(1)).normalize()
-                } else if i == n - 1 {
-                    ((pts[n - 1] - pts[n - 2]) / chord(n - 2) * 2.0 - inner(n - 2)).normalize()
-                } else {
-                    inner(i)
-                }
-            };
-            (0..n - 1)
-                .map(|i| {
-                    let h = chord(i);
-                    vec![
-                        pts[i],
-                        pts[i] + tangent(i) * (h / 3.0),
-                        pts[i + 1] - tangent(i + 1) * (h / 3.0),
-                        pts[i + 1],
-                    ]
-                })
-                .collect()
-        }
+        SplineKind::Interpolation => interpolation_spans(pts),
         SplineKind::ControlVertex if n == 2 => vec![vec![
             pts[0],
             pts[0] + (pts[1] - pts[0]) / 3.0,

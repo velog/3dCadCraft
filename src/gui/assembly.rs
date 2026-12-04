@@ -2859,6 +2859,7 @@ impl CadCraftApp {
         self.design_follow();
         self.bolt_preview(&painter, rect, pointer.filter(|_| on_view));
         self.pattern_place_overlay(&painter, rect, pointer.filter(|_| on_view));
+        self.planned_picks_overlay(&painter, rect, pointer.filter(|_| on_view));
         self.pattern_handles_draw(&painter, rect, pointer.filter(|_| on_view));
         self.bolt_view_menu(&ctx);
         self.frame_overlay(&painter, rect, pointer.filter(|_| on_view));

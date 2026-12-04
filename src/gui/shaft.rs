@@ -2676,7 +2676,7 @@ impl CadCraftApp {
     ) -> Result<(Transform3, Option<f64>), String> {
         let a = self.assembly().ok_or("no assembly")?;
         let geom = |key: &str| -> Result<Option<Geom>, String> {
-            let Some(r) = d.refs.get(key).and_then(|v| v.first()) else {
+            let Some(r) = d.ref_of(key) else {
                 return Ok(None);
             };
             let g = self.asm_local_in(a, r)?;
