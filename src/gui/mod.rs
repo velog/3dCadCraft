@@ -146,6 +146,7 @@ mod plastic;
 mod plastic_diagram;
 mod presets;
 mod project;
+mod recognize;
 mod renderer;
 mod reps;
 mod ribbon;
@@ -4514,7 +4515,9 @@ impl CadCraftApp {
     fn sketch_regions(&self, sketch: &crate::sketch::Sketch) -> Vec<crate::sketch::Region> {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        serde_json::to_string(sketch).unwrap_or_default().hash(&mut h);
+        serde_json::to_string(sketch)
+            .unwrap_or_default()
+            .hash(&mut h);
         let key = h.finish();
         let mut cache = self.regions_cache.borrow_mut();
         if let Some(k) = cache.iter().position(|(k, _)| *k == key) {

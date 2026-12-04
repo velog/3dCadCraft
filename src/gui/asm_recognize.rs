@@ -119,13 +119,13 @@ impl CadCraftApp {
                 .unwrap_or_default()
         };
         let win = egui::Window::new("Recognize Relationships")
-            .id(egui::Id::new("recognize_window"))
+            .id(egui::Id::new("asm_recognize_window"))
             .open(&mut open)
             .resizable(true)
             .default_width(460.0);
         w.hover = None;
         self.layout
-            .place("recognize", ctx.content_rect(), true, win)
+            .place("asm_recognize", ctx.content_rect(), true, win)
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Tolerance");
