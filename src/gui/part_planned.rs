@@ -1929,6 +1929,9 @@ pub(super) struct PartDialog {
     /// Edit of generated machine elements (gears, key, bearing, spring): the
     /// occurrences and their part documents OK rebuilds (`gui/gear_key.rs`).
     pub element_edit: Vec<(u32, crate::document::DocumentId)>,
+    /// A background job builds (a generator's OK on a worker,
+    /// `CadCraftApp::generator_job`): OK waits. Set every frame.
+    pub busy: bool,
     /// Bearing: the library's bearings that fit (`gui/gear_key.rs`).
     pub bearing: super::gear_key::BearingList,
     /// Insert Frame / Change: Copy Properties waits for a member to copy
@@ -2141,6 +2144,7 @@ impl PartDialog {
             shaft: Default::default(),
             simplify_preset: None,
             element_edit: Vec::new(),
+            busy: false,
             bearing: Default::default(),
             copy_props: false,
             change_base: None,
@@ -2859,12 +2863,24 @@ impl PartDialog {
         );
         let (mut cancel, mut ok) = (false, false);
         let logic = self.kind.has_logic();
+        let busy = self.busy;
+        let title = self.kind.title();
         super::theme::panel_footer(ui, |ui| {
-            let b = ui.add_enabled(logic, super::theme::ok_button("OK"));
+            let b = ui.add_enabled(logic && !busy, super::theme::ok_button("OK"));
             ok = b.clicked();
-            b.on_disabled_hover_text(&tip);
+            if busy {
+                b.on_disabled_hover_text(
+                    "Building the parts; they are placed when done (Esc cancels)",
+                );
+            } else {
+                b.on_disabled_hover_text(&tip);
+            }
             if ui.button("Cancel").clicked() {
                 cancel = true;
+            }
+            if busy {
+                ui.spinner();
+                ui.label(format!("{title}: building..."));
             }
             if !logic {
                 ui.add_enabled(false, egui::Button::new("Apply"))
@@ -3492,6 +3508,7 @@ impl CadCraftApp {
         if d.start_view.is_none() {
             d.start_view = Some(self.camera.clone());
         }
+        d.busy = self.building();
         let (cancel, ok) = if super::gear_key::in_window(&d) {
             // The machine-element generators work in a window of their own,
             // as Inventor's Design Accelerator dialogs (spec 6.2 §3.7).
