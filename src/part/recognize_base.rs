@@ -208,19 +208,21 @@ pub(super) fn find_base(part: &PartDocument, ctx: &Ctx, found: &mut Found) {
         .collect();
     let tol = ctx.tol * 10.0;
     for l in directions(ctx, &faces) {
-        if let Ok((_, h0, h1)) = prism_faces(ctx, &faces, &l.a) {
+        if let Ok((cap, h0, h1)) = prism_faces(ctx, &faces, &l.a) {
             let u = super::perpendicular(&l.a);
             let w = l.a.cross(&u);
             let (a, b) = (spread(ctx.body, &faces, &u), spread(ctx.body, &faces, &w));
+            let size = match disc(ctx.body, cap, tol) {
+                Some(r) => format!("Ø{}", num(2.0 * r)),
+                None => format!("{} × {}", num(a.max(b)), num(a.min(b))),
+            };
             found.base = Some(FoundBase {
                 body,
                 import: import.clone(),
                 faces: refs,
                 kind: BaseKind::Extrude,
                 label: format!(
-                    "Base: Extrude {} × {} along {}, {} long",
-                    num(a.max(b)),
-                    num(a.min(b)),
+                    "Base: Extrude {size} along {}, {} long",
                     axis_name(&l, tol),
                     num(h1 - h0)
                 ),
@@ -397,6 +399,24 @@ struct Piece2 {
     arc: Option<((Real, Real), (Real, Real))>,
 }
 
+/// The radius of face `f` when its outline is one circle (pieces of one
+/// circle), else `None`.
+fn disc(body: &BRep, f: FaceId, tol: Real) -> Option<Real> {
+    let mut first: Option<(Point3, Real)> = None;
+    for e in face_edges(body, f) {
+        let edge = body.edge(e)?;
+        let Curve::Circle(c) = body.curve(edge.curve)? else {
+            return None;
+        };
+        match first {
+            None => first = Some((c.center, c.radius)),
+            Some((o, r)) if (o - c.center).norm() < tol && (r - c.radius).abs() < tol => {}
+            Some(_) => return None,
+        }
+    }
+    first.map(|(_, r)| r)
+}
+
 fn d2(a: (Real, Real), b: (Real, Real)) -> Real {
     ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
 }
@@ -463,6 +483,11 @@ fn meridian(ctx: &Ctx, l: &Line3) -> Result<Vec<Vec<Piece2>>, String> {
             match body.curve(edge.curve).ok_or("a curve is missing")? {
                 Curve::Circle(c) => {
                     let (off, z) = l.rz(&c.center);
+                    if c.normal.dot(&a).abs() < 1e-6 && (c.center - l.o).dot(&c.normal).abs() < tol
+                    {
+                        // A seam of a sphere or torus: in a plane through the axis.
+                        continue;
+                    }
                     if c.normal.cross(&a).norm() > 1e-6 || off > tol {
                         return Err("an edge is not round about the axis".into());
                     }
