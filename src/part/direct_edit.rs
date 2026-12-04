@@ -1,4 +1,4 @@
-//! Direct Edit (`docs/spec/5.5a-direct-edit.md`, `BodyOp::DirectEdit`, format revision 80):
+//! Direct Edit (`docs/spec/5.5a-direct-edit.md`, `BodyOp::DirectEdit`, format revision 79):
 //! faces moved, resized, turned or deleted, solids moved or scaled, on the body as it stands —
 //! no history needed (an imported body works the same way). The steps apply in order.
 //!

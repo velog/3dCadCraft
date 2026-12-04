@@ -221,7 +221,7 @@ pub enum BodyOp {
     /// Simplify (format revision 74): features removed by kind and size,
     /// bodies left out, enveloped or filled (spec 2.18).
     Simplify(super::simplify::SimplifyOp),
-    /// Direct Edit (format revision 80): faces moved, resized, turned or deleted, solids moved
+    /// Direct Edit (format revision 79): faces moved, resized, turned or deleted, solids moved
     /// or scaled, on the body as it stands (spec 5.5a).
     DirectEdit(super::direct_edit::DirectEditOp),
 }

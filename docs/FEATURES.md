@@ -1174,7 +1174,7 @@ Springs and helical surfaces. Defined by height and pitch, number of revolutions
 **Specification:** [spec/5.5-freeform.md](spec/5.5-freeform.md), [spec/5.5a-direct-edit.md](spec/5.5a-direct-edit.md)
 
 - **Direct edit** 🟡 ([spec/5.5a-direct-edit.md](spec/5.5a-direct-edit.md), 2026-12-03, branch `tweak-probe`, format
-  revision 80): Move (Press / Pull along a face's normal with its rounds, planes and holes in any direction,
+  revision 79): Move (Press / Pull along a face's normal with its rounds, planes and holes in any direction,
   solids), Size (Offset, Radius / Diameter of holes and rounds), Rotate (faces about an axis), Delete (healed),
   Scale (uniform, solids); Automatic Blending of rounds on a moved face. Next: the triad, Locate, Measure From,
   Snap To / Snap Parallel, Non Uniform scale, Apply.
