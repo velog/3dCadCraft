@@ -2413,9 +2413,6 @@ impl PartDialog {
         }
     }
 
-    /// [`Self::pick`] of a part item and the model point clicked on it. A
-    /// selector of one input (a cutting tool, a direction, the new face)
-    /// replaces its pick.
     /// A standard plane from selector `key`'s quick choice (rule 24): it
     /// replaces what the selector held. In an assembly an origin plane is
     /// the assembly's own.
@@ -2450,6 +2447,9 @@ impl PartDialog {
         self.advance(key);
     }
 
+    /// [`Self::pick`] of a part item and the model point clicked on it. A
+    /// selector of one input (a cutting tool, a direction, the new face)
+    /// replaces its pick.
     pub(super) fn pick_item(&mut self, what: String, item: SelItem, at: Option<[f64; 3]>) {
         let Some(key) = self.active else {
             return;

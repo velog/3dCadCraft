@@ -244,6 +244,18 @@ impl CadCraftApp {
         if let Some(k) = ev.clear {
             d.clear(k);
         }
+        // Rule 24: XY / XZ / YZ chosen under Tangent to Plane's selector.
+        if let Some((_, r)) = ev.plane.take() {
+            if let Some(c) = d
+                .def
+                .conditions
+                .iter_mut()
+                .find(|c| c.kind == crate::part::ConditionKind::TangentToPlane)
+            {
+                c.plane = Some(r);
+            }
+            d.picked();
+        }
     }
 
     fn loft_curves_tab(&self, ui: &mut egui::Ui, d: &mut LoftDraft) {
