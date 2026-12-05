@@ -394,7 +394,10 @@ impl CadCraftApp {
     fn plastic_plane(&self, picks: Picks) -> Option<PlaneRef> {
         match picks.first() {
             Some((SelItem::Face(n), _)) => Some(PlaneRef::Face(n.clone())),
-            Some((SelItem::Feature(id), _)) => Some(PlaneRef::Work(id.clone())),
+            Some((SelItem::Feature(id), _)) => match super::select::origin_of(id) {
+                Some(o) => Some(PlaneRef::Origin(o)),
+                None => Some(PlaneRef::Work(id.clone())),
+            },
             _ => None,
         }
     }

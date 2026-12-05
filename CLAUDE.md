@@ -1546,6 +1546,13 @@ screenshot and measure first (crop + `-scale 300%` to locate small dots).
   The picture's numbers are the panel's rows (`num_mut`), so a new option needs only a `Pic::length` / `chip`. A section's
   polygons are filled as one mesh: separate antialiased triangles show their seams. Fields saved in a plastic op that change
   how an old file builds (`join_first`) default to the old way, or `tests/compat` catches the changed face names.
+- **Plane selectors (rule 24)**: `command_ui::selector_row` draws `quick_planes` (XY / XZ / YZ, the UCS planes set each
+  frame by `set_quick_ucs_planes`) under every selector whose kinds contain `PickKind::Plane` (`takes_planes`); the choice
+  comes back as `RowEvents::plane` and each panel applies it (planned panels `PartDialog::quick_plane`, Split, Face Draft,
+  sheet metal, the work feature panel); an origin plane as a pick is `select::origin_item` (`Origin:XY`), read back by
+  `plane_ref_of`, never as a work plane id. The sketch-plane pick shows the same buttons at the view's top left, and
+  `plane_selector_open` shows the origin planes while a plane selector is active. A selector of model faces only is no
+  plane input.
 - **Planned panels with logic** (`Planned::has_logic`): options still without it are drawn disabled through
   `Planned::option_off(label, choice)` (a check box, or one choice of a radio row). A selector of whole bodies (Copy
   Object's Body mode: kinds `Body`/`Surface` without `Face`) takes the body of the face under the ray

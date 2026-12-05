@@ -255,13 +255,7 @@ impl CadCraftApp {
     }
 
     fn plane_of_pick(&self, item: &SelItem) -> Option<PlaneRef> {
-        match item {
-            SelItem::Face(f) => Some(PlaneRef::Face(f.clone())),
-            SelItem::Feature(id) if self.part().work.planes.contains_key(id) => {
-                Some(PlaneRef::Work(id.clone()))
-            }
-            _ => None,
-        }
+        self.plane_ref_of(item)
     }
 
     /// The surface command's definition from the panel, or why not.

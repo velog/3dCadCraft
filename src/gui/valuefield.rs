@@ -147,6 +147,100 @@ pub fn remember(ctx: &egui::Context, text: &str) {
     });
 }
 
+/// The names a field's autocomplete offers for `text`: where the word
+/// starts and the matching parameters (the field's own name left out).
+fn completion_names(spec: &FieldSpec, text: &str) -> (usize, Vec<String>) {
+    crate::part::expr::completions(
+        text,
+        spec.table
+            .iter()
+            .map(|p| p.name.as_str())
+            .filter(|n| Some(*n) != spec.name),
+    )
+}
+
+/// Which row of the autocomplete list is lit, and the text it was closed at
+/// with Esc (it stays closed until the text changes).
+#[derive(Clone, Default)]
+struct Completion {
+    row: usize,
+    closed_at: Option<String>,
+}
+
+/// Keys for an open autocomplete list: Up / Down move, Enter takes the lit
+/// name, Esc closes the list (the edit stays). `Some(true)` = a name was put
+/// into `text`, `Some(false)` = a key was used, `None` = no list.
+fn completion_keys(ui: &mut egui::Ui, spec: &FieldSpec, text: &mut String) -> Option<bool> {
+    let id = spec.id.with("complete");
+    let mut st: Completion = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+    let (start, names) = completion_names(spec, text);
+    if names.is_empty() || st.closed_at.as_deref() == Some(text.as_str()) {
+        return None;
+    }
+    let n = names.len();
+    let key = |ui: &mut egui::Ui, k| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
+    let mut out = None;
+    if key(ui, egui::Key::ArrowDown) {
+        st.row = (st.row + 1) % n;
+        out = Some(false);
+    } else if key(ui, egui::Key::ArrowUp) {
+        st.row = (st.row + n - 1) % n;
+        out = Some(false);
+    } else if key(ui, egui::Key::Enter) {
+        text.truncate(start);
+        text.push_str(&names[st.row.min(n - 1)]);
+        st.row = 0;
+        out = Some(true);
+    } else if key(ui, egui::Key::Escape) {
+        st.closed_at = Some(text.clone());
+        out = Some(false);
+    }
+    ui.data_mut(|d| d.insert_temp(id, st));
+    out
+}
+
+/// The autocomplete list under a focused field; a click returns the text
+/// with the name taken.
+fn completion_list(
+    ui: &mut egui::Ui,
+    spec: &FieldSpec,
+    below: egui::Rect,
+    text: &str,
+) -> Option<String> {
+    let id = spec.id.with("complete");
+    let mut st: Completion = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+    let (start, names) = completion_names(spec, text);
+    if names.is_empty() || st.closed_at.as_deref() == Some(text) {
+        return None;
+    }
+    st.row = st.row.min(names.len() - 1);
+    let mut pick = None;
+    egui::Area::new(id.with("list"))
+        .fixed_pos(below.left_bottom())
+        .order(egui::Order::Foreground)
+        .show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                for (k, name) in names.iter().take(10).enumerate() {
+                    let v = spec
+                        .table
+                        .iter()
+                        .find(|p| &p.name == name)
+                        .map(|p| format_value(p.value, p.unit))
+                        .unwrap_or_default();
+                    let r = ui.selectable_label(k == st.row, format!("{name}   {v}"));
+                    if r.clicked() {
+                        pick = Some(name.clone());
+                    }
+                }
+            });
+        });
+    if pick.is_some() {
+        st.row = 0;
+    }
+    ui.data_mut(|d| d.insert_temp(id, st));
+    pick.map(|name| format!("{}{name}", &text[..start]))
+}
+
 /// Draws the field (width ≈ 130 px incl. the `>` button); returns the
 /// committed text (Enter / focus loss with a valid change, or a menu
 /// choice). The caller applies it.
@@ -164,6 +258,17 @@ pub fn value_field(ui: &mut egui::Ui, spec: &FieldSpec) -> Option<String> {
         ui.spacing_mut().item_spacing.x = 2.0;
         let editing: Option<String> = ui.data(|d| d.get_temp(buf_id));
         let mut text = editing.clone().unwrap_or_else(|| shown.clone());
+        // Parameter autocomplete (Inventor 2027.2): the list under the field
+        // takes Up / Down / Enter / Esc before the text box sees them.
+        let focused = ui.memory(|m| m.has_focus(te_id));
+        let complete = if focused && editing.is_some() {
+            completion_keys(ui, spec, &mut text)
+        } else {
+            None
+        };
+        if complete.is_some() {
+            ui.data_mut(|d| d.insert_temp(buf_id, text.clone()));
+        }
         let check = spec.eval(&text);
         let bad = editing.is_some() && check.is_err();
         let mut te = egui::TextEdit::singleline(&mut text)
@@ -173,6 +278,21 @@ pub fn value_field(ui: &mut egui::Ui, spec: &FieldSpec) -> Option<String> {
             te = te.text_color(super::theme::tokens().error);
         }
         let mut r = ui.add(te);
+        if complete == Some(true) {
+            // A name was taken: the cursor goes after it.
+            if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), te_id) {
+                let end = egui::text::CCursor::new(text.chars().count());
+                st.cursor.set_char_range(Some(egui::text::CCursorRange::one(end)));
+                st.store(ui.ctx(), te_id);
+            }
+        }
+        // Drawn also on the frame the field loses its focus: a click on the
+        // list takes the focus away before the list sees the click.
+        let picked = if (r.has_focus() || r.lost_focus()) && editing.is_some() {
+            completion_list(ui, spec, r.rect, &text)
+        } else {
+            None
+        };
         // The field last typed in (a click on a dimension in the view then
         // puts its name here, `recent_field`).
         if r.has_focus() {
@@ -196,12 +316,14 @@ pub fn value_field(ui: &mut egui::Ui, spec: &FieldSpec) -> Option<String> {
             commit = Some(p.0.clone());
         }
         if r.gained_focus() {
-            // Edit the equation (or the plain value), all selected.
-            let start = shown.clone();
+            // Edit the equation (or the plain value), all selected; text
+            // still being typed (an autocomplete click) goes on at its end.
+            let start = editing.clone().unwrap_or_else(|| shown.clone());
+            let from = if editing.is_some() { start.chars().count() } else { 0 };
             ui.data_mut(|d| d.insert_temp(buf_id, start.clone()));
             if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), te_id) {
                 let all = egui::text::CCursorRange::two(
-                    egui::text::CCursor::new(0),
+                    egui::text::CCursor::new(from),
                     egui::text::CCursor::new(start.chars().count()),
                 );
                 st.cursor.set_char_range(Some(all));
@@ -229,6 +351,15 @@ pub fn value_field(ui: &mut egui::Ui, spec: &FieldSpec) -> Option<String> {
                 commit = editing.clone();
             }
             ui.data_mut(|d| d.remove::<String>(buf_id));
+        }
+        if let Some(t) = picked {
+            if spec.eval(&t).is_ok() {
+                commit = Some(t);
+            } else {
+                // Not complete yet (`wall * `): typing goes on in the field.
+                ui.data_mut(|d| d.insert_temp(buf_id, t));
+                ui.memory_mut(|m| m.request_focus(te_id));
+            }
         }
         ui.menu_button("›", |ui| {
             ui.menu_button("List Parameters", |ui| {

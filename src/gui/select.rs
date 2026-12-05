@@ -35,6 +35,20 @@ pub(super) enum SelItem {
     Point(crate::part::measure::SnapKind, [u64; 3]),
 }
 
+/// An origin plane as a pick of a command's plane selector (rule 24): the
+/// feature-like id `Origin:XY` (no feature id starts with `Origin:`).
+pub(super) fn origin_item(p: crate::part::OriginPlane) -> SelItem {
+    SelItem::Feature(format!("Origin:{}", p.label().trim_end_matches(" Plane")))
+}
+
+/// The origin plane a pick of [`origin_item`] names.
+pub(super) fn origin_of(id: &str) -> Option<crate::part::OriginPlane> {
+    let short = id.strip_prefix("Origin:")?;
+    crate::part::OriginPlane::ALL
+        .into_iter()
+        .find(|p| p.label().trim_end_matches(" Plane") == short)
+}
+
 /// How many hidden-line tests one drawn polyline gets at most.
 const HIDDEN_TESTS: usize = 24;
 
@@ -542,6 +556,23 @@ impl CadCraftApp {
     }
 
     /// The description shown in Select Other.
+    /// The plane a pick stands for: a planar face, a work plane (also a
+    /// UCS's) or an origin plane (rule 24's quick choice).
+    pub(super) fn plane_ref_of(&self, x: &SelItem) -> Option<crate::part::PlaneRef> {
+        use crate::part::PlaneRef;
+        match x {
+            SelItem::Face(f) => Some(PlaneRef::Face(f.clone())),
+            SelItem::Feature(id) => match origin_of(id) {
+                Some(p) => Some(PlaneRef::Origin(p)),
+                None if self.part().work.planes.contains_key(id) => {
+                    Some(PlaneRef::Work(id.clone()))
+                }
+                None => None,
+            },
+            _ => None,
+        }
+    }
+
     pub(super) fn item_label(&self, x: &SelItem) -> String {
         let part = self.part();
         match x {
@@ -549,6 +580,9 @@ impl CadCraftApp {
             SelItem::Face(f) => self.face_description(f),
             SelItem::Vertex(n) => format!("Vertex {n}"),
             SelItem::Point(kind, _) => kind.label().to_owned(),
+            SelItem::Feature(id) if origin_of(id).is_some() => {
+                origin_of(id).map_or_else(String::new, |p| p.label().to_owned())
+            }
             SelItem::Feature(id) => part
                 .features
                 .iter()

@@ -539,16 +539,7 @@ impl CadCraftApp {
                 }
             }
             Ask::Explore(p) => {
-                let r = if cfg!(windows) {
-                    std::process::Command::new("explorer")
-                        .arg(format!("/select,{}", p.display()))
-                        .spawn()
-                } else {
-                    std::process::Command::new("xdg-open")
-                        .arg(p.parent().unwrap_or(&p))
-                        .spawn()
-                };
-                if let Err(e) = r {
+                if let Err(e) = super::files::reveal(&p) {
                     self.home.message = Some(format!("Show in Explorer: {e}"));
                 }
             }

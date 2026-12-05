@@ -6001,6 +6001,22 @@ impl CadCraftApp {
             self.open_help();
         }
         let open = self.open_state();
+        // Rule 24: the UCS planes a plane selector's quick choice offers.
+        if open.command_open() || matches!(self.mode, Mode::PickPlane(_)) {
+            let mut ucs: Vec<(String, String)> = self
+                .part()
+                .work
+                .planes
+                .keys()
+                .filter_map(|id| {
+                    let (owner, which) = id.rsplit_once(':')?;
+                    matches!(which, "XY" | "XZ" | "YZ")
+                        .then(|| (id.clone(), format!("{owner} {which} Plane")))
+                })
+                .collect();
+            ucs.sort();
+            command_ui::set_quick_ucs_planes(ctx, ucs);
+        }
         // Enter / Ctrl+Enter in a feature panel: its OK reads the key.
         keys::set_panel_key(ctx, keys::panel_key(&open, pressed(Key::Enter), cmd));
         // Enter in a command with selectors: Continue / OK (`command_ui`).
@@ -8186,6 +8202,22 @@ impl CadCraftApp {
             {
                 overlay::draw_face_highlight(&painter, &self.camera, rect, &mesh);
             }
+            // Rule 24: the standard planes one click away, at the view's top left.
+            let mut chosen = None;
+            egui::Area::new(egui::Id::new("quick_sketch_plane"))
+                .fixed_pos(rect.left_top() + egui::vec2(10.0, 10.0))
+                .order(egui::Order::Foreground)
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("Plane:");
+                            chosen = command_ui::quick_planes(ui);
+                        });
+                    });
+                });
+            if let Some(p) = chosen {
+                self.plane_picked(p);
+            }
         }
         // Extent To: another component's face under the cursor.
         if self.target_pick.is_some()
@@ -8198,16 +8230,15 @@ impl CadCraftApp {
         // Split's tool selector: the origin planes are shown while it takes
         // planes (Inventor shows them for the pick), the hovered one lit;
         // also always while View → Object Visibility shows them.
+        // Rule 24: the same for every open command whose active selector takes
+        // planes (`plane_selector_open`); a planned panel's origin pick stays lit.
         if !picking
             && self.work_draft.is_none()
-            && (self.obj_vis.origin_planes
-                || self
-                    .body_cmd_flow()
-                    .is_some_and(|f| f.accepts(crate::command::flow::PickKind::Plane)))
+            && (self.obj_vis.origin_planes || self.plane_selector_open())
         {
             let hovered_origin = match &body_hover {
                 Some(combine_split::BodyPick::Plane(PlaneRef::Origin(p))) => Some(*p),
-                _ => None,
+                _ => self.planned_origin_pick(),
             };
             overlay::draw_origin_planes(
                 &painter,

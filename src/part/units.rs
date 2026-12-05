@@ -273,13 +273,26 @@ pub fn named(name: &str) -> Option<UnitDef> {
         }
         _ => {}
     }
-    PREFIXES.iter().find_map(|(p, f)| {
-        let base = name.strip_prefix(p)?;
-        PREFIXABLE.contains(&base).then(|| {
-            let u = named(base)?;
-            Some(UnitDef::new(u.factor * f, u.dim))
-        })?
-    })
+    PREFIXES
+        .iter()
+        .find_map(|(p, f)| {
+            let base = name.strip_prefix(p)?;
+            PREFIXABLE.contains(&base).then(|| {
+                let u = named(base)?;
+                Some(UnitDef::new(u.factor * f, u.dim))
+            })?
+        })
+        .or_else(|| caps_lock_unit(name))
+}
+
+/// Length and angle units typed in capitals (`20 MM`, `2 IN`, `45 DEG`):
+/// Inventor reads them with Caps Lock on, so we do too. Only units whose
+/// capitals mean nothing else: `M` stays the mega prefix, `MM` is no mega-mega.
+fn caps_lock_unit(name: &str) -> Option<UnitDef> {
+    const CAPS: &[&str] = &["MM", "CM", "UM", "IN", "INCH", "FT", "DEG", "RAD"];
+    CAPS.contains(&name)
+        .then(|| named(&name.to_ascii_lowercase()))
+        .flatten()
 }
 
 /// Parses a unit specification: named units joined by `*` / `·` / `/`,
@@ -478,6 +491,18 @@ mod tests {
 
     fn close(a: Real, b: Real) -> bool {
         (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1.0)
+    }
+
+    /// Inventor 2026 reads `MM` / `IN` typed with Caps Lock on.
+    #[test]
+    fn capital_length_units_are_read() {
+        assert!(close(named("MM").unwrap().factor, 1.0));
+        assert!(close(named("IN").unwrap().factor, 25.4));
+        assert!(close(named("CM").unwrap().factor, 10.0));
+        assert!(named("DEG").unwrap().is_angle());
+        // Mega still means mega, and other capitals stay unknown.
+        assert!(close(named("MPa").unwrap().factor, PASCAL * 1e6));
+        assert!(named("KG").is_none() && named("M").is_none());
     }
 
     #[test]

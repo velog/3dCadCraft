@@ -476,6 +476,7 @@ impl CadCraftApp {
             return;
         }
         let mut open = true;
+        let mut done = false;
         let result = self.measurement();
         let (_, skipped) = targets(&self.sel);
         self.layout
@@ -636,11 +637,25 @@ impl CadCraftApp {
                     ui.label(RichText::new(format!("Accumulate: {total:.3}")).strong())
                         .on_hover_text(parts.join(" + "));
                 }
-                if ui.button("Clear Selection").clicked() {
-                    self.sel.clear();
-                    self.measure.asm_picks.clear();
-                }
+                // Inventor 2025's Measure ends with Restart and Done.
+                ui.horizontal(|ui| {
+                    if ui
+                        .button("Restart")
+                        .on_hover_text("Clear the selection and the accumulated values, measure again")
+                        .clicked()
+                    {
+                        self.sel.clear();
+                        self.measure.asm_picks.clear();
+                        self.measure.acc.clear();
+                    }
+                    if ui.button("Done").on_hover_text("Close Measure (Esc)").clicked() {
+                        done = true;
+                    }
+                });
             });
+        if done {
+            open = false;
+        }
         if !open {
             self.measure.open = false;
         }
