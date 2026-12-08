@@ -27,8 +27,9 @@ enum BrowserCmd {
     Visible3d(usize, bool),
     Finish,
     Redefine(usize),
-    /// Sketch Doctor on sketch i (spec 1.9a).
-    Doctor(usize),
+    /// A command of the sketch's selection menu (`sel_menu::entries`) with
+    /// sketch i as its input (rule 17: the browser offers what the view does).
+    SketchEntry(usize, super::sel_menu::Entry),
     LookAt(usize),
     SetVisible(usize, bool),
     Delete(usize),
@@ -529,7 +530,7 @@ impl CadCraftApp {
             BrowserCmd::Delete3d(k) => self.delete_sketch3d(k),
             BrowserCmd::Visible3d(k, on) => self.show_sketch3d(k, on),
             BrowserCmd::Finish => self.finish_sketch(),
-            BrowserCmd::Doctor(i) => self.sketch_doctor_on(i),
+            BrowserCmd::SketchEntry(i, e) => self.run_sketch_entry(i, e),
             BrowserCmd::Redefine(i) => {
                 self.finish_sketch();
                 self.selection = Selection::Sketch(i);
@@ -1422,17 +1423,21 @@ Adaptive: {ADAPTIVE_SKETCH_TIP}"
                 cmds.push(BrowserCmd::Edit(i));
             }
             r.context_menu(|ui| {
+                if editing && ui.button("Finish 2D Sketch").clicked() {
+                    cmds.push(BrowserCmd::Finish);
+                    ui.close();
+                }
+                // The sketch's commands, as its menu in the view (rule 17).
+                let list = super::sel_menu::browser_sketch_entries(editing);
+                if let Some(e) = super::sel_menu::menu_rows(ui, &list, |_| true) {
+                    cmds.push(BrowserCmd::SketchEntry(i, e));
+                }
                 let mut item = |label: &str, cmd: BrowserCmd| {
                     if ui.button(label).clicked() {
                         cmds.push(cmd);
                         ui.close();
                     }
                 };
-                if editing {
-                    item("Finish 2D Sketch", BrowserCmd::Finish);
-                } else {
-                    item("Edit Sketch", BrowserCmd::Edit(i));
-                }
                 if consumers > 0 && !ps.shared {
                     item("Share Sketch", BrowserCmd::Share(i, true));
                 }
@@ -1440,7 +1445,6 @@ Adaptive: {ADAPTIVE_SKETCH_TIP}"
                     item("Unshare", BrowserCmd::Share(i, false));
                 }
                 item("Redefine", BrowserCmd::Redefine(i));
-                item("Sketch Doctor", BrowserCmd::Doctor(i));
                 if linked {
                     item("Break Link", BrowserCmd::BreakContext(i));
                 }
