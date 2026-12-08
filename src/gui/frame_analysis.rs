@@ -573,6 +573,8 @@ impl Default for FaUi {
     }
 }
 
+/// The unit of the Gravity load's acceleration field (the value is kept in mm/s²).
+const GRAVITY_UNIT: &str = "mm/s²";
 const BEAM: Color32 = Color32::from_rgb(60, 110, 200);
 const NODE: Color32 = Color32::from_rgb(20, 30, 60);
 const HOLD: Color32 = Color32::from_rgb(30, 150, 70);
@@ -1848,7 +1850,15 @@ impl CadCraftApp {
                         super::panels::plabel(ui, "Opposite");
                         ui.checkbox(&mut t.negative, "");
                         ui.end_row();
-                        row(ui, "Acceleration (mm/s²)", &mut t.value, "");
+                        // A quantity (rule 13): shown in mm/s², `9.81 m/s^2` typed is
+                        // converted.
+                        super::panels::plabel(ui, "Acceleration");
+                        ui.add(
+                            ExprValue::new(&mut t.value)
+                                .unit(GRAVITY_UNIT)
+                                .cursor("Acceleration"),
+                        );
+                        ui.end_row();
                     }
                     Kind::Release => {
                         for (end, flags) in [("Start", &mut t.a), ("End", &mut t.b)] {
@@ -3383,6 +3393,21 @@ fn diagram(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The Gravity load's acceleration field is a quantity (rule 13): its
+    /// unit parses, values typed in m/s² come back in mm/s².
+    #[test]
+    fn gravity_field_has_a_unit() {
+        let def = crate::part::units::parse_spec(GRAVITY_UNIT).expect("mm/s² is a unit");
+        let (_, v, _) = crate::part::params::eval_field_in(&[], "9.81 m/s^2", def, None)
+            .expect("m/s^2 converts");
+        assert!(
+            (def.to_display(v) - 9810.0).abs() < 1e-6,
+            "{}",
+            def.to_display(v)
+        );
+        assert!(crate::part::params::eval_field_in(&[], "2 N", def, None).is_err());
+    }
 
     /// Editing a load fills the panel with its values, and the panel gives
     /// the same place back.

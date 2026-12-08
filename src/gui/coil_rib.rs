@@ -52,7 +52,31 @@ pub(super) struct RibDraft {
 fn pick_color() -> egui::Color32 {
     crate::gui::theme::canvas().hover_edge
 }
-const CHOSEN: egui::Color32 = egui::Color32::from_rgb(40, 120, 230);
+/// The selectors' colours (rule 23: a pick is drawn in its selector's colour).
+const PROFILE_RGB: [u8; 3] = [40, 120, 230];
+const AXIS_RGB: [u8; 3] = [200, 90, 40];
+const POINTS_RGB: [u8; 3] = [160, 60, 200];
+
+fn rgb(c: [u8; 3]) -> egui::Color32 {
+    egui::Color32::from_rgb(c[0], c[1], c[2])
+}
+
+/// A chosen region's tint: the selector's colour, see-through.
+fn tint(c: [u8; 3]) -> egui::Color32 {
+    egui::Color32::from_rgba_unmultiplied(c[0], c[1], c[2], 70)
+}
+
+/// The regions of `regions` that `profiles` name (the chosen profiles, tinted
+/// in the view while the command is open).
+fn chosen_regions(
+    regions: &[crate::sketch::Region],
+    profiles: &[ProfileRef],
+) -> Vec<crate::sketch::Region> {
+    profiles
+        .iter()
+        .filter_map(|p| p.resolve(regions).cloned())
+        .collect()
+}
 const PREVIEW: egui::Color32 = egui::Color32::from_rgb(230, 120, 20);
 
 pub(super) fn coil_flow(d: &CoilDraft) -> Flow {
@@ -66,7 +90,7 @@ pub(super) fn coil_flow(d: &CoilDraft) -> Flow {
                 single: false,
                 required: true,
                 count: d.def.profiles.len(),
-                color: [40, 120, 230],
+                color: PROFILE_RGB,
             },
             Selector {
                 key: "axis",
@@ -80,7 +104,7 @@ pub(super) fn coil_flow(d: &CoilDraft) -> Flow {
                 single: true,
                 required: true,
                 count: usize::from(d.axis_set),
-                color: [200, 90, 40],
+                color: AXIS_RGB,
             },
         ],
         Some(d.active),
@@ -96,7 +120,7 @@ pub(super) fn rib_flow(d: &RibDraft) -> Flow {
         single: false,
         required: true,
         count: d.def.curves.len(),
-        color: [40, 120, 230],
+        color: PROFILE_RGB,
     }];
     if d.def.direction == RibDirection::Normal {
         s.push(Selector {
@@ -107,7 +131,7 @@ pub(super) fn rib_flow(d: &RibDraft) -> Flow {
             single: false,
             required: false,
             count: d.def.boss.centers.len(),
-            color: [160, 60, 200],
+            color: POINTS_RGB,
         });
     }
     Flow::new(s, Some(d.active))
@@ -272,8 +296,24 @@ impl CadCraftApp {
         if !self.coil_rib_open() {
             return;
         }
-        for pts in self.coil_rib_chosen() {
-            self.draw_visible_polyline(painter, rect, &pts, egui::Stroke::new(3.0, CHOSEN));
+        // The chosen profiles tinted (also when the command started with
+        // them: the sketch's menu, the only region), then every pick's
+        // outline in its selector's colour.
+        if let Some(d) = &self.coil_draft
+            && let Some(ps) = d.sketch.and_then(|i| self.part().sketches.get(i))
+        {
+            let chosen = chosen_regions(&self.sketch_regions(&ps.sketch), &d.def.profiles);
+            super::overlay::draw_regions(
+                painter,
+                &self.camera,
+                rect,
+                &ps.sketch,
+                &chosen,
+                tint(PROFILE_RGB),
+            );
+        }
+        for (pts, c) in self.coil_rib_chosen() {
+            self.draw_visible_polyline(painter, rect, &pts, egui::Stroke::new(3.0, rgb(c)));
         }
         if let Some(p) = pointer {
             let hover = self.coil_rib_hover(p, rect);
@@ -312,7 +352,7 @@ impl CadCraftApp {
     }
 
     /// The chosen profiles / axis / curves as polylines.
-    fn coil_rib_chosen(&self) -> Vec<Vec<Point3>> {
+    fn coil_rib_chosen(&self) -> Vec<(Vec<Point3>, [u8; 3])> {
         let part = self.part();
         let mut out = Vec::new();
         if let Some(d) = &self.coil_draft
@@ -331,7 +371,7 @@ impl CadCraftApp {
                     if let Some(f) = pts.first().copied() {
                         pts.push(f);
                     }
-                    out.push(pts);
+                    out.push((pts, PROFILE_RGB));
                 }
             }
             if d.axis_set
@@ -339,7 +379,7 @@ impl CadCraftApp {
             {
                 let (_, _, h) = d.def.sizes().unwrap_or((0.0, 0.0, 20.0));
                 let l = h.abs().max(20.0);
-                out.push(vec![o - k * (0.2 * l), o + k * (1.2 * l)]);
+                out.push((vec![o - k * (0.2 * l), o + k * (1.2 * l)], AXIS_RGB));
             }
         }
         if let Some(d) = &self.rib_draft
@@ -354,7 +394,7 @@ impl CadCraftApp {
                 {
                     pts.push(f);
                 }
-                out.push(pts);
+                out.push((pts, PROFILE_RGB));
             }
             for &pt in &d.def.boss.centers {
                 if let Some(q) = ps.sketch.point(pt) {
@@ -367,7 +407,7 @@ impl CadCraftApp {
                                 + pl.y_axis().into_inner() * (r * t.sin())
                         })
                         .collect();
-                    out.push(ring);
+                    out.push((ring, POINTS_RGB));
                 }
             }
         }
@@ -1262,6 +1302,40 @@ mod tests {
         });
         d.axis_set = true;
         assert!(coil_flow(&d).ready());
+    }
+
+    /// A Coil started with its profile already chosen (the sketch's menu,
+    /// the sketch's only region) tints that region in the Profiles
+    /// selector's colour (rule 23).
+    #[test]
+    fn a_chosen_profile_is_found_for_its_tint() {
+        let mut part = PartDocument::default();
+        let k = part
+            .create_sketch(
+                SketchPlacement::on_origin_plane(OriginPlane::XY),
+                &SketchOptions::default(),
+            )
+            .unwrap();
+        let sk = &mut part.sketches[k].sketch;
+        sk.add_rectangle_two_point(Point2::new(10.0, 0.0), Point2::new(14.0, 4.0))
+            .unwrap();
+        let regions = part.sketches[k].sketch.regions();
+        assert_eq!(regions.len(), 1);
+        let profile = ProfileRef::of(&regions[0], regions[0].interior_point());
+        let chosen = chosen_regions(&regions, std::slice::from_ref(&profile));
+        assert_eq!(chosen.len(), 1);
+        assert!(chosen_regions(&regions, &[]).is_empty());
+        let d = CoilDraft {
+            def: CoilFeature::new(vec![profile], CoilAxis::Line(LineRef::Origin(2))),
+            sketch: Some(k),
+            active: "axis",
+            edit: None,
+            axis_set: false,
+            keep_sketch_visible: false,
+        };
+        let f = coil_flow(&d);
+        assert_eq!(f.selectors[0].color, PROFILE_RGB);
+        assert_eq!(f.selectors[1].color, AXIS_RGB);
     }
 
     #[test]

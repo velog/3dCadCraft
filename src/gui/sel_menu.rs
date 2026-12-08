@@ -125,6 +125,54 @@ impl Entry {
 
 use Entry as E;
 
+/// Draws `list` as menu rows (icons, separators only between groups, a
+/// separator after the last row) and returns the entry clicked; the menu
+/// is closed then. The view's selection menu and the browser's menu of a
+/// sketch both draw their commands through it.
+pub(super) fn menu_rows(
+    ui: &mut egui::Ui,
+    list: &[Entry],
+    available: impl Fn(Entry) -> bool,
+) -> Option<Entry> {
+    let mut last_sep = true;
+    let mut chosen = None;
+    for &e in list {
+        if e == E::Separator {
+            if !last_sep {
+                ui.separator();
+            }
+            last_sep = true;
+            continue;
+        }
+        let mut b = super::icons::menu_item(ui, entry_icon(e), e.label(), available(e));
+        if let E::Planned(p) = e {
+            b = b.on_hover_text(format!(
+                "Opens its panel; the logic comes next (FEATURES {})",
+                p.section()
+            ));
+        }
+        if b.clicked() {
+            chosen = Some(e);
+            ui.close();
+        }
+        last_sep = false;
+    }
+    if !last_sep {
+        ui.separator();
+    }
+    chosen
+}
+
+/// The browser's menu of a sketch: the view's menu of the same sketch
+/// (`entries(SelKind::Sketch, true)`, rule 17), with Edit Sketch left out
+/// while the sketch is edited (the browser shows Finish 2D Sketch there).
+pub(super) fn browser_sketch_entries(editing: bool) -> Vec<Entry> {
+    entries(SelKind::Sketch, true)
+        .into_iter()
+        .filter(|e| !(editing && *e == E::EditSketch))
+        .collect()
+}
+
 /// The menu of a selection kind, in Inventor's order (create, modify,
 /// work features, edit, view); `one` when a single item is selected.
 pub(super) fn entries(kind: SelKind, one: bool) -> Vec<Entry> {
@@ -458,32 +506,22 @@ impl CadCraftApp {
             return;
         };
         let list = entries(kind, self.sel.len() == 1);
-        let mut last_sep = true;
-        for e in list {
-            if e == E::Separator {
-                if !last_sep {
-                    ui.separator();
-                }
-                last_sep = true;
-                continue;
-            }
-            let ok = self.entry_available(e);
-            let mut b = super::icons::menu_item(ui, entry_icon(e), e.label(), ok);
-            if let E::Planned(p) = e {
-                b = b.on_hover_text(format!(
-                    "Opens its panel; the logic comes next (FEATURES {})",
-                    p.section()
-                ));
-            }
-            if b.clicked() {
-                self.run_entry(e);
-                ui.close();
-            }
-            last_sep = false;
+        if let Some(e) = menu_rows(ui, &list, |e| self.entry_available(e)) {
+            self.run_entry(e);
         }
-        if !last_sep {
-            ui.separator();
+    }
+
+    /// Runs entry `e` of a sketch's menu with sketch `i` as the selection
+    /// (the browser's menu of a sketch, rule 17).
+    pub(super) fn run_sketch_entry(&mut self, i: usize, e: Entry) {
+        if i >= self.part().sketches.len() {
+            return;
         }
+        self.sel = vec![SelItem::Sketch(i)];
+        self.face_sel = None;
+        self.edge_sel = None;
+        self.selection = super::Selection::Sketch(i);
+        self.run_entry(e);
     }
 
     /// Whether entry `e` can run on the selection now.
@@ -632,6 +670,12 @@ impl CadCraftApp {
                     E::Coil => Action::Coil,
                     _ => Action::Rib,
                 });
+                // The sketch is now the command's input, drawn in its
+                // selector's colour: its selection highlight (every curve
+                // blue) would hide which profile was taken (rule 23).
+                if matches!(e, E::Sweep | E::Coil | E::Rib) {
+                    self.sel.clear();
+                }
             }
             E::EditSketch => {
                 let i = match &first {
@@ -793,6 +837,29 @@ mod tests {
         for e in [E::Extrude, E::Revolve, E::Sweep, E::Coil, E::Rib] {
             assert!(sketch.contains(&e), "{e:?}");
             assert!(entry_icon(e).is_some(), "{e:?} has its command's icon");
+        }
+    }
+
+    /// The browser's menu of a sketch offers what the view's menu of the
+    /// same sketch does (rule 17); while edited it has Finish instead of
+    /// Edit Sketch.
+    #[test]
+    fn browser_sketch_menu_is_the_views() {
+        assert_eq!(
+            browser_sketch_entries(false),
+            entries(SelKind::Sketch, true)
+        );
+        let editing = browser_sketch_entries(true);
+        assert!(!editing.contains(&E::EditSketch));
+        for e in [
+            E::Extrude,
+            E::Revolve,
+            E::Sweep,
+            E::Coil,
+            E::Rib,
+            E::SketchDoctor,
+        ] {
+            assert!(editing.contains(&e), "{e:?}");
         }
     }
 }

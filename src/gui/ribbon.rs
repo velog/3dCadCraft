@@ -1994,6 +1994,15 @@ pub(super) fn icon_button_in(
     response
 }
 
+/// Whether `p` is on the arrow of a split button drawn in `rect`: the
+/// strip under a large button's label, the right end of a small one.
+fn split_arrow_hit(rect: egui::Rect, size: Size, p: egui::Pos2) -> bool {
+    match size {
+        Size::Large => p.y > rect.bottom() - 14.0,
+        Size::Small | Size::Mini => p.x > rect.right() - 12.0,
+    }
+}
+
 fn command_button(ui: &mut egui::Ui, cmd: &Cmd, st: &State) -> Option<Action> {
     let active = st.tool;
     // The user's key (Customize) replaces the default one in the tooltip.
@@ -2070,35 +2079,75 @@ fn command_button(ui: &mut egui::Ui, cmd: &Cmd, st: &State) -> Option<Action> {
                 grey,
                 current.is_some(),
                 true,
-            )
-            .on_hover_text(name("Click for the variants"));
+            );
+            // Sketch tools are split buttons (Inventor): the button runs the
+            // variant in use, else the last one chosen; its arrow (the strip
+            // under a large button, the right end of a small one) opens the
+            // variants. A click without motion on the button used to open
+            // only the list, so Circle's next view clicks drew nothing.
+            let split = items.iter().all(|i| matches!(i.action, Action::Tool(_)));
+            let last_key = r.id.with("split_last");
+            let last: usize = ui
+                .ctx()
+                .data(|d| d.get_temp(last_key))
+                .unwrap_or(0)
+                .min(items.len().saturating_sub(1));
+            let default = current.or(items.get(last));
+            let r = if split {
+                r.on_hover_text(name(&format!(
+                    "Click: {}; the arrow: the variants",
+                    default.map_or(cmd.label, |i| i.label)
+                )))
+            } else {
+                r.on_hover_text(name("Click for the variants"))
+            };
+            let on_arrow = r
+                .interact_pointer_pos()
+                .is_some_and(|p| split_arrow_hit(r.rect, cmd.size, p));
             let mut picked = None;
-            egui::Popup::menu(&r).show(|ui| {
-                for Item {
-                    id,
-                    label,
-                    icon,
-                    action,
-                } in items
-                {
-                    // User Interface toggles show as pressed while visible.
-                    let on = match action {
-                        Action::Ui(UiCmd::Toggle(e)) => Element::ALL
-                            .iter()
-                            .position(|x| x == e)
-                            .is_some_and(|k| st.ui_shown[k]),
-                        Action::Ui(UiCmd::ObjVis(k)) => st.obj_vis.get(*k),
-                        _ => false,
-                    };
-                    let grey = commands::interface_only(*action);
-                    let b = icon_button_in(ui, *icon, label, Size::Small, true, grey, on, false);
-                    super::keymap::button_menu(&b, id);
-                    if b.clicked() {
-                        picked = Some(*action);
-                        ui.close();
+            if split && r.clicked() && !on_arrow {
+                picked = default.map(|i| i.action);
+            }
+            let open = r.clicked() && (!split || on_arrow);
+            let chosen = std::cell::Cell::new(None);
+            egui::Popup::menu(&r)
+                .open_memory(open.then_some(egui::SetOpenCommand::Toggle))
+                .show(|ui| {
+                    for (
+                        k,
+                        Item {
+                            id,
+                            label,
+                            icon,
+                            action,
+                        },
+                    ) in items.iter().enumerate()
+                    {
+                        // User Interface toggles show as pressed while visible.
+                        let on = match action {
+                            Action::Ui(UiCmd::Toggle(e)) => Element::ALL
+                                .iter()
+                                .position(|x| x == e)
+                                .is_some_and(|k| st.ui_shown[k]),
+                            Action::Ui(UiCmd::ObjVis(k)) => st.obj_vis.get(*k),
+                            _ => false,
+                        };
+                        let grey = commands::interface_only(*action);
+                        let b =
+                            icon_button_in(ui, *icon, label, Size::Small, true, grey, on, false);
+                        super::keymap::button_menu(&b, id);
+                        if b.clicked() {
+                            chosen.set(Some((k, *action)));
+                            ui.close();
+                        }
                     }
+                });
+            if let Some((k, action)) = chosen.get() {
+                if split {
+                    ui.ctx().data_mut(|d| d.insert_temp(last_key, k));
                 }
-            });
+                picked = Some(action);
+            }
             picked
         }
         Kind::Unavailable(why) => {
@@ -2114,6 +2163,25 @@ fn command_button(ui: &mut egui::Ui, cmd: &Cmd, st: &State) -> Option<Action> {
             );
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod split_tests {
+    use super::{Size, split_arrow_hit};
+    use eframe::egui::{Rect, pos2};
+
+    /// A sketch tool's split button: a click on the button itself runs the
+    /// variant (Circle draws at once), only the arrow opens the list.
+    #[test]
+    fn only_the_arrow_opens_the_variants() {
+        let large = Rect::from_min_max(pos2(60.0, 60.0), pos2(104.0, 130.0));
+        assert!(!split_arrow_hit(large, Size::Large, pos2(80.0, 80.0)));
+        assert!(!split_arrow_hit(large, Size::Large, pos2(80.0, 110.0)));
+        assert!(split_arrow_hit(large, Size::Large, pos2(80.0, 124.0)));
+        let small = Rect::from_min_max(pos2(220.0, 60.0), pos2(290.0, 80.0));
+        assert!(!split_arrow_hit(small, Size::Small, pos2(240.0, 70.0)));
+        assert!(split_arrow_hit(small, Size::Small, pos2(284.0, 70.0)));
     }
 }
 

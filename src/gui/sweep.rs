@@ -177,6 +177,27 @@ impl CadCraftApp {
         if !self.sweep_loft_open() {
             return;
         }
+        // The chosen profiles tinted (rule 23), also when Sweep started with
+        // one (the sketch's menu, the only region).
+        if let Some(d) = &self.sweep_draft
+            && let Some(ps) = d.sketch.and_then(|i| self.part().sketches.get(i))
+        {
+            let regions = self.sketch_regions(&ps.sketch);
+            let chosen: Vec<_> = d
+                .def
+                .profiles
+                .iter()
+                .filter_map(|p| p.resolve(&regions).cloned())
+                .collect();
+            super::overlay::draw_regions(
+                painter,
+                &self.camera,
+                rect,
+                &ps.sketch,
+                &chosen,
+                egui::Color32::from_rgba_unmultiplied(40, 120, 230, 70),
+            );
+        }
         // Chosen paths and sections.
         for pts in self.chosen_polylines() {
             self.draw_visible_polyline(painter, rect, &pts, egui::Stroke::new(3.0, CHOSEN));
