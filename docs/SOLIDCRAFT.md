@@ -222,7 +222,7 @@ command or an environment of its own.
 
 | Test | Result on update 5 |
 |---|---|
-| `fillet_tangent_rim::blends_reaching_the_floors_cusp_match_inventor` | refused before the kernel: "the fillet is larger than the faces beside its edges allow" (our vendored `fillet_fits` check; upstream removed such adapter checks, #28317) — try without it |
+| `fillet_tangent_rim::blends_reaching_the_floors_cusp_match_inventor` | refused: "the fillet is larger than the faces beside its edges allow"; tried without our vendored `fillet_fits` check (2026-12-08): SMLib itself refuses the same way (`NoRoom`), so the check stays |
 | `fillet_tangent_rim::a_fillet_of_the_rounds_floor_arc_rolls_on…` | builds, volume 108123.35 against Inventor's 108131.98 (which faces roll on) |
 | `freecad_cases` r64 | a 5 mm chamfer on 4 mm walls is still accepted |
 | `surface_tools` sculpt dome | "the surfaces do not close a volume" |
