@@ -649,7 +649,7 @@ Lines, splines and helices directly in space, plus intersection of surfaces and 
 
 The analytic cases (plane–plane, plane–cylinder) give a cylinder or a torus and are implemented first. The general case needs NURBS.
 
-**Settings.** Edges (with selection of a chain of tangent edges), radius, mode (edge/face/full round), *Roll along sharp edges*, *Rolling ball where possible*, *Preserve all features*.
+**Settings.** Edges (Automatic Edge Chain: a pick takes the tangent chain of the same convexity, lit under the cursor; off: the edge alone), radius, mode (edge/face/full round), *Roll along sharp edges*, *Rolling ball where possible*, *Preserve all features*.
 
 **Inventor equivalent.** Fillet.
 

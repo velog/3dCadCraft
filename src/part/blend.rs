@@ -1227,22 +1227,26 @@ pub fn edge_ref(body: &BRep, e: EdgeId) -> Option<EdgeRef> {
     if names.len() != 2 || names[0] == names[1] {
         return None;
     }
+    let m = edge_hint(body, e)?;
+    Some(EdgeRef {
+        faces: [names[0].clone(), names[1].clone()],
+        hint: [m.x, m.y, m.z],
+    })
+}
+
+/// The hint of edge `e`: a straight edge's middle, a curved one's point half
+/// way along the curve (the chord's middle of a half circle is its centre —
+/// both halves of a hole's rim had the same hint and resolved to one).
+fn edge_hint(body: &BRep, e: EdgeId) -> Option<Point3> {
     let x = body.edge(e)?;
     let (a, b) = (body.vertex(x.start)?.point, body.vertex(x.end)?.point);
-    // A straight edge: its middle. A curved one: the point half way along
-    // the curve (the chord's middle of a half circle is its centre — both
-    // halves of a hole's rim had the same hint and resolved to one).
-    let m = match body.edge_direction(e) {
+    Some(match body.edge_direction(e) {
         Some(_) => nalgebra::center(&a, &b),
         None => body
             .sample_edge(e, &crate::kernel::TessellationOptions::default())
             .ok()
             .and_then(|pts| curve_middle(&pts))
             .unwrap_or_else(|| nalgebra::center(&a, &b)),
-    };
-    Some(EdgeRef {
-        faces: [names[0].clone(), names[1].clone()],
-        hint: [m.x, m.y, m.z],
     })
 }
 
@@ -1824,12 +1828,29 @@ fn split_loops(body: &BRep, refs: &[EdgeRef]) -> (Vec<String>, Vec<EdgeRef>) {
 }
 
 /// Automatic Edge Chain: the edge `e` and every edge tangentially connected
-/// to it (one reference per pair of faces), as Inventor selects by default.
+/// to it with the same convexity (one reference per pair of faces), as
+/// Inventor selects by default. The walk stops where the next edge leaves
+/// at an angle, or turns from convex to concave (the cusp where a round's
+/// floor arc runs on into an outer edge) or back.
 pub fn tangent_chain(body: &BRep, e: EdgeId) -> Vec<EdgeRef> {
+    use std::collections::HashMap;
     let opts = crate::kernel::TessellationOptions::default();
+    // Faces of every edge, in one walk over the loops (`edge_faces` per edge
+    // walks every face: quadratic on a large body).
+    let mut faces_of: HashMap<EdgeId, Vec<crate::kernel::FaceId>> = HashMap::new();
+    for (fid, f) in body.faces() {
+        for lp in std::iter::once(&f.outer).chain(&f.inner) {
+            for ce in &lp.coedges {
+                let v = faces_of.entry(ce.edge).or_default();
+                if !v.contains(&fid) {
+                    v.push(fid);
+                }
+            }
+        }
+    }
     let names = |e: EdgeId| -> Option<(String, String)> {
-        let mut v: Vec<String> = body
-            .edge_faces(e)
+        let mut v: Vec<String> = faces_of
+            .get(&e)?
             .iter()
             .filter_map(|f| body.face(*f).and_then(|x| x.name.clone()))
             .collect();
@@ -1840,9 +1861,8 @@ pub fn tangent_chain(body: &BRep, e: EdgeId) -> Vec<EdgeRef> {
         Some((v[0].clone(), v[1].clone()))
     };
     // Edges per face pair, and per vertex.
-    let mut by_pair: std::collections::HashMap<(String, String), Vec<EdgeId>> = Default::default();
-    let mut at_vertex: std::collections::HashMap<crate::kernel::VertexId, Vec<EdgeId>> =
-        Default::default();
+    let mut by_pair: HashMap<(String, String), Vec<EdgeId>> = Default::default();
+    let mut at_vertex: HashMap<crate::kernel::VertexId, Vec<EdgeId>> = Default::default();
     for (id, x) in body.edges() {
         if let Some(p) = names(id) {
             by_pair.entry(p).or_default().push(id);
@@ -1864,50 +1884,162 @@ pub fn tangent_chain(body: &BRep, e: EdgeId) -> Vec<EdgeRef> {
         };
         d.try_normalize(1e-12)
     };
-    let Some(first) = names(e) else {
+    if names(e).is_none() {
         return Vec::new();
+    }
+    // Convex (`Some(true)`), concave or unknown, once per edge.
+    let mut convex: HashMap<EdgeId, Option<bool>> = HashMap::new();
+    let mut convex_of = |id: EdgeId| {
+        *convex
+            .entry(id)
+            .or_insert_with(|| super::select::edge_convex(body, id))
     };
-    let mut done: Vec<(String, String)> = vec![first.clone()];
-    let mut queue = vec![first];
-    while let Some(pair) = queue.pop() {
-        let edges = by_pair.get(&pair).cloned().unwrap_or_default();
-        for &id in &edges {
-            let Some(x) = body.edge(id) else { continue };
-            for v in [x.start, x.end] {
-                let Some(out) = leave(id, v) else { continue };
-                for &o in at_vertex.get(&v).map(Vec::as_slice).unwrap_or(&[]) {
-                    let Some(op) = names(o) else { continue };
-                    if done.contains(&op) {
-                        continue;
-                    }
-                    // Must share a face and continue smoothly.
-                    let shares = [&op.0, &op.1]
-                        .iter()
-                        .any(|n| **n == pair.0 || **n == pair.1);
-                    if !shares {
-                        continue;
-                    }
-                    if let Some(d) = leave(o, v)
-                        && d.dot(&-out) > (12.0 as Real).to_radians().cos()
-                    {
-                        done.push(op.clone());
-                        queue.push(op);
-                    }
+    let mut sense = convex_of(e);
+    // Walked edge by edge: two arcs of one pair of faces (a round's floor arcs at both
+    // ends) are two edges of the chain, reached one through the other.
+    let mut done: Vec<EdgeId> = vec![e];
+    let mut queue = vec![e];
+    while let Some(id) = queue.pop() {
+        let Some(pair) = names(id) else { continue };
+        let Some(x) = body.edge(id) else { continue };
+        for v in [x.start, x.end] {
+            let Some(out) = leave(id, v) else { continue };
+            for &o in at_vertex.get(&v).map(Vec::as_slice).unwrap_or(&[]) {
+                if done.contains(&o) {
+                    continue;
                 }
+                let Some(op) = names(o) else { continue };
+                // Must share a face and continue smoothly.
+                let shares = [&op.0, &op.1]
+                    .iter()
+                    .any(|n| **n == pair.0 || **n == pair.1);
+                if !shares {
+                    continue;
+                }
+                let Some(d) = leave(o, v) else { continue };
+                if d.dot(&-out) <= (12.0 as Real).to_radians().cos() {
+                    continue;
+                }
+                // Same convexity as the chain (an unknown one does not stop it).
+                let c = convex_of(o);
+                match (sense, c) {
+                    (Some(a), Some(b)) if a != b => continue,
+                    (None, Some(_)) => sense = c,
+                    _ => {}
+                }
+                done.push(o);
+                queue.push(o);
             }
         }
     }
-    done.into_iter()
-        .filter_map(|pair| {
-            let edges = by_pair.get(&pair)?;
-            let id = edges[edges.len() / 2];
-            let x = body.edge(id)?;
-            let (a, b) = (body.vertex(x.start)?.point, body.vertex(x.end)?.point);
-            let m = nalgebra::center(&a, &b);
-            Some(EdgeRef {
-                faces: [pair.0, pair.1],
-                hint: [m.x, m.y, m.z],
+    // One reference per run of a pair (the pieces of a circle, of a split line).
+    let mut out: Vec<EdgeRef> = Vec::new();
+    let mut taken: Vec<EdgeId> = Vec::new();
+    for &id in &done {
+        if taken.contains(&id) {
+            continue;
+        }
+        let Some(pair) = names(id) else { continue };
+        let all = by_pair.get(&pair).cloned().unwrap_or_default();
+        let mut run = edge_run(body, &all, id);
+        run.retain(|x| done.contains(x));
+        run.sort();
+        taken.extend(&run);
+        let Some(m) = edge_hint(body, run[run.len() / 2]) else {
+            continue;
+        };
+        out.push(EdgeRef {
+            faces: [pair.0, pair.1],
+            hint: [m.x, m.y, m.z],
+        });
+    }
+    out
+}
+
+/// The edges of `pair` (edges between the same two faces) connected to `e`
+/// through shared vertices: one run (the halves of a circle), `e` included.
+fn edge_run(body: &BRep, pair: &[EdgeId], e: EdgeId) -> Vec<EdgeId> {
+    let mut run = vec![e];
+    let mut k = 0;
+    while k < run.len() {
+        if let Some(x) = body.edge(run[k]) {
+            for &o in pair {
+                if !run.contains(&o)
+                    && let Some(y) = body.edge(o)
+                    && (y.start == x.start
+                        || y.start == x.end
+                        || y.end == x.start
+                        || y.end == x.end)
+                {
+                    run.push(o);
+                }
+            }
+        }
+        k += 1;
+    }
+    run
+}
+
+/// Whether references `a` and `b` name the same edge of `body`: the same two
+/// faces, and their hints on one run of the edges between them (the two
+/// floor arcs of a round share their faces; the two halves of a circle are
+/// one edge).
+pub fn same_edge(body: &BRep, a: &EdgeRef, b: &EdgeRef) -> bool {
+    let (mut x, mut y) = (a.faces.clone(), b.faces.clone());
+    x.sort();
+    y.sort();
+    if x != y {
+        return false;
+    }
+    if (Point3::from(a.hint) - Point3::from(b.hint)).norm() < 1e-6 {
+        return true;
+    }
+    // The edges between the two faces, from their loops.
+    let loops_of = |name: &str| -> Vec<EdgeId> {
+        body.faces()
+            .filter(|(_, f)| f.name.as_deref() == Some(name))
+            .flat_map(|(_, f)| {
+                std::iter::once(&f.outer)
+                    .chain(&f.inner)
+                    .flat_map(|lp| lp.coedges.iter().map(|ce| ce.edge))
+                    .collect::<Vec<_>>()
             })
-        })
-        .collect()
+            .collect()
+    };
+    let first = loops_of(&x[0]);
+    let pair: Vec<EdgeId> = loops_of(&x[1])
+        .into_iter()
+        .filter(|e| first.contains(e))
+        .collect();
+    if pair.len() < 2 {
+        return true;
+    }
+    let opts = crate::kernel::TessellationOptions::default();
+    let nearest = |h: [Real; 3]| -> Option<EdgeId> {
+        let h = Point3::from(h);
+        pair.iter()
+            .filter_map(|&e| {
+                let pts = body.sample_edge(e, &opts).ok()?;
+                let d = pts
+                    .windows(2)
+                    .map(|w| {
+                        let d = w[1] - w[0];
+                        let l2 = d.norm_squared();
+                        let s = if l2 > 0.0 {
+                            ((h - w[0]).dot(&d) / l2).clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        };
+                        (w[0] + d * s - h).norm()
+                    })
+                    .fold(Real::INFINITY, Real::min);
+                Some((d, e))
+            })
+            .min_by(|p, q| p.0.total_cmp(&q.0))
+            .map(|(_, e)| e)
+    };
+    match (nearest(a.hint), nearest(b.hint)) {
+        (Some(ea), Some(eb)) => edge_run(body, &pair, ea).contains(&eb),
+        _ => false,
+    }
 }

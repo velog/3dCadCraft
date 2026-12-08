@@ -35,6 +35,9 @@ pub(super) struct BlendDraft {
     pub set: usize,
     /// Select Mode.
     pub mode: EdgeMode,
+    /// The edge under the cursor and what a click on it would take (its
+    /// tangent chain with Automatic Edge Chain), lit before the click.
+    pub hover: Option<(EdgeId, bool, Vec<EdgeRef>)>,
 }
 
 impl BlendDraft {
@@ -45,6 +48,7 @@ impl BlendDraft {
             edit: None,
             set: 0,
             mode: EdgeMode::Edge,
+            hover: None,
         }
     }
 
@@ -55,6 +59,7 @@ impl BlendDraft {
             edit: None,
             set: 0,
             mode: EdgeMode::Edge,
+            hover: None,
         }
     }
 
@@ -66,6 +71,7 @@ impl BlendDraft {
             edit: Some(k),
             set: 0,
             mode: EdgeMode::Edge,
+            hover: None,
         }
     }
 
@@ -88,7 +94,7 @@ impl BlendDraft {
     pub(super) fn add_edges(&mut self, body: &crate::kernel::BRep, edges: &[EdgeId]) {
         for &e in edges {
             if let Some(r) = crate::part::blend::edge_ref(body, e)
-                && !self.contains(&r)
+                && !self.contains(body, &r)
             {
                 if self.def.fillet_type == FilletType::Variable {
                     self.add_variable(body, e, r);
@@ -143,45 +149,80 @@ impl BlendDraft {
             }
             return;
         }
-        let refs = if self.chain {
-            crate::part::blend::tangent_chain(body, e)
-        } else {
-            crate::part::blend::edge_ref(body, e).into_iter().collect()
-        };
+        let refs = self.takes(body, e);
         let Some(first) = refs.first().cloned() else {
             return;
         };
-        let present = self.contains(&first);
+        let present = self.contains(body, &first);
         for r in refs {
-            if self.contains(&r) == present {
-                self.toggle(r);
+            if self.contains(body, &r) == present {
+                self.toggle(body, r);
             }
         }
     }
 
-    pub(super) fn contains(&self, r: &EdgeRef) -> bool {
-        self.def.all_edges().iter().any(|a| {
-            let mut x = a.faces.clone();
-            let mut y = r.faces.clone();
-            x.sort();
-            y.sort();
-            x == y
-        })
+    /// What a pick of model edge `e` takes: with Automatic Edge Chain its
+    /// tangent chain (same convexity), else the edge alone.
+    pub(super) fn takes(&self, body: &crate::kernel::BRep, e: EdgeId) -> Vec<EdgeRef> {
+        if let Some((h, chain, refs)) = &self.hover
+            && *h == e
+            && *chain == self.chain
+        {
+            return refs.clone();
+        }
+        if self.chain && self.def.fillet_type != FilletType::Variable {
+            crate::part::blend::tangent_chain(body, e)
+        } else {
+            crate::part::blend::edge_ref(body, e).into_iter().collect()
+        }
     }
 
-    /// Adds the edge, or removes it when it is already in the set.
-    pub(super) fn toggle(&mut self, r: EdgeRef) {
-        let same = |a: &EdgeRef| {
-            let mut x = a.faces.clone();
-            let mut y = r.faces.clone();
-            x.sort();
-            y.sort();
-            x == y
-        };
+    /// Keeps [`Self::hover`] on the edge under the cursor (worked out once
+    /// per edge, not per frame).
+    pub(super) fn set_hover(&mut self, body: &crate::kernel::BRep, e: Option<EdgeId>) {
+        match e {
+            None => self.hover = None,
+            Some(e)
+                if self
+                    .hover
+                    .as_ref()
+                    .is_some_and(|(h, c, _)| *h == e && *c == self.chain) => {}
+            Some(e) => {
+                self.hover = None;
+                let refs = self.takes(body, e);
+                self.hover = Some((e, self.chain, refs));
+            }
+        }
+    }
+
+    /// Adds what a pick of `e` takes (an edge selected before the command),
+    /// without removing anything already in the set.
+    pub(super) fn add_taken(&mut self, body: &crate::kernel::BRep, e: EdgeId) {
+        for r in self.takes(body, e) {
+            if !self.contains(body, &r) {
+                self.edges_mut().push(r);
+            }
+        }
+    }
+
+    /// Whether edge `r` is in any set (the same two faces and the same run of
+    /// edges between them: a round's two floor arcs are two edges).
+    pub(super) fn contains(&self, body: &crate::kernel::BRep, r: &EdgeRef) -> bool {
+        self.def
+            .all_edges()
+            .iter()
+            .any(|a| crate::part::blend::same_edge(body, a, r))
+    }
+
+    /// Adds the edge, or removes it when it is already in the active set.
+    pub(super) fn toggle(&mut self, body: &crate::kernel::BRep, r: EdgeRef) {
         let edges = self.edges_mut();
-        if let Some(k) = edges.iter().position(same) {
+        if let Some(k) = edges
+            .iter()
+            .position(|a| crate::part::blend::same_edge(body, a, &r))
+        {
             edges.remove(k);
-        } else if !self.contains(&r) {
+        } else if !self.contains(body, &r) {
             self.edges_mut().push(r);
         }
     }
@@ -208,10 +249,8 @@ impl CadCraftApp {
         for x in std::mem::take(&mut self.sel) {
             if let super::select::SelItem::Edge(e) = x
                 && Some(e) != edge
-                && let Some(r) = crate::part::blend::edge_ref(&self.part().body, e)
-                && !d.contains(&r)
             {
-                d.toggle(r);
+                d.add_taken(&self.part().body, e);
             }
         }
         self.face_sel = None;
@@ -335,7 +374,16 @@ impl CadCraftApp {
                 .any(|f| body.face(f).is_some_and(|x| x.facet_of.is_some()))
         });
         if on_line.is_empty() || curved {
-            shared
+            // Only the run the hint is on: a round's two floor arcs share their faces.
+            let run: Vec<EdgeId> = shared
+                .iter()
+                .copied()
+                .filter(|&e| {
+                    crate::part::blend::edge_ref(body, e)
+                        .is_some_and(|x| crate::part::blend::same_edge(body, &x, r))
+                })
+                .collect();
+            if run.is_empty() { shared } else { run }
         } else {
             on_line
         }
@@ -418,6 +466,16 @@ impl CadCraftApp {
             }
         }
         if let Some(e) = hover {
+            // What a click takes: the whole tangent chain with Automatic Edge Chain.
+            if let Some((h, _, refs)) = &d.hover
+                && *h == e
+            {
+                for r in refs {
+                    for x in self.edges_of_ref(r) {
+                        line(x, crate::gui::theme::hover_edge());
+                    }
+                }
+            }
             line(e, crate::gui::theme::hover_edge());
         }
         // A face under the cursor (Loop / Feature / Full Round): its outline.
@@ -482,6 +540,7 @@ impl CadCraftApp {
                             next.def.variable.clear();
                             next.def.full_round = None;
                             next.set = 0;
+                            next.hover = None;
                             app.blend_draft = Some(next);
                         } else {
                             app.blend_draft = None;
@@ -677,6 +736,47 @@ mod handle_tests {
             "{a:?}"
         );
         assert!((b.z - 16.0).abs() < 1e-6 && b.y.abs() < 1e-6, "{b:?}");
+    }
+
+    /// Automatic Edge Chain: a pick of one top edge of a box with rounded vertical
+    /// edges takes the whole rim (4 lines, 4 arcs), lit before the click; a second
+    /// pick removes it; off, the pick takes the edge alone. An edge selected before
+    /// the command is expanded the same way.
+    #[test]
+    fn automatic_edge_chain_takes_the_rim() {
+        use crate::part::blend::edge_ref;
+        let mut part = PartDocument::with_box("Box1", [40.0, 30.0, 20.0]).unwrap();
+        let vertical: Vec<EdgeRef> = part
+            .body
+            .edges()
+            .filter_map(|(e, _)| edge_ref(&part.body, e))
+            .filter(|r| r.hint[2] > 1.0 && r.hint[2] < 19.0)
+            .collect();
+        assert_eq!(vertical.len(), 4);
+        part.add_blend(BlendFeature::fillet(vertical, 4.0)).unwrap();
+        let body = &part.body;
+        let Some(top_front) = body.edges().map(|(e, _)| e).find(|&e| {
+            edge_ref(body, e)
+                .is_some_and(|r| (r.hint[2] - 20.0).abs() < 1e-6 && r.hint[1].abs() < 1e-6)
+        }) else {
+            panic!("no top front edge");
+        };
+        let mut d = BlendDraft::fillet();
+        d.set_hover(body, Some(top_front));
+        assert_eq!(d.hover.as_ref().map(|h| h.2.len()), Some(8));
+        d.pick(body, top_front);
+        assert_eq!(d.def.edges.len(), 8);
+        d.pick(body, top_front);
+        assert!(d.def.edges.is_empty());
+        d.chain = false;
+        d.set_hover(body, Some(top_front));
+        assert_eq!(d.hover.as_ref().map(|h| h.2.len()), Some(1));
+        d.pick(body, top_front);
+        assert_eq!(d.def.edges.len(), 1);
+        let mut c = BlendDraft::chamfer();
+        c.add_taken(body, top_front);
+        c.add_taken(body, top_front);
+        assert_eq!(c.def.edges.len(), 8);
     }
 }
 
