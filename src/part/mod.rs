@@ -91,8 +91,8 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use blend::{
-    BlendFeature, BlendKind, ChamferMethod, EdgeRef, FilletContinuity, FilletSet, FilletType,
-    PartialChamfer, VariableRadius,
+    BlendFeature, BlendKind, ChamferMethod, CornerSetback, EdgeRef, FilletContinuity, FilletSet,
+    FilletType, PartialChamfer, VariableRadius,
 };
 pub use body_op::{
     BodyOp, BodyOpFeature, ThickenDirection, ThickenOp, ThickenOutput, ThickenSelect,

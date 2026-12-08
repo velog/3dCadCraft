@@ -107,6 +107,73 @@ fn is_tangent(c: &FilletContinuity) -> bool {
     *c == FilletContinuity::Tangent
 }
 
+/// A corner of a Constant fillet set back (Inventor's Setback tab,
+/// `docs/spec/2.4-fillet.md`): at a vertex where three or more rounded edges
+/// meet, the rounds run whole up to sections `distance` along each edge from
+/// the vertex and a patch fills the corner between them. The vertex is named
+/// by the persistent names of the faces meeting there and a point at it
+/// (rule 2), like [`EdgeRef`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CornerSetback {
+    /// Names of the faces meeting at the vertex (sorted).
+    pub faces: Vec<String>,
+    /// The vertex when it was picked (model coordinates).
+    pub at: [Real; 3],
+    /// How far along each edge the corner's patch starts (mm); one distance
+    /// for every edge of the corner (the kernel keeps one per corner).
+    pub distance: Real,
+    /// Minimal: the least setback the corner builds with, found by the
+    /// kernel at each regeneration (`distance` is then ignored).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub minimal: bool,
+}
+
+impl CornerSetback {
+    /// The setback of vertex `v` of `body` (its faces' names, its point), or
+    /// `None` for a vertex without named faces.
+    pub fn of_vertex(body: &BRep, v: crate::kernel::VertexId, distance: Real) -> Option<Self> {
+        let p = body.vertex(v)?.point;
+        let mut faces: Vec<String> = body
+            .faces()
+            .filter(|(f, _)| body.face_vertices(*f).contains(&v))
+            .filter_map(|(_, x)| x.name.clone())
+            .collect();
+        faces.sort();
+        faces.dedup();
+        if faces.is_empty() {
+            return None;
+        }
+        Some(Self {
+            faces,
+            at: [p.x, p.y, p.z],
+            distance,
+            minimal: false,
+        })
+    }
+
+    /// The vertex this setback names in `body`: the nearest to [`Self::at`]
+    /// that lies on a face of every name, within `reach`; else `None` (the
+    /// corner is gone).
+    pub fn resolve(&self, body: &BRep, reach: Real) -> Option<Point3> {
+        let at = Point3::from(self.at);
+        let mut near: Vec<(Real, crate::kernel::VertexId, Point3)> = body
+            .vertices()
+            .map(|(v, x)| ((x.point - at).norm(), v, x.point))
+            .filter(|(d, _, _)| *d <= reach)
+            .collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        near.into_iter()
+            .find(|(_, v, _)| {
+                self.faces.iter().all(|n| {
+                    body.faces().any(|(f, x)| {
+                        x.name.as_deref() == Some(n.as_str()) && body.face_vertices(f).contains(v)
+                    })
+                })
+            })
+            .map(|(_, _, p)| p)
+    }
+}
+
 /// Chamfer methods (Inventor's).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChamferMethod {
@@ -171,6 +238,10 @@ pub struct BlendFeature {
     /// Continuity of a Constant fillet, for every set (Inventor: per set).
     #[serde(default, skip_serializing_if = "is_tangent")]
     pub continuity: FilletContinuity,
+    /// Corner setbacks of a Constant fillet (Inventor's Setback tab); they
+    /// apply to the corners of the first set's edges.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub setbacks: Vec<CornerSetback>,
     /// Variable-radius edges (Variable).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub variable: Vec<VariableRadius>,
@@ -208,6 +279,7 @@ impl BlendFeature {
             fillet_type: FilletType::Constant,
             sets: Vec::new(),
             continuity: FilletContinuity::Tangent,
+            setbacks: Vec::new(),
             variable: Vec::new(),
             smooth: false,
             full_round: None,
@@ -234,6 +306,7 @@ impl BlendFeature {
             fillet_type: FilletType::Constant,
             sets: Vec::new(),
             continuity: FilletContinuity::Tangent,
+            setbacks: Vec::new(),
             variable: Vec::new(),
             smooth: false,
             full_round: None,
@@ -302,7 +375,9 @@ impl BlendFeature {
     /// skipped; it fails when none is left or a Boolean fails.
     pub fn build(&self, body: &mut BRep) -> Result<(), String> {
         if matches!(self.kind, BlendKind::Fillet { .. })
-            && (self.fillet_type != FilletType::Constant || !self.sets.is_empty())
+            && (self.fillet_type != FilletType::Constant
+                || !self.sets.is_empty()
+                || !self.setbacks.is_empty())
             || self.partial.is_some()
         {
             return Err("this fillet type needs the exact kernel".into());

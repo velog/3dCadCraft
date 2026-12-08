@@ -35,6 +35,8 @@ pub(super) struct BlendDraft {
     pub set: usize,
     /// Select Mode.
     pub mode: EdgeMode,
+    /// The Setback tab's Vertex selector is active: clicks pick corners.
+    pub corners: bool,
 }
 
 impl BlendDraft {
@@ -45,6 +47,7 @@ impl BlendDraft {
             edit: None,
             set: 0,
             mode: EdgeMode::Edge,
+            corners: false,
         }
     }
 
@@ -55,6 +58,7 @@ impl BlendDraft {
             edit: None,
             set: 0,
             mode: EdgeMode::Edge,
+            corners: false,
         }
     }
 
@@ -66,6 +70,7 @@ impl BlendDraft {
             edit: Some(k),
             set: 0,
             mode: EdgeMode::Edge,
+            corners: false,
         }
     }
 
@@ -74,6 +79,35 @@ impl BlendDraft {
         match self.set.checked_sub(1).filter(|&k| k < self.def.sets.len()) {
             Some(k) => &mut self.def.sets[k].edges,
             None => &mut self.def.edges,
+        }
+    }
+
+    /// Setback tab: model vertex `name` becomes a set-back corner (with
+    /// the default setback, 1.5 × the radius), or with a second pick stops
+    /// being one.
+    pub(super) fn pick_corner(&mut self, body: &crate::kernel::BRep, name: &str) {
+        let Some(v) = body.find_vertex(name) else {
+            return;
+        };
+        let Some(p) = body.vertex(v).map(|x| x.point) else {
+            return;
+        };
+        let tol = 1e-6 * (1.0 + p.coords.amax());
+        if let Some(k) = self
+            .def
+            .setbacks
+            .iter()
+            .position(|c| (Point3::from(c.at) - p).norm() <= tol)
+        {
+            self.def.setbacks.remove(k);
+            return;
+        }
+        let radius = match self.def.kind {
+            crate::part::BlendKind::Fillet { radius } => radius,
+            _ => 1.0,
+        };
+        if let Some(c) = crate::part::CornerSetback::of_vertex(body, v, 1.5 * radius) {
+            self.def.setbacks.push(c);
         }
     }
 
@@ -435,6 +469,39 @@ impl CadCraftApp {
                     .collect();
                 painter.add(Shape::line(pts, stroke));
             }
+        }
+    }
+
+    /// The Setback tab's corners: each picked vertex marked in the
+    /// selector's colour with its number, the vertex under the cursor lit
+    /// (rule 23).
+    pub(super) fn draw_blend_corners(
+        &self,
+        painter: &egui::Painter,
+        rect: Rect,
+        hover: Option<&str>,
+    ) {
+        let Some(d) = &self.blend_draft else { return };
+        let sel = crate::gui::theme::canvas().selected_edge;
+        for (k, c) in d.def.setbacks.iter().enumerate() {
+            if let Some(s) = self.camera.project(&Point3::from(c.at), rect) {
+                painter.circle_filled(s, 5.0, sel);
+                painter.circle_stroke(s, 7.0, Stroke::new(1.5, sel));
+                painter.text(
+                    s + egui::vec2(9.0, -9.0),
+                    egui::Align2::LEFT_BOTTOM,
+                    format!("{}", k + 1),
+                    egui::FontId::proportional(12.0),
+                    sel,
+                );
+            }
+        }
+        if let Some(p) = hover
+            .and_then(|n| self.part().body.find_vertex(n))
+            .and_then(|v| self.part().body.vertex(v).map(|x| x.point))
+            && let Some(s) = self.camera.project(&p, rect)
+        {
+            painter.circle_filled(s, 5.0, crate::gui::theme::hover_edge());
         }
     }
 

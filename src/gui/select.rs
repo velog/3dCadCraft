@@ -122,7 +122,9 @@ impl CadCraftApp {
             });
         }
         if let Some(d) = &self.blend_draft {
-            return Some(if d.picks_faces() {
+            return Some(if d.corners {
+                vec![K::Point]
+            } else if d.picks_faces() {
                 vec![K::Face]
             } else {
                 vec![K::Edge]

@@ -1290,7 +1290,8 @@ pub(super) fn blend(
     if matches!(bl.kind, BlendKind::Fillet { .. })
         && (bl.fillet_type != FilletType::Constant
             || !bl.sets.is_empty()
-            || bl.continuity != super::blend::FilletContinuity::Tangent)
+            || bl.continuity != super::blend::FilletContinuity::Tangent
+            || !bl.setbacks.is_empty())
     {
         return special_fillet(bl, body, cur);
     }
@@ -2907,11 +2908,47 @@ fn special_fillet(
                 radii[i].push(*r);
             }
         }
+        // Corner setbacks: each to the solid whose picks lie nearest its vertex.
+        let corners = if chord || bl.setbacks.is_empty() {
+            Vec::new()
+        } else {
+            setback_corners(bl, body, &pts)?
+        };
         for i in 0..cur.len() {
             if pts[i].is_empty() {
                 continue;
             }
-            out[i] = if chord {
+            let here: Vec<(Point3, &super::blend::CornerSetback)> = corners
+                .iter()
+                .filter(|(k, _, _)| *k == i)
+                .map(|(_, p, c)| (*p, *c))
+                .collect();
+            out[i] = if !here.is_empty() {
+                // Radius groups one after another; the setbacks go with the
+                // first set's radius (their corners are its edges').
+                let smooth = bl.continuity == super::blend::FilletContinuity::Smooth;
+                let mut s = out[i].clone();
+                let mut k = 0;
+                let mut first = true;
+                while k < pts[i].len() {
+                    let r = radii[i][k];
+                    let mut at = Vec::new();
+                    while k < pts[i].len() && radii[i][k] == r {
+                        at.push(pts[i][k]);
+                        k += 1;
+                    }
+                    s = if first {
+                        setback_round(&s, &at, r, &here, smooth, &bl.id).map_err(cannot)?
+                    } else if smooth {
+                        exact::fillet_g2(&s, &at, r, &bl.id).map_err(cannot)?
+                    } else {
+                        let rs = vec![r; at.len()];
+                        exact::fillet_each(&s, &at, &rs, &bl.id).map_err(cannot)?
+                    };
+                    first = false;
+                }
+                s
+            } else if chord {
                 exact::fillet_chord(&out[i], &pts[i], radii[i][0], &bl.id).map_err(cannot)?
             } else if bl.continuity == super::blend::FilletContinuity::Smooth
                 && bl.fillet_type == FilletType::Constant
@@ -2986,6 +3023,83 @@ fn special_fillet(
         }
     }
     Ok(out)
+}
+
+/// The corners of `bl`'s setbacks found in `body` (the body before the
+/// feature): per setback the solid (index into `pts`, the solids' pick
+/// points) whose picks lie nearest its vertex, the vertex and the setback.
+/// A corner that is gone is the feature's error (rule 8).
+fn setback_corners<'a>(
+    bl: &'a BlendFeature,
+    body: &BRep,
+    pts: &[Vec<Point3>],
+) -> Result<Vec<(usize, Point3, &'a super::blend::CornerSetback)>, Fail> {
+    let size = body
+        .vertices()
+        .map(|(_, v)| v.point.coords.amax())
+        .fold(0.0, Real::max)
+        .max(1.0);
+    let mut out = Vec::new();
+    for (n, c) in bl.setbacks.iter().enumerate() {
+        let Some(p) = c.resolve(body, size * 0.05 + 1e-3) else {
+            return Err(User(format!("the corner of setback {} is gone", n + 1)));
+        };
+        let nearest = pts
+            .iter()
+            .enumerate()
+            .flat_map(|(i, v)| v.iter().map(move |q| ((*q - p).norm(), i)))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, i)| i);
+        let Some(i) = nearest else {
+            continue;
+        };
+        if !c.minimal && (c.distance.is_nan() || c.distance <= 0.0) {
+            return Err(User(format!("setback {} must be positive", n + 1)));
+        }
+        out.push((i, p, c));
+    }
+    Ok(out)
+}
+
+/// A constant fillet of the edges at `points` with its corners set back
+/// (`corners`: the vertex and its setback). A Minimal corner takes the least
+/// setback the kernel names for it, a little more; when the corner's fill
+/// needs more than that the kernel's refusal names the least that builds and
+/// it is tried once with that.
+fn setback_round(
+    s: &ExactSolid,
+    points: &[Point3],
+    radius: Real,
+    corners: &[(Point3, &super::blend::CornerSetback)],
+    smooth: bool,
+    prefix: &str,
+) -> Result<ExactSolid, String> {
+    let mut sb: Vec<(Point3, Real)> = Vec::with_capacity(corners.len());
+    for (p, c) in corners {
+        let d = if c.minimal {
+            let least = exact::fillet_least_setback(s, *p, radius)?.ok_or_else(|| {
+                "Minimal setback: the corner is not where three rounded edges meet".to_string()
+            })?;
+            least * 1.01 + 1e-4
+        } else {
+            c.distance
+        };
+        sb.push((*p, d));
+    }
+    match exact::fillet_setback(s, points, radius, &sb, smooth, prefix) {
+        Err(e) if corners.iter().any(|(_, c)| c.minimal) => {
+            let Some(least) = exact::setback_named_in(&e) else {
+                return Err(e);
+            };
+            for ((_, c), (_, d)) in corners.iter().zip(sb.iter_mut()) {
+                if c.minimal && *d < least {
+                    *d = least * 1.001;
+                }
+            }
+            exact::fillet_setback(s, points, radius, &sb, smooth, prefix)
+        }
+        r => r,
+    }
 }
 
 /// Chamfer of straight edges between perpendicular planar faces from

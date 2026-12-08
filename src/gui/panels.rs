@@ -3182,12 +3182,58 @@ Adaptive: {ADAPTIVE_SKETCH_TIP}"
                                 );
                                 ui.add_enabled(false, egui::Button::new("Inverted").frame(false))
                                     .on_disabled_hover_text(
-                                        "Interface only: the logic comes later (spec 2.4, Continuity)",
+                                        "Interface only: the geometry kernel has no inverted blend yet (spec 2.4, Continuity)",
                                     );
                             })
                             .response
                             .on_hover_text("For every edge set of this fillet");
                         ui.end_row();
+                        // Inventor's Setback tab: corners where three or more
+                        // rounded edges of the first set meet.
+                        plabel(ui, "Setback");
+                        ui.horizontal_wrapped(|ui| {
+                            ui.toggle_value(&mut d.corners, "Vertices")
+                                .on_hover_text(
+                                    "Click corners where three or more rounded edges meet; a second click removes one",
+                                );
+                            ui.label(d.def.setbacks.len().to_string());
+                            if !d.def.setbacks.is_empty() && ui.small_button("Clear").clicked() {
+                                d.def.setbacks.clear();
+                            }
+                        });
+                        ui.end_row();
+                        let mut gone = None;
+                        for (k, c) in d.def.setbacks.iter_mut().enumerate() {
+                            plabel(ui, "");
+                            ui.push_id(("setback", k), |ui| {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(format!("Corner {}", k + 1));
+                                    ui.add_enabled_ui(!c.minimal, |ui| {
+                                        ui.add(
+                                            super::valuefield::ExprValue::new(&mut c.distance)
+                                                .range(0.001..=1e6)
+                                                .suffix(" mm"),
+                                        )
+                                        .on_hover_text(
+                                            "How far along each edge from the vertex the corner's patch starts",
+                                        );
+                                    });
+                                    ui.checkbox(&mut c.minimal, "Minimal").on_hover_text(
+                                        "The least setback the corner builds with",
+                                    );
+                                    if super::theme::glyph(ui, super::theme::Glyph::Close)
+                                        .on_hover_text("Remove the corner")
+                                        .clicked()
+                                    {
+                                        gone = Some(k);
+                                    }
+                                });
+                            });
+                            ui.end_row();
+                        }
+                        if let Some(k) = gone {
+                            d.def.setbacks.remove(k);
+                        }
                     }
                 }
             }
@@ -4653,6 +4699,13 @@ Adaptive: {ADAPTIVE_SKETCH_TIP}"
                 ui.label(match b.fillet_type {
                     crate::part::FilletType::Constant if !b.sets.is_empty() => {
                         format!("Constant, {} sets", b.sets.len() + 1)
+                    }
+                    crate::part::FilletType::Constant if !b.setbacks.is_empty() => {
+                        if b.setbacks.len() == 1 {
+                            "Constant, 1 corner set back".into()
+                        } else {
+                            format!("Constant, {} corners set back", b.setbacks.len())
+                        }
                     }
                     crate::part::FilletType::Constant
                         if b.continuity == crate::part::FilletContinuity::Smooth =>
