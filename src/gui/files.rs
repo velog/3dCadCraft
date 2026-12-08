@@ -2343,7 +2343,7 @@ fn preview_pane(ui: &mut egui::Ui, d: &mut FileDialog, w: f32, h: f32) {
                                     egui::pos2(0.0, 0.0),
                                     egui::pos2(1.0, 1.0),
                                 ),
-                                egui::Color32::WHITE,
+                                super::theme::PICTURE_AS_IS,
                             );
                         }
                         None => note(
@@ -2603,7 +2603,7 @@ fn thumb_grid(
                                         egui::pos2(0.0, 0.0),
                                         egui::pos2(1.0, 1.0),
                                     ),
-                                    egui::Color32::WHITE,
+                                    super::theme::PICTURE_AS_IS,
                                 );
                             }
                             None => {
