@@ -330,6 +330,57 @@ pub struct AppOptions {
     pub drawing_sketch_toolbar: bool,
     /// Application Options › Assembly: modeling in place (spec 3.10).
     pub in_place: InPlaceOptions,
+    /// Application Options › General: document tabs, opened components, the file dialog
+    /// (spec 0.21 D4, D5, D7).
+    pub documents: DocumentOptions,
+}
+
+/// Application Options › General › Documents (spec 0.21 D4, D5, D7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DocumentOptions {
+    /// D4 *Show Display Name*: a tab shows the document's name (off: the file name, and the
+    /// document after it when the file holds several).
+    pub tab_display_name: bool,
+    /// D5: a component opened from an assembly is seen from the assembly's view direction
+    /// (off: its own fitted home view).
+    pub open_with_assembly_camera: bool,
+    /// D7: where Open / Save As start.
+    pub dialog_start: DialogStart,
+}
+
+impl Default for DocumentOptions {
+    fn default() -> Self {
+        Self {
+            tab_display_name: false,
+            open_with_assembly_camera: true,
+            dialog_start: DialogStart::LastUsed,
+        }
+    }
+}
+
+/// Where the file dialog starts (spec 0.21 D7; Inventor 2027.2's default tab of Open).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DialogStart {
+    /// The open file's folder, else the active design project's workspace.
+    #[default]
+    LastUsed,
+    /// The active design project's workspace.
+    Workspace,
+    /// The user's Documents folder.
+    Documents,
+}
+
+impl DialogStart {
+    pub const ALL: [DialogStart; 3] = [Self::LastUsed, Self::Workspace, Self::Documents];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::LastUsed => "Last used (the open file's folder)",
+            Self::Workspace => "Design project workspace",
+            Self::Documents => "Documents",
+        }
+    }
 }
 
 /// Application Options › Assembly, in-place modeling (spec 3.10 §3.3).
@@ -424,6 +475,7 @@ impl Default for AppOptions {
             asm_browser: Default::default(),
             drawing_sketch_toolbar: true,
             in_place: InPlaceOptions::default(),
+            documents: DocumentOptions::default(),
         }
     }
 }
@@ -1083,6 +1135,7 @@ impl CadCraftApp {
             library_favorites: self.library_favorites.clone(),
             asm_browser: self.asm_browser,
             drawing_sketch_toolbar: self.sketch_toolbar,
+            documents: self.doc_opts,
             in_place: self.in_place_opts,
         }
     }
@@ -1152,6 +1205,7 @@ impl CadCraftApp {
         self.recent_commands = o.recent_commands;
         self.file_pins = o.file_pins;
         self.constrain_current_offset = o.constrain_current_offset;
+        self.doc_opts = o.documents;
         self.thumbnail_source = o.thumbnail;
         self.docs.separate = o.new_documents_separate;
         self.library_standard = o.library_standard;

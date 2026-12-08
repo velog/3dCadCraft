@@ -547,6 +547,7 @@ impl CadCraftApp {
                     Some(t) => t.file_path.trim().to_owned(),
                     None => self.file_path.trim().to_owned(),
                 };
+                let shown_name = self.doc_opts.tab_display_name;
                 let (title, dirty) = match &self.tabs[k] {
                     Some(t) => {
                         let dirty = if t.group == self.tab_group {
@@ -554,14 +555,19 @@ impl CadCraftApp {
                         } else {
                             group_dirty(&self.tabs, t.group)
                         };
-                        let title = if t.doc_name.is_empty() {
-                            t.title.clone()
-                        } else {
-                            format!("{} › {}", t.title, t.doc_name)
-                        };
-                        (title, dirty)
+                        (tab_title(&t.title, &t.doc_name, shown_name), dirty)
                     }
-                    None => (self.document_title(), active_dirty),
+                    None => {
+                        let doc = if shown_name {
+                            self.doc_label()
+                        } else {
+                            String::new()
+                        };
+                        (
+                            tab_title(&self.document_title(), &doc, shown_name),
+                            active_dirty,
+                        )
+                    }
                 };
                 let active = k == self.active_tab && !self.home.shown;
                 let text = format!("{title}{}", if dirty { " *" } else { "" });
@@ -572,6 +578,12 @@ impl CadCraftApp {
                     rt = rt.color(super::theme::tokens().text_weak);
                 }
                 let r = ui.selectable_label(active, rt);
+                // The file behind a tab that shows a document's name.
+                let r = if shown_name && !path.is_empty() {
+                    r.on_hover_text(path.as_str())
+                } else {
+                    r
+                };
                 if r.clicked() {
                     switch = Some(k);
                 }
@@ -693,8 +705,37 @@ impl CadCraftApp {
     }
 }
 
+/// A document tab's text (spec 0.21 D4): the file name, with the document after it when the
+/// file holds several (`doc` not empty); with *Show Display Name* the document's name alone,
+/// the file's name without its extension for a file of one document.
+fn tab_title(file: &str, doc: &str, display_name: bool) -> String {
+    match (display_name, doc.is_empty()) {
+        (true, false) => doc.to_owned(),
+        (true, true) => std::path::Path::new(file)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or(file)
+            .to_owned(),
+        (false, true) => file.to_owned(),
+        (false, false) => format!("{file} › {doc}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    /// D4: Show Display Name puts the document's name on the tab.
+    #[test]
+    fn tab_titles_with_and_without_the_display_name() {
+        use super::tab_title;
+        assert_eq!(tab_title("Gear.3dcadcraft", "", false), "Gear.3dcadcraft");
+        assert_eq!(
+            tab_title("Box.3dcadcraft", "Lid", false),
+            "Box.3dcadcraft › Lid"
+        );
+        assert_eq!(tab_title("Box.3dcadcraft", "Lid", true), "Lid");
+        assert_eq!(tab_title("Gear.ccpart", "", true), "Gear");
+    }
+
     use super::*;
     use crate::document::DocumentData;
     use crate::part::PartDocument;

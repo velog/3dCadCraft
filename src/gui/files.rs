@@ -389,6 +389,8 @@ pub(super) struct FileDialog {
     pub pins_changed: bool,
     /// Delete asked about this entry (Recycle Bin, spec 0.21 F7).
     pub confirm_delete: Option<String>,
+    /// The entry whose Properties window is open (spec 0.21 F8).
+    pub props: Option<String>,
 }
 
 /// The preview pane's file, read on a worker thread.
@@ -442,6 +444,7 @@ impl FileDialog {
             pins: Vec::new(),
             pins_changed: false,
             confirm_delete: None,
+            props: None,
         };
         d.refresh();
         d
@@ -1186,6 +1189,21 @@ fn remember_recent(path: &Path) {
     }
 }
 
+/// Where Open / Save As start by Application Options › General (spec 0.21 D7): Last used = the
+/// open file's folder ([`start_dir`]), else the design project's workspace or Documents.
+fn start_dir_for(
+    start: super::layout::DialogStart,
+    current: &str,
+    workspace: Option<PathBuf>,
+) -> PathBuf {
+    use super::layout::DialogStart as S;
+    match start {
+        S::LastUsed => start_dir(current, workspace),
+        S::Workspace => start_dir("", workspace),
+        S::Documents => documents_dir(),
+    }
+}
+
 /// Where dialogs start: the current file's folder, else `fallback` (the active
 /// project's workspace) when it exists, else [`documents_dir`].
 fn start_dir(current: &str, fallback: Option<PathBuf>) -> PathBuf {
@@ -1359,7 +1377,7 @@ impl CadCraftApp {
                 .unwrap_or_else(documents_dir),
             _ => {
                 let ws = self.workspace_dir();
-                start_dir(&self.file_path, ws)
+                start_dir_for(self.doc_opts.dialog_start, &self.file_path, ws)
             }
         };
         let project = self.active_project().clone();
@@ -1620,7 +1638,7 @@ impl CadCraftApp {
                 let mut go_place: Option<Location> = None;
                 let mut unpin: Option<PathBuf> = None;
                 // The Delete question takes Enter / Esc while it is open.
-                let confirming = d.confirm_delete.is_some();
+                let confirming = d.confirm_delete.is_some() || d.props.is_some();
                 let mut path_enter = false;
                 let (step, k_enter, k_back, k_fwd, k_parent, k_esc) = ui.input(|i| {
                     let alt = i.modifiers.alt;
@@ -1915,6 +1933,7 @@ impl CadCraftApp {
                     d.pin(p, false);
                 }
                 delete_confirm(ui.ctx(), &mut d);
+                properties_window(ui.ctx(), &mut d);
                 // Enter / Esc that ended a rename are not the dialog's.
                 let renamed =
                     std::mem::take(&mut d.rename_done) || d.renaming.is_some() || confirming;
@@ -2686,7 +2705,9 @@ fn thumb_grid(
         }
     }
     finish_rename(d, ren, ren_end);
-    row_act(d, act);
+    if let Some(k) = row_act(d, act) {
+        double = Some(k);
+    }
     let (mut enter, mut chosen) = (None, None);
     if let Some(k) = click {
         let e = &d.entries[k];
@@ -2712,6 +2733,8 @@ fn thumb_grid(
 /// What a row's right-click menu asked for.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum RowAct {
+    /// Open: as a double click (a folder is entered, a file chosen).
+    Open(usize),
     Rename(usize),
     NewFolder,
     Reveal(usize),
@@ -2719,12 +2742,25 @@ enum RowAct {
     Pin(usize, bool),
     /// Delete: to the Recycle Bin after a confirmation (spec 0.21 F7).
     Delete(usize),
+    /// Properties: name, folder, type, size, dates (spec 0.21 F8).
+    Properties(usize),
 }
 
-/// A row's right-click menu: Rename, New Folder, Show in Explorer.
+/// A row's right-click menu: Open, Rename, New Folder, Show in Explorer, pins, Delete,
+/// Properties (spec 0.21 F8).
 fn row_menu(r: &egui::Response, d: &FileDialog, k: usize, act: &mut Option<RowAct>) {
     let in_folder = !d.recent && !d.at_drives();
     r.context_menu(|ui| {
+        let open = if d.purpose.saves() { "Select" } else { "Open" };
+        let is_dir = d.entries.get(k).is_some_and(|e| e.is_dir);
+        if ui
+            .button(egui::RichText::new(if is_dir { "Open" } else { open }).strong())
+            .clicked()
+        {
+            *act = Some(RowAct::Open(k));
+            ui.close();
+        }
+        ui.separator();
         if ui
             .add_enabled(in_folder, egui::Button::new("Rename (F2)"))
             .clicked()
@@ -2767,6 +2803,11 @@ fn row_menu(r: &egui::Response, d: &FileDialog, k: usize, act: &mut Option<RowAc
             .clicked()
         {
             *act = Some(RowAct::Delete(k));
+            ui.close();
+        }
+        ui.separator();
+        if !d.at_drives() && ui.button("Properties").clicked() {
+            *act = Some(RowAct::Properties(k));
             ui.close();
         }
     });
@@ -2813,6 +2854,93 @@ fn subfolders(dir: &Path) -> Vec<String> {
     v
 }
 
+/// A row's Properties (spec 0.21 F8): name, folder, type, size and dates; Esc, Enter or Close
+/// closes it. A design file's documents and Properties are in the preview pane beside.
+fn properties_window(ctx: &egui::Context, d: &mut FileDialog) {
+    let Some(name) = d.props.clone() else {
+        return;
+    };
+    let path = if d.recent {
+        PathBuf::from(&name)
+    } else {
+        d.dir.join(&name)
+    };
+    let meta = std::fs::metadata(&path).ok();
+    let is_dir = meta.as_ref().is_some_and(|m| m.is_dir());
+    let kind = if is_dir {
+        "Folder".to_owned()
+    } else {
+        crate::document::FileType::from_path(&path).map_or_else(
+            || {
+                path.extension().and_then(|e| e.to_str()).map_or_else(
+                    || "File".to_owned(),
+                    |e| format!("{} file", e.to_uppercase()),
+                )
+            },
+            |t| format!("3DCadCraft {}", t.name()),
+        )
+    };
+    let mut close = false;
+    egui::Window::new("Properties")
+        .collapsible(false)
+        .resizable(false)
+        .order(egui::Order::Foreground)
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .show(ctx, |ui| {
+            egui::Grid::new("file_props").num_columns(2).show(ui, |ui| {
+                let row = |ui: &mut egui::Ui, k: &str, v: String| {
+                    ui.label(egui::RichText::new(k).weak());
+                    ui.label(v);
+                    ui.end_row();
+                };
+                row(
+                    ui,
+                    "Name",
+                    path.file_name()
+                        .map_or_else(|| name.clone(), |n| n.to_string_lossy().into_owned()),
+                );
+                row(ui, "Type", kind.clone());
+                row(
+                    ui,
+                    "Location",
+                    path.parent()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_default(),
+                );
+                if let Some(m) = &meta {
+                    if !is_dir {
+                        row(ui, "Size", size_text(m.len()));
+                    }
+                    if let Ok(t) = m.created() {
+                        row(ui, "Created", date_text(t));
+                    }
+                    if let Ok(t) = m.modified() {
+                        row(ui, "Modified", date_text(t));
+                    }
+                    row(
+                        ui,
+                        "Attributes",
+                        if m.permissions().readonly() {
+                            "Read-only"
+                        } else {
+                            "—"
+                        }
+                        .to_owned(),
+                    );
+                } else {
+                    row(ui, "", "Not found".to_owned());
+                }
+            });
+            ui.add_space(6.0);
+            if ui.button("Close").clicked() {
+                close = true;
+            }
+        });
+    if close || ctx.input(|i| i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::Enter)) {
+        d.props = None;
+    }
+}
+
 /// The Delete question (spec 0.21 F7): nothing goes before Delete is clicked,
 /// and then only to the Recycle Bin.
 fn delete_confirm(ctx: &egui::Context, d: &mut FileDialog) {
@@ -2849,8 +2977,16 @@ fn delete_confirm(ctx: &egui::Context, d: &mut FileDialog) {
     }
 }
 
-fn row_act(d: &mut FileDialog, act: Option<RowAct>) {
+/// Carries out a row menu's choice; Open gives the row back to be opened as by a double click.
+fn row_act(d: &mut FileDialog, act: Option<RowAct>) -> Option<usize> {
     match act {
+        Some(RowAct::Open(k)) => return Some(k),
+        Some(RowAct::Properties(k)) => {
+            if let Some(e) = d.entries.get(k) {
+                d.selected = Some(e.name.clone());
+                d.props = Some(e.name.clone());
+            }
+        }
         Some(RowAct::Rename(k)) => {
             if let Some(e) = d.entries.get(k) {
                 d.selected = Some(e.name.clone());
@@ -2892,6 +3028,7 @@ fn row_act(d: &mut FileDialog, act: Option<RowAct>) {
         }
         None => {}
     }
+    None
 }
 
 /// Del asks to move the selected entry to the Recycle Bin (spec 0.21 F7),
@@ -3163,7 +3300,9 @@ fn file_list(
     });
     d.view = (out.state.offset.y, out.inner_rect.height());
     finish_rename(d, ren, ren_end);
-    row_act(d, act);
+    if let Some(k) = row_act(d, act) {
+        double = Some(k);
+    }
     let (mut enter, mut chosen) = (None, None);
     if let Some(k) = click {
         let e = &d.entries[k];
@@ -3373,6 +3512,25 @@ mod tests {
         d.go_back();
         assert_eq!(d.location(), Location::Dir(root.clone()));
         assert!(d.places.iter().any(|p| p.to == Location::Recent));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// D7: the dialog starts where Application Options › General says.
+    #[test]
+    fn the_dialog_starts_where_the_option_says() {
+        use super::super::layout::DialogStart as S;
+        let root = std::env::temp_dir().join(format!("cadcraft_start_{}", std::process::id()));
+        let (here, ws) = (root.join("here"), root.join("ws"));
+        std::fs::create_dir_all(&here).unwrap();
+        std::fs::create_dir_all(&ws).unwrap();
+        let file = here.join("a.3dcadcraft").display().to_string();
+        assert_eq!(start_dir_for(S::LastUsed, &file, Some(ws.clone())), here);
+        assert_eq!(start_dir_for(S::LastUsed, "", Some(ws.clone())), ws);
+        assert_eq!(start_dir_for(S::Workspace, &file, Some(ws.clone())), ws);
+        assert_eq!(
+            start_dir_for(S::Documents, &file, Some(ws)),
+            documents_dir()
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

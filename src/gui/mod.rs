@@ -1204,6 +1204,8 @@ struct CadCraftApp {
     cons: constrain::ConstrainUi,
     /// Constraints keep the current distance (else 0); remembered.
     constrain_current_offset: bool,
+    /// Application Options › General › Documents (spec 0.21 D4, D5, D7).
+    doc_opts: layout::DocumentOptions,
     /// The assembly browser's view and filters (an application setting:
     /// kept outside `AsmUi`, which opening a file resets).
     asm_browser: asm_browser::AsmBrowserOpts,
@@ -1486,6 +1488,8 @@ struct CadCraftApp {
     work_draft: Option<work::WorkDraft>,
     /// A feature deletion waiting for confirmation, with what it breaks.
     confirm_delete: Option<(usize, Vec<(String, String)>)>,
+    /// A rename refused because the name is taken: target, the typed name, why (spec 0.21 B4).
+    rename_clash: Option<(browser_edit::RenameTarget, String, String, bool)>,
     /// The options of the Delete Features dialog.
     delete_opts: crate::part::history::DeleteOptions,
     /// The browser row being renamed (F2 / slow double-click).
@@ -1657,6 +1661,7 @@ impl CadCraftApp {
             drw: Default::default(),
             cons: Default::default(),
             constrain_current_offset: false,
+            doc_opts: Default::default(),
             asm_browser: Default::default(),
             sketch_toolbar: true,
             in_place_opts: Default::default(),
@@ -1764,6 +1769,7 @@ impl CadCraftApp {
             body_key_frame: std::cell::RefCell::new((false, None)),
             ref_hover: None,
             confirm_delete: None,
+            rename_clash: None,
             delete_opts: Default::default(),
             rename: None,
             browser_hover: None,
@@ -9450,6 +9456,11 @@ impl eframe::App for CadCraftApp {
     /// While Dynamic Input fields are shown, Tab moves between them: take it
     /// before egui uses it to move its widget focus.
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        // Esc while a menu or drop-down is open closes it, and only it: the open command
+        // (a drawing view's Next / Back / Done menu, a part command's step menu) stays.
+        if keys::escape_closes_popup(egui::Popup::is_any_open(ctx), &mut raw_input.events) {
+            egui::Popup::close_all(ctx);
+        }
         for (key, modifiers) in std::mem::take(&mut self.inject_keys) {
             for pressed in [true, false] {
                 raw_input.events.push(egui::Event::Key {
@@ -9625,6 +9636,7 @@ impl eframe::App for CadCraftApp {
             self.import_report_ui(&ctx);
         }
         self.confirm_delete_window(&ctx);
+        self.rename_clash_window(&ctx);
         drop(early);
         egui::Panel::top("quick_access").show(ui, |ui| {
             let _t = frame_trace::span("quick access");

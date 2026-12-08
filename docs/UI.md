@@ -102,6 +102,7 @@ By default they are **as in Inventor**. Your own keys: **Tools → Customize →
 | **F11** | Full Screen (outside a sketch; kept for the next start) | 🟡 |
 | **Ctrl+0** | Clean Screen: only the view and Quick Access; a second press brings everything back | 🟡 |
 | **Esc** over a floating window | closes it (Parameters, Options, Physical Properties, Styles Editor, the browsers…), the command is not aborted | 🟡 |
+| **Esc** on an open menu or drop-down | closes only the menu (a command's Next / Back / Done / Cancel menu too); the open command stays, a second Esc ends it | ✅ |
 | **Home** | Zoom All | ⬜ |
 | **Align** button (status bar, in a sketch) | turns alignment to points (dashed lines) on/off | ✅ |
 | **Enter** / **Space** (with no command open and no curves selected) | repeats the last command; right click → Repeat (hidden while a command is open) | 🟡 |

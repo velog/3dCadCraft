@@ -767,7 +767,9 @@ impl CadCraftApp {
                     "Click a planar face (a centre where you click; a click on a centre removes it), then straight edges to dimension it; points of a visible sketch; a circular edge or a cylindrical face (concentric)",
                 );
                 let mut allow = option(&ALLOW_CREATE);
-                if ui
+                // Hidden where it cannot apply: the positions are an existing sketch's points.
+                if d.creation_applies()
+                    && ui
                     .checkbox(&mut allow, "Create")
                     .on_hover_text("Allow Center Point Creation: a click on a planar face places a centre; off: existing sketch points only")
                     .changed()
