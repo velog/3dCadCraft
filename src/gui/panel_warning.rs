@@ -6,7 +6,8 @@
 //! The rows are the panel's label cells (`panels::plabel`): every one drawn
 //! registers its text with the section around it (`panels::psection`). The
 //! warning box, drawn last, picks the row whose name the warning mentions
-//! first ([`pick_row`]); the marker shows from the next frame on, as long as
+//! first ([`pick_row`]), else the row whose value was changed last
+//! ([`edited`]); the marker shows from the next frame on, as long as
 //! the warning is drawn.
 
 use eframe::egui::{self, Context, Id};
@@ -143,7 +144,12 @@ pub(super) fn warn(ctx: &Context, text: &str) {
         }
     }
     let labels: Vec<&str> = cands.iter().map(|(r, _)| r.label.as_str()).collect();
-    let target = pick_row(text, &labels).map(|k| {
+    // A warning naming no row concerns the value changed last (a radius too
+    // large: "a round of 40 mm reaches ...").
+    let last: Option<String> = ctx.data(|d| d.get_temp(edited_id()));
+    let pick = pick_row(text, &labels)
+        .or_else(|| last.and_then(|l| labels.iter().position(|x| x.trim() == l.trim())));
+    let target = pick.map(|k| {
         let (r, collapsed) = &cands[k];
         Target {
             frame: now,
@@ -159,6 +165,15 @@ pub(super) fn warn(ctx: &Context, text: &str) {
         }
         None => d.remove::<Target>(target_id()),
     });
+}
+
+fn edited_id() -> Id {
+    Id::new("panel_warning_edited")
+}
+
+/// A panel's value row `label` was just changed by the user.
+pub(super) fn edited(ctx: &Context, label: &str) {
+    ctx.data_mut(|d| d.insert_temp(edited_id(), label.to_owned()));
 }
 
 /// Draws the red marker of a row (or a header) with the warning as its hover text.

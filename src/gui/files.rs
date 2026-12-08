@@ -2250,7 +2250,14 @@ fn preview_pane(ui: &mut egui::Ui, d: &mut FileDialog, w: f32, h: f32) {
             key: want.clone(),
             ..PreviewSlot::default()
         };
-        if let Some((path, _)) = want {
+        let other_kind = want.as_ref().is_some_and(|(p, _)| {
+            !crate::document::filetype::FileType::from_path(p).is_some_and(|t| t.is_model())
+        });
+        if other_kind {
+            // A file of another kind (All files): nothing to read.
+            *crate::diagnostics::lock(&d.preview.result) =
+                Some(Err("No preview for this kind of file".to_owned()));
+        } else if let Some((path, _)) = want {
             let slot = d.preview.result.clone();
             let ctx = ui.ctx().clone();
             let spawned = std::thread::Builder::new()

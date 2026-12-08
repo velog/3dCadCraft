@@ -142,14 +142,14 @@ By default they are **as in Inventor**. Your own keys: **Tools → Customize →
 | **Ctrl+Z / Ctrl+Y** (and Ctrl+Shift+Z) | Undo / Redo | ✅ |
 | **Ctrl+S / Ctrl+Shift+S** | Save / Save As | ✅ |
 | **Ctrl+Shift+N**, **F2** (file dialog) | New Folder; rename the selected file or folder (also on a row's right-click menu) | 🟡 |
-| **Del** (file dialog) | moves the selected file or folder to the Recycle Bin after a confirmation (also the row's menu *Delete*); never a permanent delete. Row menu of a folder: *Pin to Places* (a place of its own, *Unpin from Places* on its menu); *Files of type* narrows the list; the path bar's folder buttons (with a `›` menu of subfolders) take a click, a click beside them types a path (spec 0.21 F7, F9, F10, F12) | 🟡 |
-| **Ctrl+Down** (in a value field) | opens the field's `>` menu (List Parameters, Recently Used, If..., Measure, Show Dimensions) (spec 0.21 P5) | 🟡 |
-| **Ctrl+F** (part browser) | the browser's search field (also in a part); rows whose name or id hold the text stay, a feature also by its sketches; Esc in the field clears it (spec 0.21 B1) | 🟡 |
-| **RTA** | View › Rotate at Angle in a part or an assembly (also the view's right-click menu): Horizontal / Vertical / Normal screen axis, increment, − / + (spec 0.21 V3) | 🟡 |
-| **Alt** (held, dragging a drawing view) | moves only that view: its aligned children stay, its own alignment is left; a drag without Alt aligns it again (spec 0.21 W1) | 🟡 |
-| right button (drawing commands) | Projected / Section / Detail / Auxiliary View, General Dimension, Centerline, Hole and Thread Note, Leader Text, Balloon: **Next**, **Back**, then Done (or Restart) and Cancel; the right click no longer ends them at once (rule 21, spec 0.21 A12) | 🟡 |
-| Tab menu | a document tab's right-click menu: Close, Close Other, Close Tabs to the Right, Close All (each changed file asks to be saved; Cancel stops), Open File Location, Copy Full Path (spec 0.21 D1) | 🟡 |
-| Ribbon button menu | *Add to Quick Access Toolbar* / *Remove from Quick Access Toolbar*: the user's commands follow Rebuild All on the toolbar, kept in `settings.json` (spec 0.21 V6) | 🟡 |
+| **Del** (file dialog) | moves the selected file or folder to the Recycle Bin after a confirmation (also the row's menu *Delete*); never a permanent delete. Row menu of a folder: *Pin to Places* (a place of its own, *Unpin from Places* on its menu); *Files of type* narrows the list; the path bar's folder buttons (with a `›` menu of subfolders) take a click, a click beside them types a path (spec 0.21 F7, F9, F10, F12) | ✅ |
+| **Ctrl+Down** (in a value field) | opens the field's `>` menu (List Parameters, Recently Used, If..., Measure, Show Dimensions) (spec 0.21 P5) | ✅ |
+| **Ctrl+F** (part browser) | the browser's search field (also in a part); rows whose name or id hold the text stay, a feature also by its sketches; Esc in the field clears it (spec 0.21 B1) | ✅ |
+| **RTA** | View › Rotate at Angle in a part or an assembly (also the view's right-click menu): Horizontal / Vertical / Normal screen axis, increment, − / + (spec 0.21 V3) | ✅ |
+| **Alt** (held, dragging a drawing view) | moves only that view: its aligned children stay, its own alignment is left; a drag without Alt aligns it again (spec 0.21 W1) | ✅ |
+| right button (drawing commands) | Projected / Section / Detail / Auxiliary View, General Dimension, Centerline, Hole and Thread Note, Leader Text, Balloon: **Next**, **Back**, then Done (or Restart) and Cancel; the right click no longer ends them at once (rule 21, spec 0.21 A12) | ✅ |
+| Tab menu | a document tab's right-click menu: Close, Close Other, Close Tabs to the Right, Close All (each changed file asks to be saved; Cancel stops), Open File Location, Copy Full Path (spec 0.21 D1) | ✅ |
+| Ribbon button menu | *Add to Quick Access Toolbar* / *Remove from Quick Access Toolbar*: the user's commands follow Rebuild All on the toolbar, kept in `settings.json` (spec 0.21 V6) | ✅ |
 | **Ctrl+O / Ctrl+N** | Open / New (empty part; both ask about unsaved changes) | ✅ |
 | **Esc** | ends the current input (command, dialog, Select Other, Edit Feature); clears the selection (→ Previous Selection); in a sketch a second Esc returns to Select | ✅ |
 | **Ctrl** (held, while drawing) | no H/V/∥/⊥ inference, no tangent snap and no point alignment; snapping to points, midpoints and curves (and the constraints from it) **stays** | ✅ |

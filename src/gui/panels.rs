@@ -6491,6 +6491,7 @@ pub(super) fn field_row(
         },
     );
     if let Some(t) = super::valuefield::value_field(ui, &spec) {
+        super::panel_warning::edited(ui.ctx(), label);
         fx.commits.push((field, t));
     }
     ui.end_row();
