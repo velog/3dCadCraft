@@ -6003,17 +6003,31 @@ impl CadCraftApp {
         let open = self.open_state();
         // Rule 24: the UCS planes a plane selector's quick choice offers.
         if open.command_open() || matches!(self.mode, Mode::PickPlane(_)) {
-            let mut ucs: Vec<(String, String)> = self
-                .part()
-                .work
-                .planes
-                .keys()
-                .filter_map(|id| {
-                    let (owner, which) = id.rsplit_once(':')?;
-                    matches!(which, "XY" | "XZ" | "YZ")
-                        .then(|| (id.clone(), format!("{owner} {which} Plane")))
-                })
-                .collect();
+            let list = |p: &crate::part::PartDocument| -> Vec<(String, String)> {
+                p.work
+                    .planes
+                    .keys()
+                    .filter_map(|id| {
+                        let (owner, which) = id.rsplit_once(':')?;
+                        matches!(which, "XY" | "XZ" | "YZ")
+                            .then(|| (id.clone(), format!("{owner} {which} Plane")))
+                    })
+                    .collect()
+            };
+            // In an assembly its UCS live in the Assembly Features tools part (offered to
+            // Constrain, which turns them into references of that part's occurrence).
+            let tools = self
+                .assembly()
+                .filter(|_| self.cons.draft.is_some())
+                .and_then(|a| {
+                    let f = a.features.as_ref()?;
+                    Some(a.find(f.occurrence)?.component)
+                });
+            let mut ucs = match tools {
+                Some(t) => self.with_part(t, list).unwrap_or_default(),
+                None if self.assembly().is_some() => Vec::new(),
+                None => list(self.part()),
+            };
             ucs.sort();
             command_ui::set_quick_ucs_planes(ctx, ucs);
         }

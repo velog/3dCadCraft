@@ -172,7 +172,37 @@ impl CadCraftApp {
         local: &motion_link::Local,
     ) -> Option<Real> {
         let mesh = |o: &crate::document::Occurrence| self.asm_occ_mesh(o);
-        motion_link::transitional_value(a, local, &mesh, l)
+        let faces = |g: &relation::GeomRef, names: &[String]| self.link_faces_mesh(a, g, names);
+        motion_link::transitional_value(a, local, &mesh, &faces, l)
+    }
+
+    /// The triangles of faces `names` of the part `g` lies on, in its first-level
+    /// occurrence's coordinates (a Transitional link's follower face and cam chain): the
+    /// part's cached picking mesh cut down to them.
+    pub(super) fn link_faces_mesh(
+        &self,
+        a: &crate::document::AssemblyDocument,
+        g: &relation::GeomRef,
+        names: &[String],
+    ) -> Option<std::sync::Arc<crate::assembly::PickMesh>> {
+        let linked = self.linked();
+        let n = crate::assembly::tree::nested(&self.project, &linked, a, g.occurrence(), g.sub())
+            .ok()?;
+        let full = self.asm_mesh(n.component)?;
+        let ids: std::collections::HashSet<crate::kernel::FaceId> =
+            self.with_part(n.component, |p| {
+                p.body
+                    .faces()
+                    .filter(|(_, f)| f.name.as_ref().is_some_and(|x| names.contains(x)))
+                    .map(|(id, _)| id)
+                    .collect()
+            })?;
+        let m = full.only(|f| ids.contains(&f));
+        Some(std::sync::Arc::new(if g.sub().is_empty() {
+            m
+        } else {
+            crate::assembly::PickMesh::merged([(&m, n.at)])
+        }))
     }
 
     /// Places of the occurrences now.

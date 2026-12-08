@@ -143,6 +143,99 @@ impl ConstrainDraft {
         }
     }
 
+    /// What selection `slot` (0, 1, the Symmetry plane 2) takes: a plane input (rule 24)
+    /// takes work / origin planes (`PickKind::Plane`) — Mate, Flush, Angle, Tangent,
+    /// Symmetry, the joints' origins and Assemble's target; Insert takes circular edges, the
+    /// Motion and Transitional tabs round faces, edges and faces of components, Assemble's
+    /// first selection the component that moves. Constraint Set picks UCS (work planes of
+    /// components in the browser), so its kinds keep `Plane` though it offers no plane.
+    fn slot_kinds(&self, slot: usize) -> &'static [crate::command::flow::PickKind] {
+        use crate::command::flow::PickKind as K;
+        const ALL: &[K] = &[K::Face, K::Edge, K::Point, K::Axis, K::Plane];
+        const GEOM: &[K] = &[K::Face, K::Edge, K::Point, K::Axis];
+        const ROUND: &[K] = &[K::Face, K::Edge, K::Axis];
+        const FACE: &[K] = &[K::Face];
+        const PLANE: &[K] = &[K::Face, K::Plane];
+        if self.assemble {
+            return if slot == 0 { GEOM } else { ALL };
+        }
+        if self.kind.is_joint() {
+            return ALL;
+        }
+        match self.tab {
+            ConsTab::Motion => ROUND,
+            ConsTab::Transitional => FACE,
+            ConsTab::Set => ALL,
+            ConsTab::Assembly if slot == 2 => PLANE,
+            ConsTab::Assembly if self.kind == ConstraintKind::Insert => GEOM,
+            ConsTab::Assembly => ALL,
+        }
+    }
+
+    /// Whether selection `slot` offers XY / XZ / YZ (and the assembly's UCS planes) at once
+    /// (rule 24): every plane input but Constraint Set's UCS.
+    fn offers_planes(&self, slot: usize) -> bool {
+        (self.tab != ConsTab::Set || self.assemble || self.kind.is_joint())
+            && self
+                .slot_kinds(slot)
+                .contains(&crate::command::flow::PickKind::Plane)
+    }
+
+    /// A plane from selection `slot`'s quick choice (rule 24): an origin plane is the
+    /// assembly's own (`GeomRef::Origin` of occurrence `ASSEMBLY`), a UCS plane a work plane
+    /// of the assembly's tools part (occurrence `tools`). It fills the slot and the next
+    /// selection becomes active. Refused (false) when the other selection is the assembly's
+    /// origin too (nothing would move).
+    fn quick_plane(
+        &mut self,
+        slot: usize,
+        plane: &crate::part::PlaneRef,
+        tools: Option<u32>,
+    ) -> Result<(), String> {
+        use crate::assembly::relation::{ASSEMBLY, OriginItem};
+        use crate::part::{OriginPlane, PlaneRef};
+        let g = match plane {
+            PlaneRef::Origin(p) => GeomRef::Origin {
+                occurrence: ASSEMBLY,
+                sub: Vec::new(),
+                item: match p {
+                    OriginPlane::XY => OriginItem::XyPlane,
+                    OriginPlane::XZ => OriginItem::XzPlane,
+                    OriginPlane::YZ => OriginItem::YzPlane,
+                },
+            },
+            PlaneRef::Work(id) => GeomRef::Work {
+                occurrence: tools.ok_or("the assembly has no UCS")?,
+                sub: Vec::new(),
+                id: id.clone(),
+            },
+            _ => return Err("not a standard plane".into()),
+        };
+        if !self.offers_planes(slot) {
+            return Err("this selection takes no plane".into());
+        }
+        let other = match slot {
+            0 => self.b.as_ref(),
+            1 => self.a.as_ref(),
+            _ => None,
+        };
+        if other.is_some_and(|o| o.occurrence() == g.occurrence()) {
+            return Err("pick the other selection on a component".into());
+        }
+        match slot {
+            0 => self.a = Some(g),
+            1 => self.b = Some(g),
+            _ => self.plane = Some(g),
+        }
+        let last = if self.kind == ConstraintKind::Symmetry && !self.assemble {
+            2
+        } else {
+            1
+        };
+        self.active = (slot + 1).min(last);
+        Ok(())
+    }
+
     fn joint() -> Self {
         Self {
             kind: ConstraintKind::Rotational,
@@ -1793,13 +1886,17 @@ impl CadCraftApp {
     /// The status-bar prompt while Constrain is open.
     /// The selections of the open Constrain / Joint as inputs (`steps`).
     pub(super) fn constrain_flow(&self) -> Option<crate::command::flow::Flow> {
-        use crate::command::flow::{Flow, PickKind as K, Selector};
+        use crate::command::flow::{Flow, Selector};
         let d = self.cons.draft.as_ref()?;
         let one = |key, label, count: bool, color| Selector {
             key,
             label,
             prompt: label,
-            accepts: &[K::Face, K::Edge, K::Point, K::Axis, K::Plane],
+            accepts: d.slot_kinds(match key {
+                "a" => 0,
+                "b" => 1,
+                _ => 2,
+            }),
             single: true,
             required: true,
             count: usize::from(count),
@@ -2052,7 +2149,7 @@ impl CadCraftApp {
     }
 
     /// Selection rows 1 and 2 of the panel.
-    fn selection_rows(&self, ui: &mut egui::Ui, d: &mut ConstrainDraft, what: &str) {
+    fn selection_rows(&mut self, ui: &mut egui::Ui, d: &mut ConstrainDraft, what: &str) {
         for (k, (label, g)) in [("1", d.a.clone()), ("2", d.b.clone())]
             .into_iter()
             .enumerate()
@@ -2061,12 +2158,48 @@ impl CadCraftApp {
                 Some(g) => format!("{label}  {}", self.geom_label(g)),
                 None => format!("{label}  (pick the {what})"),
             };
+            self.cons_row(
+                ui,
+                d,
+                k,
+                text,
+                "Click, then pick in the view or the browser",
+            );
+        }
+    }
+
+    /// One selection row: click to make it active; a plane input (rule 24) has the quick
+    /// choice of the assembly's XY / XZ / YZ (and UCS) planes beside it.
+    pub(super) fn cons_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        d: &mut ConstrainDraft,
+        k: usize,
+        text: String,
+        hover: &str,
+    ) {
+        let mut chosen = None;
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .selectable_label(d.active == k, text)
-                .on_hover_text("Click, then pick in the view or the browser")
+                .on_hover_text(hover)
                 .clicked()
             {
                 d.active = k;
+            }
+            if d.offers_planes(k)
+                && let Some(p) = super::command_ui::quick_planes(ui)
+            {
+                chosen = Some(p);
+            }
+        });
+        if let Some(p) = chosen {
+            let tools = self
+                .assembly()
+                .and_then(|a| a.features.as_ref().map(|f| f.occurrence));
+            match d.quick_plane(k, &p, tools) {
+                Ok(()) => self.scene_dirty = true,
+                Err(e) => self.file_status = Some(Err(format!("{}: {e}", d.command()))),
             }
         }
     }
@@ -2085,18 +2218,12 @@ impl CadCraftApp {
     /// Assemble's part of the panel: only the types what was picked allows.
     fn assemble_fields(&mut self, ui: &mut egui::Ui, d: &mut ConstrainDraft) {
         ui.label("Selections");
-        for (k, label, g) in [(0, "Component", &d.a), (1, "Target", &d.b)] {
-            let text = match g {
+        for (k, label, g) in [(0, "Component", d.a.clone()), (1, "Target", d.b.clone())] {
+            let text = match &g {
                 Some(g) => format!("{label}  {}", self.geom_label(g)),
                 None => format!("{label}  (pick)"),
             };
-            if ui
-                .selectable_label(d.active == k, text)
-                .on_hover_text("Click, then pick in the view")
-                .clicked()
-            {
-                d.active = k;
-            }
+            self.cons_row(ui, d, k, text, "Click, then pick in the view");
         }
         ui.add_space(4.0);
         ui.label("Type");
@@ -2195,13 +2322,13 @@ impl CadCraftApp {
                 Some(g) => format!("{label}  {}", self.geom_label(g)),
                 None => format!("{label}  (pick)"),
             };
-            if ui
-                .selectable_label(d.active == k, text)
-                .on_hover_text("Click, then pick in the view (planes also in the browser)")
-                .clicked()
-            {
-                d.active = k;
-            }
+            self.cons_row(
+                ui,
+                d,
+                k,
+                text,
+                "Click, then pick in the view (planes also in the browser, or XY / XZ / YZ here)",
+            );
         }
         ui.add_space(4.0);
         // A Mate of axes (holes, shafts): what is left is a turn, so its value

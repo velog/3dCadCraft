@@ -186,6 +186,41 @@ pub struct PickMesh {
 impl PickMesh {
     /// The visible bodies' faces of `part`.
     pub fn of(part: &PartDocument) -> Self {
+        Self::of_where(part, |_| true)
+    }
+
+    /// The visible bodies' faces of `part` named in `names` (a Transitional link's cam
+    /// chain, the follower's face): the triangles a contact is looked for on.
+    pub fn of_faces(part: &PartDocument, names: &[String]) -> Self {
+        Self::of_where(part, |f| {
+            part.body
+                .face(f)
+                .and_then(|x| x.name.as_ref())
+                .is_some_and(|n| names.contains(n))
+        })
+    }
+
+    /// The triangles of the faces `keep` takes (a cached mesh cut down to some faces).
+    pub fn only(&self, keep: impl Fn(FaceId) -> bool) -> Self {
+        let tris: Vec<(FaceId, [Point3; 3])> = self
+            .tris
+            .iter()
+            .filter(|(f, _)| keep(*f))
+            .cloned()
+            .collect();
+        let mut bbox: Option<(Point3, Point3)> = None;
+        for q in tris.iter().flat_map(|(_, t)| t) {
+            bbox = Some(bbox.map_or((*q, *q), |(lo, hi)| (lo.inf(q), hi.sup(q))));
+        }
+        Self {
+            tris,
+            bbox,
+            ray_grid: Default::default(),
+            largest: Default::default(),
+        }
+    }
+
+    fn of_where(part: &PartDocument, keep: impl Fn(FaceId) -> bool) -> Self {
         let body = &part.body;
         let opts = TessellationOptions::default();
         let mut tris = Vec::new();
@@ -198,6 +233,9 @@ impl PickMesh {
                 continue;
             };
             for (fid, range) in &m.face_triangles {
+                if !keep(*fid) {
+                    continue;
+                }
                 for t in &m.faces.triangles[range.clone()] {
                     let p = t.map(|i| m.faces.positions[i as usize]);
                     for q in &p {

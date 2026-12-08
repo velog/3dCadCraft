@@ -16,7 +16,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::motion::{self, LinkKind, MotionLink};
-use super::relation::{self, ASSEMBLY, Constraint, ConstraintKind, Geom, GeomRef};
+use super::relation::{self, ASSEMBLY, Constraint, ConstraintKind, Geom, GeomRef, OriginItem};
 use std::sync::Arc;
 
 use super::PickMesh;
@@ -38,6 +38,56 @@ pub struct LinkSpec {
     /// Reverse: the second turns (or slides) the other way.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reverse: bool,
+    /// Transitional: the cam's face chain by persistent name — the second selection's face
+    /// and the faces joined to it tangentially, which the follower slides over (filled by
+    /// [`make_transitional`]; empty for a link saved before it: the whole cam component).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chain: Vec<String>,
+}
+
+impl LinkSpec {
+    /// The picks of a Motion link (no chain).
+    pub fn new(a: GeomRef, b: GeomRef, ratio: Real, reverse: bool) -> Self {
+        Self {
+            a,
+            b,
+            ratio,
+            reverse,
+            chain: Vec::new(),
+        }
+    }
+}
+
+/// A Transitional cam's face chain in `part`: the face named `first` and every face reached
+/// from it across edges where two faces meet tangentially (Inventor's transitional faces: a
+/// cam's round, its flanks and the rounds between them), by persistent name, `first` first.
+pub fn cam_chain(part: &crate::part::PartDocument, first: &str) -> Vec<String> {
+    let body = &part.body;
+    let mut out = vec![first.to_owned()];
+    for (fid, f) in body.faces() {
+        if f.name.as_deref() != Some(first) {
+            continue;
+        }
+        for g in crate::part::select::tangent_faces(body, fid) {
+            if let Some(n) = body.face(g).and_then(|x| x.name.clone())
+                && !out.contains(&n)
+            {
+                out.push(n);
+            }
+        }
+    }
+    out
+}
+
+/// A planar face of a component (`recognize::planar_faces`): what a sliding side is tied to.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlanarFace {
+    /// The first-level occurrence it lies on.
+    pub occurrence: u32,
+    /// The face.
+    pub face: GeomRef,
+    /// Its area, mm².
+    pub area: Real,
 }
 
 /// Round faces a component turning about an axis could turn in (`recognize::coaxial_faces`):
@@ -200,6 +250,7 @@ pub fn transitional_value(
     a: &AssemblyDocument,
     local: &Local,
     mesh: &dyn Fn(&Occurrence) -> Option<Arc<PickMesh>>,
+    faces: &FacesMesh,
     l: &MotionLink,
 ) -> Option<Real> {
     let c = a.constraint(l.driven)?;
@@ -223,7 +274,28 @@ pub fn transitional_value(
     .moved(&place(a, &c.a)?)
     .direction()
     .try_normalize(1e-9)?;
-    let (mf, mc) = (mesh(f)?, mesh(cam)?);
+    // Only the follower's picked face and the cam's chain touch (a link without picks, or
+    // saved before the chain: the whole components).
+    let spec = l.spec.as_ref();
+    let (mf, mc) = match spec {
+        Some(s) if !s.chain.is_empty() && s.b.occurrence() == cam.id => {
+            // A face lost from the part (nothing of it found): the whole component.
+            let found = |m: Arc<PickMesh>| m.bbox.is_some().then_some(m);
+            let own = match (&s.a, s.a.occurrence() == follower) {
+                (GeomRef::Face { name, .. }, true) => {
+                    faces(&s.a, std::slice::from_ref(name)).and_then(found)
+                }
+                _ => None,
+            };
+            (
+                own.or_else(|| mesh(f))?,
+                faces(&s.b, &s.chain)
+                    .and_then(found)
+                    .or_else(|| mesh(cam))?,
+            )
+        }
+        _ => (mesh(f)?, mesh(cam)?),
+    };
     let middle = |m: &PickMesh, t: &Transform3| -> Option<Point3> {
         let (lo, hi) = m.bbox?;
         Some(t * Point3::from((lo.coords + hi.coords) / 2.0))
@@ -234,6 +306,10 @@ pub fn transitional_value(
     let now = value(a, local, c)?;
     Some(now + sign * travel * d.dot(&axis))
 }
+
+/// The triangles of some faces (by persistent name) of the part a reference lies on, in its
+/// first-level occurrence's coordinates (a part inside a subassembly moved by its place).
+pub type FacesMesh<'a> = dyn Fn(&GeomRef, &[String]) -> Option<Arc<PickMesh>> + 'a;
 
 /// A picked side's axis in assembly coordinates: a point, the direction and the radius of a
 /// round face or edge.
@@ -347,6 +423,115 @@ pub fn slide_relation(
         })
 }
 
+/// Ties a sliding component `occ` so that a relationship measures its slide along `d`
+/// (Rotation–Translation's rack): its largest planar face square to `d` gets a Flush (or a
+/// Mate, when the normals face each other) with the nearest parallel plane of a grounded
+/// component, else with the assembly's origin plane, at the offset it stands at. When no
+/// relationship holds the component at all, its two largest side faces along `d` (not
+/// parallel to each other) are tied the same way, so that only the slide is left. Nothing
+/// moves. Returns what was added (for the status line).
+pub fn hold_slide(
+    asm: &mut AssemblyDocument,
+    local: &Local,
+    planes: &[PlanarFace],
+    occ: u32,
+    d: &Vector3,
+) -> Result<Vec<String>, String> {
+    let par = 1.0 - 1e-6;
+    let plane = |asm: &AssemblyDocument, r: &GeomRef| match world(asm, local, r) {
+        Some(Geom::Plane { p, n }) => n.try_normalize(1e-12).map(|n| (p, n)),
+        _ => None,
+    };
+    // The component's own planar faces, the largest first.
+    let mut own: Vec<(&PlanarFace, Point3, Vector3)> = planes
+        .iter()
+        .filter(|f| f.occurrence == occ)
+        .filter_map(|f| plane(asm, &f.face).map(|(p, n)| (f, p, n)))
+        .collect();
+    own.sort_by(|x, y| y.0.area.total_cmp(&x.0.area));
+    // What it can be tied to: grounded components' planes, then the assembly's origin.
+    let origin = [
+        OriginItem::XyPlane,
+        OriginItem::XzPlane,
+        OriginItem::YzPlane,
+    ]
+    .map(|item| GeomRef::Origin {
+        occurrence: ASSEMBLY,
+        sub: Vec::new(),
+        item,
+    });
+    let held: Vec<GeomRef> = planes
+        .iter()
+        .filter(|f| f.occurrence != occ && asm.find(f.occurrence).is_some_and(|o| o.grounded))
+        .map(|f| f.face.clone())
+        .collect();
+    let free = !asm.constraints.iter().any(|c| !c.suppressed && c.uses(occ));
+    let mut added = Vec::new();
+    let mut tie =
+        |asm: &mut AssemblyDocument, face: &GeomRef, p: Point3, n: Vector3, what: &str| -> bool {
+            let best = |list: &[GeomRef]| {
+                list.iter()
+                    .filter_map(|h| {
+                        let (q, m) = plane(asm, h)?;
+                        (m.dot(&n).abs() > par).then(|| (h.clone(), m, m.dot(&(p - q)).abs()))
+                    })
+                    .min_by(|x, y| x.2.total_cmp(&y.2))
+            };
+            let Some((h, m, _)) = best(&held).or_else(|| best(&origin)) else {
+                return false;
+            };
+            let kind = if m.dot(&n) < 0.0 {
+                ConstraintKind::Mate
+            } else {
+                ConstraintKind::Flush
+            };
+            let mut c = Constraint::new(kind, h.clone(), face.clone());
+            let Some(v) = value(asm, local, &c) else {
+                return false;
+            };
+            c.value = v;
+            let id = asm.add_constraint(c);
+            let name = asm
+                .constraint(id)
+                .map(|c| c.name.clone())
+                .unwrap_or_default();
+            let to = match h.occurrence() {
+                ASSEMBLY => "the assembly's origin".to_owned(),
+                o => occ_name(asm, o),
+            };
+            added.push(format!("{name}: {} {what} {to}", occ_name(asm, occ)));
+            true
+        };
+    let ends: Vec<_> = own
+        .iter()
+        .filter(|(_, _, n)| n.dot(d).abs() > par)
+        .collect();
+    if !ends
+        .iter()
+        .any(|(f, p, n)| tie(asm, &f.face, *p, *n, "slides from"))
+    {
+        return Err(format!(
+            "nothing measures {}'s slide along that edge: it has no planar face square to the edge with a parallel plane to measure from; add a Slider joint first",
+            occ_name(asm, occ)
+        ));
+    }
+    if free {
+        let mut first: Option<Vector3> = None;
+        for (f, p, n) in own.iter().filter(|(_, _, n)| n.dot(d).abs() < 1e-6) {
+            if first.is_some_and(|m| m.dot(n).abs() > par) {
+                continue;
+            }
+            if tie(asm, &f.face, *p, *n, "slides on") {
+                if first.is_some() {
+                    break;
+                }
+                first = Some(*n);
+            }
+        }
+    }
+    Ok(added)
+}
+
 /// What [`make_motion`] did, for the status line and the log.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Made {
@@ -363,20 +548,26 @@ fn occ_name(asm: &AssemblyDocument, id: u32) -> String {
 
 /// Adds a Motion link (Rotation or Rotation–Translation) from the Constrain dialog's picks,
 /// with every relationship it needs: a turning side that nothing holds about its axis gets
-/// an axis Mate with the round face it turns in (`partner` lists those, grounded first). The
-/// driven side keeps where it stands. `edit`: the link to replace (its id stays). Fails, with
-/// the assembly as it was, when a side cannot be measured.
+/// an axis Mate with the round face it turns in (`partner` lists those, grounded first); a
+/// sliding side (the rack) whose slide nothing measures gets a Mate / Flush of its end face
+/// with a parallel plane of a grounded component (else of the assembly's origin), and when
+/// nothing at all holds it, two more of its side faces, so that it slides on its line
+/// ([`hold_slide`]; `planes` lists the components' planar faces). The driven side keeps where
+/// it stands. `edit`: the link to replace (its id stays). Fails, with the assembly as it
+/// was, when a side cannot be measured.
+#[allow(clippy::too_many_arguments)]
 pub fn make_motion(
     asm: &mut AssemblyDocument,
     local: &Local,
     partner: &Partner,
+    planes: &[PlanarFace],
     kind: LinkKind,
     spec: &LinkSpec,
     edit: Option<u32>,
     tol: Real,
 ) -> Result<Made, String> {
     let mut work = asm.clone();
-    let made = make_in(&mut work, local, partner, kind, spec, edit, tol)?;
+    let made = make_in(&mut work, local, partner, planes, kind, spec, edit, tol)?;
     *asm = work;
     Ok(made)
 }
@@ -386,6 +577,7 @@ fn make_in(
     asm: &mut AssemblyDocument,
     local: &Local,
     partner: &Partner,
+    planes: &[PlanarFace],
     kind: LinkKind,
     spec: &LinkSpec,
     edit: Option<u32>,
@@ -469,12 +661,14 @@ fn make_in(
                     occ_name(asm, ob)
                 ));
             }
-            let (driven, sb) = slide_relation(asm, local, ob, &d).ok_or_else(|| {
-                format!(
-                    "nothing measures {}'s slide along that edge: add a Slider joint first",
-                    occ_name(asm, ob)
-                )
-            })?;
+            let (driven, sb) = match slide_relation(asm, local, ob, &d) {
+                Some(x) => x,
+                None => {
+                    made.added.extend(hold_slide(asm, local, planes, ob, &d)?);
+                    slide_relation(asm, local, ob, &d)
+                        .ok_or("the added relationships do not measure the slide")?
+                }
+            };
             (driven, sa * sb * sign * spec.ratio / std::f64::consts::TAU)
         }
         _ => return Err("not a Motion link".into()),
@@ -509,12 +703,15 @@ fn make_in(
     Ok(made)
 }
 
-/// Adds a Transitional link from the Constrain dialog's picks: the first selection's
-/// component (the follower) keeps touching the second's (the cam) along the relationship
-/// that measures its slide towards it.
+/// Adds a Transitional link from the Constrain dialog's picks: the first selection's face
+/// (on the follower) keeps touching the cam's face chain — the second selection's face and
+/// the faces tangent to it, `chain` (usually [`cam_chain`] of the cam's part) — along the
+/// relationship that measures the follower's slide towards it. The chain is stored by
+/// persistent name in the link's spec.
 pub fn make_transitional(
     asm: &mut AssemblyDocument,
     local: &Local,
+    chain: &dyn Fn(&GeomRef) -> Vec<String>,
     spec: &LinkSpec,
     edit: Option<u32>,
 ) -> Result<Made, String> {
@@ -529,6 +726,14 @@ pub fn make_transitional(
             "{} is grounded: it cannot follow",
             occ_name(asm, follower)
         ));
+    }
+    let GeomRef::Face { name: first, .. } = &spec.b else {
+        return Err("pick the first face of the cam's chain".into());
+    };
+    let mut spec = spec.clone();
+    spec.chain = chain(&spec.b);
+    if spec.chain.is_empty() {
+        spec.chain = vec![first.clone()];
     }
     // The follower's slide: a Slider / Cylindrical joint or a Mate / Flush of planes.
     let driven = asm
@@ -559,7 +764,7 @@ pub fn make_transitional(
         cam: Some(cam),
         suppressed: false,
         last: None,
-        spec: Some(spec.clone()),
+        spec: Some(spec),
     };
     match asm.motion.links.iter_mut().find(|l| Some(l.id) == edit) {
         Some(old) => *old = link,
