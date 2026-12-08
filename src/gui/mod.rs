@@ -6716,6 +6716,16 @@ impl CadCraftApp {
             },
             _ => None,
         };
+        if self.blend_draft.as_ref().is_some_and(|d| {
+            d.hover.as_ref().map(|h| h.0) != blend_hover
+                || d.hover.as_ref().is_some_and(|h| h.1 != d.chain)
+        }) {
+            // Taken out for the call: no copy of the body.
+            if let Some(mut d) = self.blend_draft.take() {
+                d.set_hover(&self.part().body, blend_hover);
+                self.blend_draft = Some(d);
+            }
+        }
         if self.blend_draft.is_some()
             && response.clicked_by(PointerButton::Primary)
             && let Some(e) = blend_hover
