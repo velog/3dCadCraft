@@ -5243,7 +5243,12 @@ fn old_files_still_open() {
         };
         match expected.get(&key) {
             Some(want) => {
-                let ok = (got.volume - want.volume).abs() <= 1e-6 * want.volume.abs().max(1.0)
+                // The volume is the display mesh's. An exact part's mesh is the kernel's, so a kernel
+                // update may mesh a round or a coil differently with the same geometry (solidcore
+                // 7307102: a variable fillet and a coil moved by 8.5e-6 / 7.6e-6 while `measure_full`
+                // agreed to every digit): allow the mesh's sag there, keep faceted parts exact.
+                let tol = if want.exact { 5e-5 } else { 1e-6 };
+                let ok = (got.volume - want.volume).abs() <= tol * want.volume.abs().max(1.0)
                     && got.faces == want.faces
                     && got.features == want.features
                     && got.sketches == want.sketches

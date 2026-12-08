@@ -11,8 +11,8 @@ use super::compat::sg;
 use super::{ExactSolid, p3, v3, w3};
 use crate::diagnostics::crash::guard;
 use crate::kernel::{Point3, Real, Vector3};
-use solidcraft_kernel_services::brep::eval::SurfaceEval;
 use sg::tess::uv::Starts;
+use solidcraft_kernel_services::brep::eval::SurfaceEval;
 
 /// Where a point lay: the point, the reach it was searched within, and its parameters on each
 /// face (by index) it lies on.

@@ -524,6 +524,7 @@ checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
 [[package]]
 name = "cad-geom"
 version = "0.1.0"
+source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
 dependencies = [
  "cad-nurbs",
  "cad-values",
@@ -533,6 +534,7 @@ dependencies = [
 [[package]]
 name = "cad-mesh"
 version = "0.1.0"
+source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
 dependencies = [
  "cad-values",
  "serde",
@@ -541,6 +543,7 @@ dependencies = [
 [[package]]
 name = "cad-nurbs"
 version = "0.1.0"
+source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
 dependencies = [
  "solidcore-numerics",
 ]
@@ -548,6 +551,7 @@ dependencies = [
 [[package]]
 name = "cad-refusals"
 version = "0.1.0"
+source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
 dependencies = [
  "thiserror 2.0.21",
 ]
@@ -555,6 +559,7 @@ dependencies = [
 [[package]]
 name = "cad-values"
 version = "0.1.0"
+source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
 dependencies = [
  "serde",
 ]
@@ -1602,7 +1607,7 @@ dependencies = [
  "js-sys",
  "log",
  "wasm-bindgen",
- "windows-core 0.62.2",
+ "windows-core 0.61.2",
 ]
 
 [[package]]
@@ -3335,6 +3340,7 @@ dependencies = [
 [[package]]
 name = "solidcore"
 version = "1.0.1"
+source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
 dependencies = [
  "solidcore-blend",
  "solidcore-deform",
@@ -3347,6 +3353,7 @@ dependencies = [
 [[package]]
 name = "solidcore-blend"
 version = "1.0.1"
+source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
 dependencies = [
  "solidcore-kernel",
  "solidcore-sweep",
@@ -3355,6 +3362,7 @@ dependencies = [
 [[package]]
 name = "solidcore-convert"
 version = "0.1.0"
+source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
 dependencies = [
  "solidcore",
  "solidcore-record",
@@ -3363,6 +3371,7 @@ dependencies = [
 [[package]]
 name = "solidcore-deform"
 version = "1.0.1"
+source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
 dependencies = [
  "solidcore-kernel",
 ]
@@ -3370,10 +3379,12 @@ dependencies = [
 [[package]]
 name = "solidcore-failure"
 version = "0.1.0"
+source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
 
 [[package]]
 name = "solidcore-kernel"
 version = "1.0.1"
+source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
 dependencies = [
  "cad-geom",
  "cad-nurbs",
@@ -3387,10 +3398,12 @@ dependencies = [
 [[package]]
 name = "solidcore-numerics"
 version = "0.1.0"
+source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
 
 [[package]]
 name = "solidcore-offset"
 version = "1.0.1"
+source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
 dependencies = [
  "solidcore-blend",
  "solidcore-kernel",
@@ -3400,6 +3413,7 @@ dependencies = [
 [[package]]
 name = "solidcore-ops"
 version = "0.1.0"
+source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
 dependencies = [
  "cad-geom",
  "cad-nurbs",
@@ -3413,6 +3427,7 @@ dependencies = [
 [[package]]
 name = "solidcore-record"
 version = "0.1.0"
+source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
 dependencies = [
  "cad-values",
  "serde",
@@ -3423,6 +3438,7 @@ dependencies = [
 [[package]]
 name = "solidcore-step"
 version = "0.1.0"
+source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
 dependencies = [
  "solidcore",
  "solidcore-convert",
@@ -3433,6 +3449,7 @@ dependencies = [
 [[package]]
 name = "solidcore-sweep"
 version = "1.0.1"
+source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
 dependencies = [
  "solidcore-kernel",
 ]
@@ -3440,6 +3457,7 @@ dependencies = [
 [[package]]
 name = "solidcore-tess"
 version = "0.1.0"
+source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
 dependencies = [
  "cad-mesh",
  "rayon",
