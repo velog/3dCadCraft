@@ -3158,6 +3158,36 @@ Adaptive: {ADAPTIVE_SKETCH_TIP}"
                             d.set = d.def.sets.len();
                         }
                         ui.end_row();
+                        use crate::part::FilletContinuity;
+                        plabel(ui, "Continuity");
+                        egui::ComboBox::from_id_salt("blend_continuity")
+                            .selected_text(match d.def.continuity {
+                                FilletContinuity::Tangent => "Tangent (G1)",
+                                FilletContinuity::Smooth => "Smooth (G2)",
+                            })
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    &mut d.def.continuity,
+                                    FilletContinuity::Tangent,
+                                    "Tangent (G1)",
+                                )
+                                .on_hover_text("A circular section, tangent to both faces");
+                                ui.selectable_value(
+                                    &mut d.def.continuity,
+                                    FilletContinuity::Smooth,
+                                    "Smooth (G2)",
+                                )
+                                .on_hover_text(
+                                    "Curvature-continuous with both faces: no jump in reflections where the round starts",
+                                );
+                                ui.add_enabled(false, egui::Button::new("Inverted").frame(false))
+                                    .on_disabled_hover_text(
+                                        "Interface only: the logic comes later (spec 2.4, Continuity)",
+                                    );
+                            })
+                            .response
+                            .on_hover_text("For every edge set of this fillet");
+                        ui.end_row();
                     }
                 }
             }
@@ -4623,6 +4653,11 @@ Adaptive: {ADAPTIVE_SKETCH_TIP}"
                 ui.label(match b.fillet_type {
                     crate::part::FilletType::Constant if !b.sets.is_empty() => {
                         format!("Constant, {} sets", b.sets.len() + 1)
+                    }
+                    crate::part::FilletType::Constant
+                        if b.continuity == crate::part::FilletContinuity::Smooth =>
+                    {
+                        "Constant, Smooth (G2)".into()
                     }
                     crate::part::FilletType::Constant => "Constant".into(),
                     crate::part::FilletType::Variable => {

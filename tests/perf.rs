@@ -1259,6 +1259,8 @@ fn speed_budgets() {
     // Part completion (2026-11-10, spec 1.10 / 2.3 / 2.9): also alone in
     // `part_completion_within_budget`.
     part_completion_rows(&mut rows);
+    // Kernel update 5 (2026-12-08): also alone in `kernel_update5_within_budget`.
+    kernel_update5_rows(&mut rows);
 
     // Plastic parts: a grill with ribs, four thread bosses, a rule fillet (no cache hits).
     {
@@ -6120,6 +6122,167 @@ fn slot_rows(rows: &mut Rows<'_>) {
             std::hint::black_box(t.update_derived(&inp));
         }),
     ));
+}
+
+/// What kernel update 5 brought into use (2026-12-08, `docs/SOLIDCRAFT.md` §7): a G2 fillet of
+/// the four vertical edges of a box, and Delete Face with Heal of a turned shaft's ring groove
+/// (curved neighbours) and of a blind hole picked by its wall (the floor goes with it).
+fn kernel_update5_rows(rows: &mut Rows<'_>) {
+    use cadcraft3d::part::body_op::{DeleteFaceOp, DeleteSelect};
+    use cadcraft3d::part::{
+        AxisRef, BodyOp, BodyOpFeature, Extent, FilletContinuity, OriginPlane, RevolveFeature,
+    };
+    use cadcraft3d::sketch::Point2;
+    let opts = SketchOptions::default();
+    // Times `add` on a clone of `p` with its own cache, warmed with `p` first.
+    let timed = |p: &PartDocument, add: &dyn Fn(&mut PartDocument)| {
+        let mut times: Vec<f64> = (0..3)
+            .map(|_| {
+                let mut c = p.clone();
+                c.build_cache = Default::default();
+                c.regenerate().unwrap();
+                let t = Instant::now();
+                add(&mut c);
+                t.elapsed().as_secs_f64() * 1e3
+            })
+            .collect();
+        times.sort_by(f64::total_cmp);
+        times[1]
+    };
+    let heal = |p: &mut PartDocument, keep: &dyn Fn([Real; 3], &str) -> bool| {
+        let faces: Vec<_> = p
+            .body
+            .faces()
+            .filter_map(|(id, _)| cadcraft3d::part::shell::face_ref(&p.body, id, None))
+            .filter(|r| keep(r.hint, &r.face))
+            .collect();
+        let mut d = DeleteFaceOp::new();
+        d.faces = faces;
+        d.select = DeleteSelect::Faces;
+        d.heal = true;
+        p.add_body_op(BodyOpFeature::new(BodyOp::DeleteFace(d)))
+            .unwrap();
+        assert!(p.feature_health.is_empty(), "{:?}", p.feature_health);
+    };
+    // G2 fillet r 4 of the vertical edges of an 80 x 60 x 20 box.
+    let bx = PartDocument::with_box("Box1", [80.0, 60.0, 20.0]).unwrap();
+    let f = |x: &str, y: &str, hint: [Real; 3]| EdgeRef {
+        faces: [format!("Box1:{x}"), format!("Box1:{y}")],
+        hint,
+    };
+    let vertical = vec![
+        f("Front", "Right", [80.0, 0.0, 10.0]),
+        f("Right", "Back", [80.0, 60.0, 10.0]),
+        f("Back", "Left", [0.0, 60.0, 10.0]),
+        f("Left", "Front", [0.0, 0.0, 10.0]),
+    ];
+    rows.push((
+        "fillet Smooth (G2) of 4 edges of a box (add_blend)",
+        1500.0,
+        timed(&bx, &|c| {
+            let mut b = BlendFeature::fillet(vertical.clone(), 4.0);
+            b.continuity = FilletContinuity::Smooth;
+            c.add_blend(b).unwrap();
+            assert!(c.feature_health.is_empty(), "{:?}", c.feature_health);
+        }),
+    ));
+    // A shaft r 10 x 50 with a ring groove to r 8 (z 20..25).
+    let mut shaft = PartDocument::default();
+    let i = shaft
+        .create_sketch(SketchPlacement::on_origin_plane(OriginPlane::XZ), &opts)
+        .unwrap();
+    let sk = &mut shaft.sketches[i].sketch;
+    let pts = [
+        (0.0, 0.0),
+        (10.0, 0.0),
+        (10.0, 20.0),
+        (8.0, 20.0),
+        (8.0, 25.0),
+        (10.0, 25.0),
+        (10.0, 50.0),
+        (0.0, 50.0),
+    ];
+    let ids: Vec<_> = pts
+        .iter()
+        .map(|&(x, y)| sk.add_point(Point2::new(x, y)))
+        .collect();
+    for k in 0..ids.len() {
+        sk.add_line_between(ids[k], ids[(k + 1) % ids.len()])
+            .unwrap();
+    }
+    let reg = sk.regions();
+    let profiles: Vec<ProfileRef> = reg
+        .iter()
+        .map(|g| ProfileRef::of(g, g.interior_point()))
+        .collect();
+    shaft
+        .add_revolve(i, RevolveFeature::new(profiles, AxisRef::Origin(2)))
+        .unwrap();
+    rows.push((
+        "delete face with heal of a turned shaft's ring groove (add_body_op)",
+        1500.0,
+        timed(&shaft, &|c| {
+            heal(c, &|h, _| {
+                h[2] > 20.0 - 1e-6 && h[2] < 25.0 + 1e-6 && h[0].hypot(h[1]) < 10.0 - 1e-3
+            })
+        }),
+    ));
+    // A blind hole r 8, 5 deep, in an 80 x 60 x 20 box, picked by its wall alone.
+    let mut blind = bx.clone();
+    let k = blind
+        .create_sketch(SketchPlacement::on_face("Box1:Top"), &opts)
+        .unwrap();
+    let c = blind.sketches[k]
+        .sketch
+        .plane
+        .project(&Point3::new(30.0, 30.0, 20.0));
+    let sk = &mut blind.sketches[k].sketch;
+    sk.add_circle(c, 8.0).unwrap();
+    let reg = sk.regions();
+    let profiles: Vec<ProfileRef> = reg
+        .iter()
+        .filter(|g| (g.interior_point() - c).norm() < 8.0)
+        .map(|g| ProfileRef::of(g, g.interior_point()))
+        .collect();
+    let mut ex = ExtrudeFeature::new(profiles, 5.0);
+    ex.operation = Operation::Cut;
+    ex.direction = ExtentDirection::Flipped;
+    ex.extent = Extent::Distance;
+    blind.add_extrude(k, ex).unwrap();
+    rows.push((
+        "delete face with heal of a blind hole's wall, floor grown (add_body_op)",
+        800.0,
+        timed(&blind, &|c| {
+            heal(c, &|h, n| {
+                n.starts_with("Extrusion") && h[2] > 15.0 + 1e-3 && h[2] < 20.0 - 1e-3
+            })
+        }),
+    ));
+}
+
+/// What kernel update 5 brought into use, alone (`cargo test --release --test perf kernel_update5`).
+#[test]
+fn kernel_update5_within_budget() {
+    if std::env::var_os("CADCRAFT3D_NO_BUDGETS").is_some() {
+        return;
+    }
+    let mut rows = Rows::default();
+    kernel_update5_rows(&mut rows);
+    let over: Vec<String> = rows
+        .0
+        .iter()
+        .filter(|(_, budget, ms, _)| ms > budget)
+        .map(|(case, budget, ms, _)| format!("{case}: {ms:.0} ms > {budget:.0} ms"))
+        .collect();
+    assert!(
+        over.is_empty(),
+        "over budget:
+{}",
+        over.join(
+            "
+"
+        )
+    );
 }
 
 /// The part completion cases alone (`cargo test --release --test perf part_completion`).

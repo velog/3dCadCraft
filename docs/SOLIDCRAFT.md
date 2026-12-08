@@ -193,3 +193,39 @@ The old faceted kernel stays until stage A passes all tests. Then it is removed.
 7. **Everything is a command** (`CommandSpec`, `Session::execute` with a snapshot, `catch_unwind`, recovery on error) → **control channel** (TCP on 127.0.0.1 with a token, synthetic events in `raw_input_hook`, `ViewportCommand::Screenshot`) instead of `tools/gui_sim.py` → **MCP** over stdio.
 8. Crash reports with command replay; a "bad parameters do not crash" test for every command.
 9. Action matrix (every action on every face/edge of a set of parts, with a ratchet).
+
+## 7. Kernel update 5: what is new and what we use (2026-12-08)
+
+SolidCraft `f0aff3c` / solidcore `7307102` (`vendor/README.md`). What upstream added that the app can
+reach, against our open rows. Size: S = a call and tests, M = a call, a field and the panel, L = a
+command or an environment of its own.
+
+| Feature | What upstream added | Our gap | Size | State |
+|---|---|---|---|---|
+| Delete Face › Heal (spec 2.14) | `delete_faces` heals across curved neighbours: a turned part's ring groove, sphere and plane extensions, chains of rounds, a flat face between curved ones extended by solidcore; `delete_faces_grown` adds faces the pick leaves enclosed (a blind hole's floor with its wall) | we documented "planar neighbours only" | S | done (`delete_faces_grown`, `tests/delete_face_curved.rs`) |
+| Fillet › Continuity Smooth (G2) (spec 2.4) | `fillet_g2` (older, unused by us), corner variants `fillet_g2_corners` / `_with_g2_corners` | Continuity ⬜ | M | done for Tangent / Smooth, one choice per feature; Inverted ⬜ |
+| Fillet › Corner Setback (spec 2.4) | `fillet_setback` (a setback per vertex), `fillet_least_setback` (Minimal), setback refusals that name where the contact lines meet | Setback ⬜ | M | to do: a vertex selector and a setback table in the panel |
+| Fillet two distances (conic) | `fillet_two_distances` (a tangent conic with a setback on each face, Flip) | Creo / SolidWorks option, not Inventor's | M | not planned (spec 2.4 lists Conic under other systems) |
+| Chamfer › vertex chamfer (spec 2.5) | `chamfer_vertices` (three distances along a corner's straight edges) | SolidWorks option ⬜ | M | to do, low priority |
+| Chamfer of a hole's rim after a modelled thread | the entry chamfer trims the thread (#12993) | our threads are cut last (`finish_threads`), the chamfer before them | M | to check |
+| Repair Bodies (spec 2.0, 5.4) | `repair` (#8371, "Repair Part"): tolerance heal, faces rebuilt on their own surface, gaps sewn within a gap, missing faces patched, a report face by face; `heal_curve_cusps` | Repair Bodies opens an environment with every command disabled | L | to do: Find Errors + Repair on an imported body as a `BodyOp` |
+| Weldments (spec 6.4) | weld beads as bodies (`weld`: runs, sizes, spans, ends; corners follow the plates), weld symbols in SolidCraft's feature crates | every row ⬜ (interface not built) | L | to do after the interface (rule 15) |
+| Thicken of a closed sheet (spec 2.14) | `thicken_closed`: a hollow two-shell solid (#26164) | — | S | done on `kernel-update5` (replaces our `shell` route) |
+| Loft through pieces of one curve (spec 5.2) | the loft joins them itself (#17014), `loft_runs` | — | S | done on `kernel-update5` (`loft_merged`) |
+| Face points | SMLib's inner point per face (#21721) | — | S | done on `kernel-update5` (`face_points`) |
+| Mirror symmetry test | `mirror_symmetric` (is a set of solids its own mirror image) | Recognize Features could offer Mirror from it | M | idea |
+| Draft to walls | `walls_draft_to` (a face's walls drafted by one angle) | Loft conditions to drafted faces | S | idea |
+| Silhouettes, principal curvatures | `silhouettes`, `face_principal_curvatures_at` | drawings use our HLR; Zebra / curvature analysis ⬜ | M | idea |
+
+**Ignored tests run again on this kernel** (2026-12-08): none passes yet, so nothing was un-ignored and
+`tests/oracle/known_failures.txt` is unchanged.
+
+| Test | Result on update 5 |
+|---|---|
+| `fillet_tangent_rim::blends_reaching_the_floors_cusp_match_inventor` | refused before the kernel: "the fillet is larger than the faces beside its edges allow" (our vendored `fillet_fits` check; upstream removed such adapter checks, #28317) — try without it |
+| `fillet_tangent_rim::a_fillet_of_the_rounds_floor_arc_rolls_on…` | builds, volume 108123.35 against Inventor's 108131.98 (which faces roll on) |
+| `freecad_cases` r64 | a 5 mm chamfer on 4 mm walls is still accepted |
+| `surface_tools` sculpt dome | "the surfaces do not close a volume" |
+| `surface_tools::tangent_patch_over_four_walls` | the dome comes out 14.74 |
+| `thicken_surfaces::lofted_surfaces_thicken` | SMLib's thicken refuses at face 1 (gap cannot be bridged) |
+| `surface_goals::shell_of_lofts` (F20), the guided bottle loft | not run (long) |
