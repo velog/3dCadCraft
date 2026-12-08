@@ -22,6 +22,10 @@ pub use tokens::{IconColors, Tokens, UiTheme, current, set_current, tokens};
 
 /// Family of text drawn on a drawing sheet: the PDF embeds this same font and
 /// Format Text measures with it, so it does not follow the interface's font.
+/// The tint for a picture painted as it is (a thumbnail, a preview): white leaves its pixels
+/// unchanged in either UI Theme, so it is no colour of the frame.
+pub const PICTURE_AS_IS: Color32 = Color32::WHITE;
+
 pub const SHEET_FAMILY: &str = "sheet";
 /// The font of the sheet (one of egui's built-in ones).
 pub const SHEET_FONT: &str = "Ubuntu-Light";
@@ -366,7 +370,7 @@ mod tests {
     const FRAME_LITERALS: &[(&str, usize)] = &[
         ("panels.rs", 1),
         ("home.rs", 1),
-        ("files.rs", 1),
+        ("files.rs", 0),
         ("ribbon.rs", 0),
         ("layout.rs", 0),
         ("command_ui.rs", 5),
