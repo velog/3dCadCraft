@@ -88,6 +88,7 @@ pub(super) fn allowed_while_building(action: Action) -> bool {
             c,
             AppCmd::ZoomAll
                 | AppCmd::ZoomSelected
+                | AppCmd::RotateAtAngle
                 | AppCmd::PreviousView
                 | AppCmd::NextView
                 | AppCmd::ZoomWindow

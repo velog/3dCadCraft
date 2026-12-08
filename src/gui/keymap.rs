@@ -23,6 +23,24 @@ pub struct Keymap {
     /// empty text removes the default one.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub keys: BTreeMap<String, String>,
+    /// Commands the user added to the Quick Access Toolbar (spec 0.21 V6), by
+    /// command id, in their order there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub qat: Vec<String>,
+}
+
+impl Keymap {
+    /// Adds command `id` to the Quick Access Toolbar (once).
+    pub fn qat_add(&mut self, id: &str) {
+        if !self.qat.iter().any(|q| q == id) {
+            self.qat.push(id.to_owned());
+        }
+    }
+
+    /// Takes command `id` off the Quick Access Toolbar.
+    pub fn qat_remove(&mut self, id: &str) {
+        self.qat.retain(|q| q != id);
+    }
 }
 
 /// Keys the application itself uses: assigning one of them warns (the
@@ -211,6 +229,16 @@ pub enum Request {
     Reset(&'static str),
     /// Open the table on this command.
     Show(&'static str),
+    /// Add the command to the Quick Access Toolbar.
+    QatAdd(&'static str),
+    /// Take it off the Quick Access Toolbar.
+    QatRemove(&'static str),
+}
+
+/// The egui temp-data id of the Quick Access Toolbar's command ids (set each
+/// frame by the toolbar; the buttons' menus read it).
+pub fn qat_id() -> egui::Id {
+    egui::Id::new("keymap_qat")
 }
 
 /// The egui temp-data id of the pending [`Request`].
@@ -247,6 +275,18 @@ pub fn button_menu(r: &egui::Response, id: &'static str) {
             req = Some(Request::Reset(id));
         }
         ui.separator();
+        // The Quick Access Toolbar (spec 0.21 V6).
+        let on_qat = ui.ctx().data(|d| {
+            d.get_temp::<std::sync::Arc<Vec<String>>>(qat_id())
+                .is_some_and(|q| q.iter().any(|x| x == id))
+        });
+        if on_qat {
+            if ui.button("Remove from Quick Access Toolbar").clicked() {
+                req = Some(Request::QatRemove(id));
+            }
+        } else if ui.button("Add to Quick Access Toolbar").clicked() {
+            req = Some(Request::QatAdd(id));
+        }
         if ui.button("Customize Keyboard...").clicked() {
             req = Some(Request::Show(id));
         }
@@ -369,6 +409,14 @@ impl CadCraftApp {
             Request::Show(id) => {
                 ui.open = true;
                 ui.scroll_to = Some(id);
+            }
+            Request::QatAdd(id) => {
+                self.keymap.qat_add(id);
+                self.keymap_changed();
+            }
+            Request::QatRemove(id) => {
+                self.keymap.qat_remove(id);
+                self.keymap_changed();
             }
         }
     }
@@ -773,6 +821,30 @@ impl CadCraftApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The Quick Access Toolbar's commands (spec 0.21 V6): added once, in
+    /// order, removed, and absent from settings written before them.
+    #[test]
+    fn quick_access_commands_are_kept_in_order_once() {
+        let mut k = Keymap::default();
+        k.qat_add("part.extrude");
+        k.qat_add("part.fillet");
+        k.qat_add("part.extrude");
+        assert_eq!(k.qat, ["part.extrude", "part.fillet"]);
+        let text = serde_json::to_string(&k).unwrap_or_default();
+        let back: Keymap = serde_json::from_str(&text).unwrap_or_default();
+        assert_eq!(back, k);
+        k.qat_remove("part.extrude");
+        assert_eq!(k.qat, ["part.fillet"]);
+        let old: Keymap =
+            serde_json::from_str(r#"{"keys":{"part.extrude":"F4"}}"#).unwrap_or_default();
+        assert!(old.qat.is_empty() && old.keys.len() == 1);
+        assert!(
+            !serde_json::to_string(&Keymap::default())
+                .unwrap_or_default()
+                .contains("qat")
+        );
+    }
 
     fn cmd(id: &str) -> &'static Command {
         match commands::by_id(id) {

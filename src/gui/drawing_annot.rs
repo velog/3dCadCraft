@@ -125,6 +125,14 @@ pub(super) struct DimDraft {
 }
 
 impl DimDraft {
+    /// How many geometries are picked (Next / Back, rule 21).
+    pub(super) fn picked(&self) -> usize {
+        [&self.first, &self.second, &self.third, &self.cross]
+            .iter()
+            .filter(|p| p.is_some())
+            .count()
+    }
+
     /// Waiting for the second line of an implied intersection.
     pub(super) fn crossing(&self) -> bool {
         self.cross.is_some()
@@ -704,6 +712,10 @@ impl CadCraftApp {
         let mut next: Option<DimDraft> = None;
         let mut done = false;
         response.context_menu(|ui| {
+            // Next / Back (rule 21).
+            if self.step_menu(ui) {
+                ui.separator();
+            }
             if arc || parallel {
                 ui.menu_button("Dimension Type", |ui| {
                     let items: &[(&str, Option<DimType>)] = if arc {

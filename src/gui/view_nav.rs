@@ -1,5 +1,6 @@
 //! View navigation commands with keys (spec 0.3): Previous / Next View (F5,
-//! Shift+F5), Zoom Window (Shift+F3), Zoom Selected (End).
+//! Shift+F5), Zoom Window (Shift+F3), Zoom Selected (End), Rotate at Angle
+//! (spec 0.21 V3: the drawing Custom View's turns on the 3D camera).
 
 use eframe::egui::{self, Color32, Rect, Stroke};
 
@@ -306,5 +307,92 @@ mod tests {
         let after = out.project(&target, rect).unwrap_or(p(0.0, 0.0));
         assert!(after.x > before.x, "{before:?} {after:?}");
         assert!(after.y > before.y, "{before:?} {after:?}");
+    }
+}
+
+/// Rotate at Angle in a part or an assembly (spec 0.21 V3): the screen axis
+/// and the increment, kept while the window is open.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct RotateView {
+    pub axis: super::drawing_orient::Axis,
+    /// Degrees.
+    pub step: f64,
+}
+
+impl Default for RotateView {
+    fn default() -> Self {
+        Self {
+            axis: super::drawing_orient::Axis::Vertical,
+            step: 15.0,
+        }
+    }
+}
+
+/// The camera turned as Rotate at Angle turns the model by `deg`.
+pub(super) fn rotated(
+    cam: &OrbitCamera,
+    axis: super::drawing_orient::Axis,
+    deg: f64,
+) -> OrbitCamera {
+    let (back, up) = cam.frame();
+    let (b, u) = super::drawing_orient::turn_frame(back, up, axis, deg);
+    let mut c = cam.clone();
+    c.set_frame(b, u);
+    c
+}
+
+impl super::CadCraftApp {
+    /// The Rotate at Angle window of the 3D view: axis, increment, − / +.
+    pub(super) fn rotate_view_window(&mut self, ctx: &egui::Context) {
+        use super::drawing_orient::Axis;
+        let Some(mut rv) = self.rotate_view else {
+            return;
+        };
+        let mut open = true;
+        let mut turn = None;
+        let win = egui::Window::new("Rotate at Angle")
+            .open(&mut open)
+            .resizable(false)
+            .collapsible(false)
+            .default_width(260.0);
+        self.layout
+            .place("rotate_at_angle", ctx.content_rect(), false, win)
+            .show(ctx, |ui| {
+                ui.weak("Turns the view about a screen axis by steps.");
+                ui.horizontal(|ui| {
+                    ui.radio_value(&mut rv.axis, Axis::Horizontal, "Horizontal");
+                    ui.radio_value(&mut rv.axis, Axis::Vertical, "Vertical");
+                    ui.radio_value(&mut rv.axis, Axis::Normal, "Normal");
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Increment");
+                    ui.add(
+                        super::valuefield::ExprValue::new(&mut rv.step)
+                            .range(0.1..=180.0)
+                            .suffix("°"),
+                    );
+                    if ui.button(" - ").on_hover_text("Rotate clockwise").clicked() {
+                        turn = Some(-rv.step);
+                    }
+                    if ui
+                        .button(" + ")
+                        .on_hover_text("Rotate counter-clockwise")
+                        .clicked()
+                    {
+                        turn = Some(rv.step);
+                    }
+                });
+                if ui.button("Close").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    self.rotate_view = None;
+                }
+            });
+        if let Some(deg) = turn {
+            self.camera = rotated(&self.camera, rv.axis, deg);
+        }
+        if !open {
+            self.rotate_view = None;
+        } else if self.rotate_view.is_some() {
+            self.rotate_view = Some(rv);
+        }
     }
 }

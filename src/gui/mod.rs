@@ -85,6 +85,7 @@ mod drawing_revision;
 mod drawing_section;
 mod drawing_sheet;
 mod drawing_sketch;
+mod drawing_steps;
 mod drawing_styles;
 mod drawing_symbols;
 mod drawing_text;
@@ -135,6 +136,7 @@ mod nav;
 mod new_file;
 mod overlay;
 mod pack;
+mod panel_warning;
 mod panels;
 mod param_link;
 mod part_family;
@@ -1122,6 +1124,8 @@ struct CadCraftApp {
     /// Registry ids of the recently run commands, newest first
     /// (`commands::remember`; saved in `settings.json` → `options`).
     recent_commands: Vec<String>,
+    /// Folders pinned to the file dialog's places (spec 0.21 F12).
+    file_pins: Vec<String>,
     /// Place from Library: the Standard filter and the level, kept in the settings.
     library_standard: Option<String>,
     library_detail: String,
@@ -1176,6 +1180,12 @@ struct CadCraftApp {
     unsaved_prompt: Option<files::Pending>,
     /// What runs once the save the prompt asked for succeeds.
     after_save: Option<files::Pending>,
+    /// Close All / Close Tabs to the Right (spec 0.21 D1): the tabs from this
+    /// index on close one by one, each changed file asking as on quit; the tab
+    /// to show at the end.
+    close_run: Option<(usize, Option<usize>)>,
+    /// The 3D view's Rotate at Angle window (spec 0.21 V3).
+    rotate_view: Option<view_nav::RotateView>,
     /// The window may close now (saved, or changes discarded).
     close_ok: bool,
     /// A project dropped on the window, waiting for "save changes?".
@@ -1378,6 +1388,15 @@ struct CadCraftApp {
     click_shift: bool,
     /// The selected set (several faces, edges, features, bodies, sketches).
     sel: Vec<select::SelItem>,
+    /// The part browser's search text (spec 0.21 B1): rows whose name or id
+    /// holds it stay; empty = every row.
+    part_search: String,
+    /// Focus the part browser's search field next frame (Ctrl+F in the browser).
+    part_search_focus: bool,
+    /// The selection the part browser last followed (spec 0.21 B2).
+    browser_seen: Vec<select::SelItem>,
+    /// The feature row the part browser scrolls into sight this frame.
+    browser_scroll: Option<String>,
     /// The set before the last change (Previous Selection).
     prev_sel: Vec<select::SelItem>,
     /// Body signature the set was made on (stale items are dropped).
@@ -1592,6 +1611,7 @@ impl CadCraftApp {
             feature_settings: Default::default(),
             last_command: None,
             recent_commands: Vec::new(),
+            file_pins: Vec::new(),
             library_standard: None,
             library_detail: String::new(),
             library_manual: false,
@@ -1625,6 +1645,8 @@ impl CadCraftApp {
             dirty_cache: (f64::NEG_INFINITY, false),
             dirty_generation: 0,
             unsaved_prompt: None,
+            close_run: None,
+            rotate_view: None,
             after_save: None,
             close_ok: false,
             dropped: None,
@@ -1713,6 +1735,10 @@ impl CadCraftApp {
             zoom_window: None,
             click_shift: false,
             sel: Vec::new(),
+            part_search: String::new(),
+            part_search_focus: false,
+            browser_seen: Vec::new(),
+            browser_scroll: None,
             prev_sel: Vec::new(),
             sel_key: String::new(),
             scene_sel: (Vec::new(), None),
@@ -5223,10 +5249,21 @@ impl CadCraftApp {
                 self.asm.find_in_browser = self.asm.sel.first().copied();
                 self.files.tab = file_explorer::BrowserTab::Model;
             }
-            AppCmd::BrowserSearch => self.asm.search_focus = true,
+            AppCmd::BrowserSearch => {
+                if self.is_assembly() {
+                    self.asm.search_focus = true;
+                } else {
+                    self.part_search_focus = true;
+                }
+            }
             AppCmd::Promote => self.promote_selected(),
             AppCmd::Demote => self.demote_selected(),
             AppCmd::ZoomSelected => self.zoom_selected(),
+            AppCmd::RotateAtAngle => {
+                if !self.is_drawing() {
+                    self.rotate_view = Some(self.rotate_view.unwrap_or_default());
+                }
+            }
             AppCmd::PreviousView => self.view_step(true),
             AppCmd::NextView => self.view_step(false),
             AppCmd::ZoomWindow => self.zoom_window = Some(None),
@@ -6291,6 +6328,7 @@ impl CadCraftApp {
             }
             self.import_update_button(ui);
             self.context_update_button(ui);
+            self.qat_user_buttons(ui);
             ui.separator();
             // A drawing has no model selection priorities, materials or
             // appearances (Inventor's drawing toolbar shows none of them).
@@ -6325,6 +6363,44 @@ impl CadCraftApp {
                 ui.label(RichText::new("3DCadCraft").weak());
             });
         });
+    }
+
+    /// The commands the user added to the Quick Access Toolbar (spec 0.21 V6):
+    /// a click runs one, its right-click menu takes it off again.
+    fn qat_user_buttons(&mut self, ui: &mut egui::Ui) {
+        let ids = std::sync::Arc::new(self.keymap.qat.clone());
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(keymap::qat_id(), ids.clone()));
+        if ids.is_empty() {
+            return;
+        }
+        ui.separator();
+        let mut run = None;
+        let mut remove = None;
+        for id in ids.iter() {
+            let Some(c) = commands::by_id(id) else {
+                continue;
+            };
+            let r = theme::tool_button(ui, c.icon, c.action.is_some(), c.name).on_hover_text(
+                format!("{} (Quick Access Toolbar; right-click to remove)", c.name),
+            );
+            if r.clicked() {
+                run = Some(c);
+            }
+            r.context_menu(|ui| {
+                if ui.button("Remove from Quick Access Toolbar").clicked() {
+                    remove = Some(c.id);
+                    ui.close();
+                }
+            });
+        }
+        if let Some(id) = remove {
+            self.keymap.qat_remove(id);
+            self.keymap_tips_dirty = true;
+        }
+        if let Some(c) = run {
+            self.start_command(c);
+        }
     }
 
     fn build_scene(&self) -> SceneGeometry {
@@ -7451,6 +7527,10 @@ impl CadCraftApp {
                 }
                 if icons::menu_item(ui, Some(icons::Icon::Home), "Home View (F6)", true).clicked() {
                     self.set_view(StandardView::Home);
+                    ui.close();
+                }
+                if self.editing.is_none() && ui.button("Rotate at Angle...").clicked() {
+                    self.rotate_view = Some(Default::default());
                     ui.close();
                 }
                 if let Some(line) = self.menu_at.and_then(|(p, r)| self.text_under(p, r))
@@ -9561,6 +9641,7 @@ impl eframe::App for CadCraftApp {
         self.suppress_if_window(&ctx);
         self.material_windows(&ctx);
         self.measure_window(&ctx);
+        self.rotate_view_window(&ctx);
         self.recognize_window(&ctx);
         self.measure_requests(&ctx);
         self.measure_pick_window(&ctx);

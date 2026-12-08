@@ -491,6 +491,32 @@ impl CadCraftApp {
         }
     }
 
+    /// One step of Close All / Close Tabs to the Right: the last tab past the
+    /// kept ones closes (a changed file asks first; Cancel there ends the run).
+    fn close_run_tick(&mut self, now: f64) {
+        let Some((from, back)) = self.close_run else {
+            return;
+        };
+        if self.unsaved_prompt.is_some() || self.after_save.is_some() || self.file_dialog.is_some()
+        {
+            return;
+        }
+        let done = if from == 0 {
+            self.tabs.len() <= 1 && self.active_is_blank()
+        } else {
+            self.tabs.len() <= from
+        };
+        if done {
+            self.close_run = None;
+            if let Some(k) = back.filter(|&k| k < self.tabs.len() && k != self.active_tab) {
+                self.switch_tab(k);
+            }
+            return;
+        }
+        let last = self.tabs.len() - 1;
+        self.request_close_tab(last, now);
+    }
+
     /// An inactive tab with unsaved changes the quit has not been told to
     /// drop yet (one per file: its holder).
     pub(super) fn dirty_other_tab(&self) -> Option<usize> {
@@ -563,6 +589,22 @@ impl CadCraftApp {
                         close_others = true;
                         ui.close();
                     }
+                    let right = k + 1 < self.tabs.len();
+                    if ui
+                        .add_enabled(right, egui::Button::new("Close Tabs to the Right"))
+                        .clicked()
+                    {
+                        self.close_run = Some((k + 1, Some(k)));
+                        ui.close();
+                    }
+                    if ui
+                        .button("Close All")
+                        .on_hover_text("Every document; a changed file asks to be saved first")
+                        .clicked()
+                    {
+                        self.close_run = Some((0, None));
+                        ui.close();
+                    }
                     ui.separator();
                     // Inventor 2025: the document's folder from its tab.
                     let saved = !path.is_empty();
@@ -625,6 +667,7 @@ impl CadCraftApp {
         if let Some(k) = close {
             self.request_close_tab(k, now);
         }
+        self.close_run_tick(now);
         if let Some(p) = reveal
             && let Err(e) = super::files::reveal(&p)
         {

@@ -238,6 +238,10 @@ pub enum Icon {
     // assembly
     Assembly,
     Folder,
+    /// A folder pinned to the file dialog's places: a push pin.
+    Pin,
+    /// View › Rotate at Angle: a circular arrow round a tick of an angle.
+    RotateAngle,
     /// File › Save: a diskette.
     FileSave,
     /// File › Save Copy As Template: a sheet with a folded corner over a
@@ -2847,6 +2851,19 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, k: &Palette) {
                 ],
                 ink,
             );
+        }
+        Pin => {
+            p.disc(9.5, 5.5, 3.5, acc);
+            p.line(&[(7.0, 8.0), (11.5, 12.5)], ink);
+            p.line(&[(6.0, 10.0), (2.5, 13.5)], ink);
+            p.line(&[(4.5, 6.5), (13.0, 15.0)], ink);
+        }
+        RotateAngle => {
+            p.line(&[(3.0, 13.0), (13.5, 13.0)], ink);
+            p.line(&[(3.0, 13.0), (11.0, 5.0)], ink);
+            p.arc(3.0, 13.0, 7.0, 315.0, 360.0, acc);
+            p.arc(8.0, 7.0, 5.5, 160.0, 330.0, hot);
+            p.head((12.8, 4.6), (0.5, 0.9), hot);
         }
         Assembly => {
             p.block([1.5, 9.0, 6.0, 5.0, 3.5], ink, soft);

@@ -1567,67 +1567,30 @@ impl CadCraftApp {
                 }
             }
         }
-        if response.secondary_clicked() && self.drw.tool.is_some() {
-            // Right click ends the command (Inventor's Done / Create); a
-            // dimension or centerline with a first pick starts over.
-            match &self.drw.tool {
-                // With a pick: the tool's menu (`dimension_menu`).
-                Some(DrwTool::Dimension(d)) if *d != Default::default() => {}
-                Some(DrwTool::Centerline(Some(_))) => {
-                    self.drw.tool = Some(DrwTool::Centerline(None));
-                }
-                Some(DrwTool::HoleNote(Some(_))) => {
-                    self.drw.tool = Some(DrwTool::HoleNote(None));
-                }
-                Some(DrwTool::LeaderText(Some(_))) => {
-                    self.drw.tool = Some(DrwTool::LeaderText(None));
-                }
-                Some(DrwTool::Balloon(Some(_))) => {
-                    self.drw.tool = Some(DrwTool::Balloon(None));
-                }
-                Some(DrwTool::Base | DrwTool::PartsList | DrwTool::AutoBalloon) => {}
-                // Continue: the dimensions follow the cursor.
-                Some(DrwTool::DimSet(d)) if !d.placing && d.ready() => {
-                    let mut d = d.clone();
-                    d.cont();
-                    self.drw.tool = Some(DrwTool::DimSet(d));
-                }
-                Some(DrwTool::DimSet(d)) if d.placing => {}
-                // The tool itself arranges on the right click.
-                Some(DrwTool::Arrange(_)) => {}
-                // With a leader's end: pick again (`mark_tool`).
-                Some(DrwTool::Mark(_)) => {}
-                Some(DrwTool::ChamferNote(d)) if *d != Default::default() => {
-                    let mut d = d.clone();
-                    d.back();
-                    self.drw.tool = Some(DrwTool::ChamferNote(d));
-                }
-                Some(DrwTool::HoleTable(d)) => {
-                    let mut d = d.clone();
-                    d.cont();
-                    self.drw.tool = Some(DrwTool::HoleTable(d));
-                }
-                // Ends the section line (Inventor's Continue); a line not
-                // started yet ends the command.
-                Some(DrwTool::Section(d)) if d.clone().finish() => {
-                    let mut d = d.clone();
-                    d.finish();
-                    self.drw.tool = Some(DrwTool::Section(d));
-                }
-                Some(DrwTool::RevisionTag(Some(_))) => {
-                    self.drw.tool = Some(DrwTool::RevisionTag(None));
-                }
-                Some(DrwTool::Symbol(d, Some(_))) => {
-                    self.drw.tool = Some(DrwTool::Symbol(d.clone(), None));
-                }
-                // Closes the cloud; with no corners the command ends.
-                Some(DrwTool::RevisionCloud(p)) if !p.is_empty() => {
-                    self.finish_revision_cloud(&views);
-                }
-                _ => {
-                    self.drw.tool = None;
-                    self.bom_cancel();
-                }
+        // Rule 21: a command with inputs opens Next / Back on the right click,
+        // its old right-click action being the menu's Done / Restart; the
+        // others act at once. A dimension with a pick has its own menu.
+        let stepped = self.drw.tool.as_ref().is_some_and(|t| {
+            super::drawing_steps::tool_steps(t).is_some()
+                && !matches!(t, DrwTool::Dimension(d) if **d != Default::default())
+        }) && !sketching;
+        if response.secondary_clicked() && self.drw.tool.is_some() && !stepped {
+            self.drw_right_click(&views);
+        }
+        if stepped {
+            let label = match &self.drw.tool {
+                Some(
+                    DrwTool::Centerline(Some(_))
+                    | DrwTool::HoleNote(Some(_))
+                    | DrwTool::LeaderText(Some(_))
+                    | DrwTool::Balloon(Some(_)),
+                ) => "Restart",
+                _ => "Done",
+            };
+            let mut done = false;
+            response.context_menu(|ui| done = self.drw_step_menu(ui, label));
+            if done {
+                self.drw_right_click(&views);
             }
         }
         // Keys over the sheet (a view sketch reads its own).
@@ -1887,7 +1850,12 @@ impl CadCraftApp {
                 .and_then(|d| d.sheet()?.view(id))
                 .is_some_and(|v| (v.position[0] - to[0]).hypot(v.position[1] - to[1]) > 1e-6);
             if moved {
-                self.edit_drawing("Move View", |d| d.move_view(id, to));
+                // Alt moves the view alone (Inventor 2027.2, spec 0.21 W1).
+                if response.ctx.input(|i| i.modifiers.alt) {
+                    self.edit_drawing("Move View", |d| d.move_view_alone(id, to));
+                } else {
+                    self.edit_drawing("Move View", |d| d.move_view(id, to));
+                }
             }
         }
         if response.drag_stopped() && self.drw.drag.take().is_some() {
@@ -3859,5 +3827,71 @@ fn paint_view(
     for l in &lines.visible {
         let pts: Vec<Pos2> = l.iter().map(map).collect();
         p.add(Shape::line(pts, Stroke::new(w, ink)));
+    }
+}
+
+impl CadCraftApp {
+    /// What a right click does to the running drawing command (Inventor's
+    /// Done / Create): it ends, or a command with a first pick starts over.
+    fn drw_right_click(&mut self, views: &[ShownView]) {
+        match &self.drw.tool {
+            // With a pick: the tool's menu (`dimension_menu`).
+            Some(DrwTool::Dimension(d)) if *d != Default::default() => {}
+            Some(DrwTool::Centerline(Some(_))) => {
+                self.drw.tool = Some(DrwTool::Centerline(None));
+            }
+            Some(DrwTool::HoleNote(Some(_))) => {
+                self.drw.tool = Some(DrwTool::HoleNote(None));
+            }
+            Some(DrwTool::LeaderText(Some(_))) => {
+                self.drw.tool = Some(DrwTool::LeaderText(None));
+            }
+            Some(DrwTool::Balloon(Some(_))) => {
+                self.drw.tool = Some(DrwTool::Balloon(None));
+            }
+            Some(DrwTool::Base | DrwTool::PartsList | DrwTool::AutoBalloon) => {}
+            // Continue: the dimensions follow the cursor.
+            Some(DrwTool::DimSet(d)) if !d.placing && d.ready() => {
+                let mut d = d.clone();
+                d.cont();
+                self.drw.tool = Some(DrwTool::DimSet(d));
+            }
+            Some(DrwTool::DimSet(d)) if d.placing => {}
+            // The tool itself arranges on the right click.
+            Some(DrwTool::Arrange(_)) => {}
+            // With a leader's end: pick again (`mark_tool`).
+            Some(DrwTool::Mark(_)) => {}
+            Some(DrwTool::ChamferNote(d)) if *d != Default::default() => {
+                let mut d = d.clone();
+                d.back();
+                self.drw.tool = Some(DrwTool::ChamferNote(d));
+            }
+            Some(DrwTool::HoleTable(d)) => {
+                let mut d = d.clone();
+                d.cont();
+                self.drw.tool = Some(DrwTool::HoleTable(d));
+            }
+            // Ends the section line (Inventor's Continue); a line not
+            // started yet ends the command.
+            Some(DrwTool::Section(d)) if d.clone().finish() => {
+                let mut d = d.clone();
+                d.finish();
+                self.drw.tool = Some(DrwTool::Section(d));
+            }
+            Some(DrwTool::RevisionTag(Some(_))) => {
+                self.drw.tool = Some(DrwTool::RevisionTag(None));
+            }
+            Some(DrwTool::Symbol(d, Some(_))) => {
+                self.drw.tool = Some(DrwTool::Symbol(d.clone(), None));
+            }
+            // Closes the cloud; with no corners the command ends.
+            Some(DrwTool::RevisionCloud(p)) if !p.is_empty() => {
+                self.finish_revision_cloud(views);
+            }
+            _ => {
+                self.drw.tool = None;
+                self.bom_cancel();
+            }
+        }
     }
 }

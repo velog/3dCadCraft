@@ -216,6 +216,40 @@ impl DialogPurpose {
         format!("{kind} ({})", pats.join(", "))
     }
 
+    /// The *Files of type* choices (spec 0.21 F10): the purpose's whole set
+    /// first, then each of its types alone, then *All files* where nothing is
+    /// saved (`*` lists every file).
+    pub(super) fn type_groups(self) -> Vec<(String, Vec<&'static str>)> {
+        let all = self.extensions();
+        let mut v = vec![(self.type_text(), all.to_vec())];
+        if all.len() > 1 {
+            for e in all {
+                // stp / iges are spellings of the type before them.
+                if matches!(*e, "stp" | "iges" | "jpeg") {
+                    continue;
+                }
+                let mut exts = vec![*e];
+                match *e {
+                    "step" => exts.push("stp"),
+                    "igs" => exts.push("iges"),
+                    "jpg" => exts.push("jpeg"),
+                    _ => {}
+                }
+                let name = match crate::document::FileType::from_path(Path::new(&format!("x.{e}")))
+                {
+                    Some(t) => t.name().to_owned(),
+                    None => e.to_uppercase(),
+                };
+                let pats: Vec<String> = exts.iter().map(|x| format!("*.{x}")).collect();
+                v.push((format!("{name} ({})", pats.join(", ")), exts));
+            }
+        }
+        if !self.saves() && !all.is_empty() {
+            v.push(("All files (*.*)".into(), vec!["*"]));
+        }
+        v
+    }
+
     fn saves(self) -> bool {
         !matches!(
             self,
@@ -345,6 +379,16 @@ pub(super) struct FileDialog {
     /// A rename ended this frame (its Enter / Esc are not the dialog's).
     pub rename_done: bool,
     pub thumbs: Thumbs,
+    /// The *Files of type* choice: an index into `DialogPurpose::type_groups`.
+    pub type_k: usize,
+    /// The path bar is a text field (a click beside the folder buttons).
+    pub path_editing: bool,
+    /// The user's pinned folders (Pin to Places, spec 0.21 F12); `pins_changed`
+    /// tells the app to keep them in its settings.
+    pub pins: Vec<PathBuf>,
+    pub pins_changed: bool,
+    /// Delete asked about this entry (Recycle Bin, spec 0.21 F7).
+    pub confirm_delete: Option<String>,
 }
 
 /// The preview pane's file, read on a worker thread.
@@ -393,9 +437,81 @@ impl FileDialog {
             rename_focus: false,
             rename_done: false,
             thumbs: Thumbs::default(),
+            type_k: 0,
+            path_editing: false,
+            pins: Vec::new(),
+            pins_changed: false,
+            confirm_delete: None,
         };
         d.refresh();
         d
+    }
+
+    /// The extensions listed: the *Files of type* choice.
+    pub(super) fn exts(&self) -> Vec<&'static str> {
+        self.purpose
+            .type_groups()
+            .into_iter()
+            .nth(self.type_k)
+            .map_or_else(|| self.purpose.extensions().to_vec(), |g| g.1)
+    }
+
+    /// The user's pinned folders, shown after the other places.
+    pub(super) fn with_pins(mut self, pins: &[String]) -> Self {
+        self.pins = pins.iter().map(PathBuf::from).collect();
+        self.place_pins();
+        self
+    }
+
+    /// The pinned folders as places (missing ones left out).
+    fn place_pins(&mut self) {
+        self.places.retain(|p| p.icon != super::icons::Icon::Pin);
+        for p in &self.pins {
+            if p.is_dir() {
+                let label = p
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map_or_else(|| p.display().to_string(), str::to_owned);
+                self.places.push(PlaceLink {
+                    label,
+                    icon: super::icons::Icon::Pin,
+                    to: Location::Dir(p.clone()),
+                });
+            }
+        }
+    }
+
+    /// Pin to Places / Unpin a folder (`pin`: add, else remove).
+    pub(super) fn pin(&mut self, dir: PathBuf, pin: bool) {
+        let had = self.pins.iter().any(|p| p == &dir);
+        if pin && !had {
+            self.pins.push(dir);
+        } else if !pin && had {
+            self.pins.retain(|p| p != &dir);
+        } else {
+            return;
+        }
+        self.pins_changed = true;
+        self.place_pins();
+    }
+
+    /// Moves entry `name` of this folder to the Recycle Bin (never a permanent
+    /// delete); failure changes nothing.
+    pub(super) fn delete_to_bin(&mut self, name: &str) -> Result<(), String> {
+        if self.recent || self.at_drives() {
+            return Err("Delete: open a folder first".into());
+        }
+        let p = self.dir.join(name);
+        if !p.exists() {
+            return Err(format!("Delete: {name} is not here any more"));
+        }
+        trash::delete(&p).map_err(|e| format!("Delete: {e}"))?;
+        if self.name == name {
+            self.name.clear();
+        }
+        self.selected = None;
+        self.refresh();
+        Ok(())
     }
 
     /// Adds the current file's folder to the places.
@@ -497,7 +613,7 @@ impl FileDialog {
                 .collect();
         } else {
             self.dir_text = self.dir.display().to_string();
-            match list_entries(&self.dir, self.purpose.extensions()) {
+            match list_entries(&self.dir, &self.exts()) {
                 Ok(v) => {
                     self.entries = v;
                     sort_entries(&mut self.entries, self.sort, self.descending);
@@ -939,10 +1055,12 @@ pub(super) fn list_entries(dir: &Path, exts: &[&str]) -> std::io::Result<Vec<Ent
             };
             let is_dir = meta.as_ref().is_some_and(std::fs::Metadata::is_dir);
             let modified = meta.as_ref().and_then(|m| m.modified().ok());
-            let ext_ok = Path::new(&name)
-                .extension()
-                .and_then(|x| x.to_str())
-                .is_some_and(|x| exts.iter().any(|e| x.eq_ignore_ascii_case(e)));
+            // `*` (All files): every file.
+            let ext_ok = exts.contains(&"*")
+                || Path::new(&name)
+                    .extension()
+                    .and_then(|x| x.to_str())
+                    .is_some_and(|x| exts.iter().any(|e| x.eq_ignore_ascii_case(e)));
             // A packed project is a file; an unpacked one a folder with a
             // manifest: listed as a project too.
             if is_dir && !(ext_ok && e.path().join("manifest.json").is_file()) {
@@ -1248,7 +1366,8 @@ impl CadCraftApp {
         self.file_dialog = Some(
             FileDialog::new(purpose, dir, name)
                 .with_file(&self.file_path)
-                .with_project(&project),
+                .with_project(&project)
+                .with_pins(&self.file_pins),
         );
     }
 
@@ -1453,6 +1572,7 @@ impl CadCraftApp {
                 self.quit_dropped.clear();
                 self.unsaved_prompt = None;
                 self.dropped = None;
+                self.close_run = None;
             }
             None => {}
         }
@@ -1498,6 +1618,9 @@ impl CadCraftApp {
                 let mut chosen: Option<String> = None;
                 let mut enter: Option<String> = None;
                 let mut go_place: Option<Location> = None;
+                let mut unpin: Option<PathBuf> = None;
+                // The Delete question takes Enter / Esc while it is open.
+                let confirming = d.confirm_delete.is_some();
                 let mut path_enter = false;
                 let (step, k_enter, k_back, k_fwd, k_parent, k_esc) = ui.input(|i| {
                     let alt = i.modifiers.alt;
@@ -1544,20 +1667,86 @@ impl CadCraftApp {
                     {
                         d.refresh();
                     }
-                    let hint = if d.recent {
-                        "Recent files"
+                    // The path bar (spec 0.21 F9): a button per folder, each with a
+                    // menu of its subfolders; a click beside them types a path.
+                    if !d.path_editing && !d.recent && !d.at_drives() {
+                        let mut to = None;
+                        let crumbs = path_crumbs(&d.dir);
+                        let n = crumbs.len();
+                        egui::ScrollArea::horizontal()
+                            .id_salt("file_dialog_crumbs")
+                            .max_width(ui.available_width() - 4.0)
+                            .stick_to_right(true)
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 1.0;
+                                    for (k, (label, path)) in crumbs.into_iter().enumerate() {
+                                        let b = egui::Button::new(&label).selected(k + 1 == n);
+                                        if ui
+                                            .add(b)
+                                            .on_hover_text(path.display().to_string())
+                                            .clicked()
+                                        {
+                                            to = Some(path.clone());
+                                        }
+                                        ui.menu_button("›", |ui| {
+                                            let subs = subfolders(&path);
+                                            if subs.is_empty() {
+                                                ui.weak("No folders");
+                                            }
+                                            egui::ScrollArea::vertical().max_height(320.0).show(
+                                                ui,
+                                                |ui| {
+                                                    for sub in subs {
+                                                        if ui.button(&sub).clicked() {
+                                                            to = Some(path.join(&sub));
+                                                            ui.close();
+                                                        }
+                                                    }
+                                                },
+                                            );
+                                        })
+                                        .response
+                                        .on_hover_text("The folders in it");
+                                    }
+                                    let rest = ui.available_size_before_wrap();
+                                    let r = ui.allocate_response(
+                                        egui::vec2(rest.x.max(40.0), 20.0),
+                                        egui::Sense::click(),
+                                    );
+                                    if r.on_hover_text("Click to type a path").clicked() {
+                                        d.path_editing = true;
+                                    }
+                                });
+                            });
+                        if let Some(p) = to {
+                            d.go(p);
+                        }
                     } else {
-                        "Drives - type a folder"
-                    };
-                    let r = ui.add(
-                        egui::TextEdit::singleline(&mut d.dir_text)
-                            .hint_text(hint)
-                            .desired_width(f32::INFINITY),
-                    );
-                    if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                        path_enter = true;
-                        let p = PathBuf::from(d.dir_text.trim());
-                        d.go(p);
+                        let hint = if d.recent {
+                            "Recent files"
+                        } else {
+                            "Drives - type a folder"
+                        };
+                        let r = ui.add(
+                            egui::TextEdit::singleline(&mut d.dir_text)
+                                .id(egui::Id::new("file_dialog_path"))
+                                .hint_text(hint)
+                                .desired_width(f32::INFINITY),
+                        );
+                        if d.path_editing && !r.has_focus() && !r.lost_focus() {
+                            r.request_focus();
+                        }
+                        if r.lost_focus() {
+                            if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                                path_enter = true;
+                                let p = PathBuf::from(d.dir_text.trim());
+                                d.go(p);
+                            } else {
+                                d.dir_text = d.dir.display().to_string();
+                            }
+                            d.path_editing = false;
+                        }
                     }
                 });
                 // Organise row: New Folder, the view, the search box (Explorer's).
@@ -1637,7 +1826,20 @@ impl CadCraftApp {
                         });
                         ui.horizontal(|ui| {
                             label(ui, "Files of type");
-                            ui.weak(d.purpose.type_text());
+                            let groups = d.purpose.type_groups();
+                            let mut k = d.type_k.min(groups.len().saturating_sub(1));
+                            egui::ComboBox::from_id_salt("file_dialog_types")
+                                .width(320.0)
+                                .selected_text(groups.get(k).map_or("", |g| g.0.as_str()))
+                                .show_ui(ui, |ui| {
+                                    for (i, g) in groups.iter().enumerate() {
+                                        ui.selectable_value(&mut k, i, &g.0);
+                                    }
+                                });
+                            if k != d.type_k {
+                                d.type_k = k;
+                                d.refresh();
+                            }
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
@@ -1671,6 +1873,16 @@ impl CadCraftApp {
                                 if r.clicked() {
                                     go_place = Some(pl.to.clone());
                                 }
+                                if pl.icon == super::icons::Icon::Pin
+                                    && let Location::Dir(p) = &pl.to
+                                {
+                                    r.context_menu(|ui| {
+                                        if ui.button("Unpin from Places").clicked() {
+                                            unpin = Some(p.clone());
+                                            ui.close();
+                                        }
+                                    });
+                                }
                             }
                         },
                     );
@@ -1699,8 +1911,13 @@ impl CadCraftApp {
                 if let Some(to) = go_place {
                     d.go_to(to);
                 }
+                if let Some(p) = unpin {
+                    d.pin(p, false);
+                }
+                delete_confirm(ui.ctx(), &mut d);
                 // Enter / Esc that ended a rename are not the dialog's.
-                let renamed = std::mem::take(&mut d.rename_done) || d.renaming.is_some();
+                let renamed =
+                    std::mem::take(&mut d.rename_done) || d.renaming.is_some() || confirming;
                 if k_esc && !renamed {
                     cancel = true;
                 }
@@ -1751,11 +1968,16 @@ impl CadCraftApp {
                     }
                 }
             });
+        // Pinned folders are the user's settings (spec 0.21 F12).
+        if std::mem::take(&mut d.pins_changed) {
+            self.file_pins = d.pins.iter().map(|p| p.display().to_string()).collect();
+        }
         if !open || cancel {
             // A Save As asked for by "save changes?" was given up: so is
             // what waited for it.
             self.after_save = None;
             self.close_ok = false;
+            self.close_run = None;
             return;
         }
         let Some(path) = done else {
@@ -2271,6 +2493,7 @@ fn thumb_grid(
 ) -> (Option<String>, Option<String>) {
     use super::icons::{Icon, Palette};
     rename_key(ui, d);
+    delete_key(ui, d);
     if step != 0 {
         d.move_selection(step);
         d.list_active = true;
@@ -2485,6 +2708,10 @@ enum RowAct {
     Rename(usize),
     NewFolder,
     Reveal(usize),
+    /// Pin to Places / Unpin (spec 0.21 F12).
+    Pin(usize, bool),
+    /// Delete: to the Recycle Bin after a confirmation (spec 0.21 F7).
+    Delete(usize),
 }
 
 /// A row's right-click menu: Rename, New Folder, Show in Explorer.
@@ -2509,7 +2736,110 @@ fn row_menu(r: &egui::Response, d: &FileDialog, k: usize, act: &mut Option<RowAc
             *act = Some(RowAct::Reveal(k));
             ui.close();
         }
+        if let Some(e) = d.entries.get(k).filter(|e| e.is_dir) {
+            let path = if d.recent {
+                PathBuf::from(&e.name)
+            } else {
+                d.dir.join(&e.name)
+            };
+            let pinned = d.pins.contains(&path);
+            let label = if pinned {
+                "Unpin from Places"
+            } else {
+                "Pin to Places"
+            };
+            if !d.at_drives() && ui.button(label).clicked() {
+                *act = Some(RowAct::Pin(k, !pinned));
+                ui.close();
+            }
+        }
+        ui.separator();
+        if ui
+            .add_enabled(in_folder, egui::Button::new("Delete (Del)"))
+            .on_hover_text("Move it to the Recycle Bin (asks first)")
+            .clicked()
+        {
+            *act = Some(RowAct::Delete(k));
+            ui.close();
+        }
     });
+}
+
+/// The path bar's folder buttons: (label, folder) from the root to `dir`.
+pub(super) fn path_crumbs(dir: &Path) -> Vec<(String, PathBuf)> {
+    let mut v = Vec::new();
+    let mut at = PathBuf::new();
+    for c in dir.components() {
+        at.push(c.as_os_str());
+        let label = match c {
+            std::path::Component::Prefix(p) => p.as_os_str().to_string_lossy().into_owned(),
+            std::path::Component::RootDir => {
+                // `C:` + `\` is one button: the drive's root.
+                if v.is_empty() {
+                    "/".to_owned()
+                } else {
+                    if let Some(last) = v.last_mut() {
+                        let (_, p): &mut (String, PathBuf) = last;
+                        *p = at.clone();
+                    }
+                    continue;
+                }
+            }
+            other => other.as_os_str().to_string_lossy().into_owned(),
+        };
+        v.push((label, at.clone()));
+    }
+    v
+}
+
+/// The folders in `dir` (names, sorted, hidden ones left out).
+fn subfolders(dir: &Path) -> Vec<String> {
+    let mut v: Vec<String> = list_entries(dir, &[])
+        .map(|es| {
+            es.into_iter()
+                .filter(|e| e.is_dir)
+                .map(|e| e.name)
+                .collect()
+        })
+        .unwrap_or_default();
+    v.sort_by_key(|n| n.to_lowercase());
+    v
+}
+
+/// The Delete question (spec 0.21 F7): nothing goes before Delete is clicked,
+/// and then only to the Recycle Bin.
+fn delete_confirm(ctx: &egui::Context, d: &mut FileDialog) {
+    let Some(name) = d.confirm_delete.clone() else {
+        return;
+    };
+    let mut answer = None;
+    egui::Window::new("Delete")
+        .collapsible(false)
+        .resizable(false)
+        .order(egui::Order::Foreground)
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .show(ctx, |ui| {
+            ui.label(format!("Move \"{name}\" to the Recycle Bin?"));
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui.add(super::theme::danger_button("Delete")).clicked() {
+                    answer = Some(true);
+                }
+                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    answer = Some(false);
+                }
+            });
+        });
+    match answer {
+        Some(true) => {
+            d.confirm_delete = None;
+            if let Err(e) = d.delete_to_bin(&name) {
+                d.note = Some(e);
+            }
+        }
+        Some(false) => d.confirm_delete = None,
+        None => {}
+    }
 }
 
 fn row_act(d: &mut FileDialog, act: Option<RowAct>) {
@@ -2526,6 +2856,21 @@ fn row_act(d: &mut FileDialog, act: Option<RowAct>) {
                 d.note = Some(e);
             }
         }
+        Some(RowAct::Pin(k, on)) => {
+            if let Some(e) = d.entries.get(k) {
+                let p = if d.recent {
+                    PathBuf::from(&e.name)
+                } else {
+                    d.dir.join(&e.name)
+                };
+                d.pin(p, on);
+            }
+        }
+        Some(RowAct::Delete(k)) => {
+            if let Some(e) = d.entries.get(k) {
+                d.confirm_delete = Some(e.name.clone());
+            }
+        }
         Some(RowAct::Reveal(k)) => {
             if let Some(e) = d.entries.get(k) {
                 let p = if d.recent {
@@ -2540,6 +2885,21 @@ fn row_act(d: &mut FileDialog, act: Option<RowAct>) {
         }
         None => {}
     }
+}
+
+/// Del asks to move the selected entry to the Recycle Bin (spec 0.21 F7),
+/// when no text box has the keys.
+fn delete_key(ui: &egui::Ui, d: &mut FileDialog) {
+    if d.renaming.is_some()
+        || d.confirm_delete.is_some()
+        || d.recent
+        || d.at_drives()
+        || ui.ctx().egui_wants_keyboard_input()
+        || !ui.input(|i| i.key_pressed(egui::Key::Delete))
+    {
+        return;
+    }
+    d.confirm_delete = d.selected.clone();
 }
 
 /// F2 renames the selected entry (Explorer's key) when no text box has the keys.
@@ -2676,6 +3036,7 @@ fn file_list(
         return (None, None);
     }
     rename_key(ui, d);
+    delete_key(ui, d);
     let (mut click, mut double) = (None, None);
     let mut ren = d.renaming.clone();
     let ren_focus = std::mem::take(&mut d.rename_focus);
@@ -2835,6 +3196,88 @@ pub(super) fn signature_of(p: &Project) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Files of type (spec 0.21 F10): the whole set, each type, All files.
+    #[test]
+    fn files_of_type_offers_each_type_and_all_files() {
+        let g = DialogPurpose::Open.type_groups();
+        assert_eq!(g[0].1, OPEN_EXTS);
+        assert!(
+            g.iter()
+                .any(|(l, e)| l == "Part (*.ccpart)" && e == &["ccpart"])
+        );
+        assert!(
+            g.iter()
+                .any(|(l, e)| l.starts_with("STEP") && e == &["step", "stp"])
+        );
+        assert!(
+            !g.iter().any(|(_, e)| e == &["stp"]),
+            "stp is a spelling of STEP"
+        );
+        assert_eq!(g.last().map(|x| x.1.clone()), Some(vec!["*"]));
+        // A save never offers All files; one type is one choice.
+        let s = DialogPurpose::Export(ExportFormat::Stl).type_groups();
+        assert_eq!(s.len(), 1);
+        // A narrowed list and All files.
+        let root = std::env::temp_dir().join(format!("cadcraft_types_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        for f in ["a.ccpart", "b.ccasm", "c.txt"] {
+            std::fs::write(root.join(f), b"x").unwrap();
+        }
+        let mut d = FileDialog::new(DialogPurpose::Open, root.clone(), String::new());
+        assert_eq!(d.entries.len(), 2);
+        d.type_k = g.iter().position(|x| x.1 == ["ccasm"]).unwrap();
+        d.refresh();
+        assert_eq!(
+            d.entries
+                .iter()
+                .map(|e| e.name.as_str())
+                .collect::<Vec<_>>(),
+            ["b.ccasm"]
+        );
+        d.type_k = g.len() - 1;
+        d.refresh();
+        assert_eq!(d.entries.len(), 3);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The path bar's buttons (spec 0.21 F9): root first, each a folder.
+    #[test]
+    fn the_path_bar_has_a_button_per_folder() {
+        let p = if cfg!(windows) {
+            PathBuf::from(r"C:\Users\me\Parts")
+        } else {
+            PathBuf::from("/home/me/Parts")
+        };
+        let c = path_crumbs(&p);
+        assert_eq!(c.len(), 4, "{c:?}");
+        assert_eq!(c.last().map(|x| x.1.clone()), Some(p.clone()));
+        assert_eq!(c[3].0, "Parts");
+        assert_eq!(c[2].0, "me");
+        assert!(c[0].1.parent().is_none(), "the root first: {:?}", c[0]);
+    }
+
+    /// Pin to Places (spec 0.21 F12): once, shown as a place, unpinned again.
+    #[test]
+    fn a_pinned_folder_is_a_place_until_unpinned() {
+        let root = std::env::temp_dir().join(format!("cadcraft_pins_{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut d = FileDialog::new(DialogPurpose::Open, root.clone(), String::new());
+        let n = d.places.len();
+        d.pin(root.clone(), true);
+        d.pin(root.clone(), true);
+        assert!(d.pins_changed);
+        assert_eq!(d.pins.len(), 1);
+        assert_eq!(d.places.len(), n + 1);
+        assert_eq!(
+            d.places.last().map(|p| p.to.clone()),
+            Some(Location::Dir(root.clone()))
+        );
+        d.pin(root.clone(), false);
+        assert_eq!(d.places.len(), n);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn target_adds_the_extension() {
