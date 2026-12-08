@@ -79,13 +79,71 @@ impl CadCraftApp {
             return;
         }
         self.checkpoint("Rename");
-        let r = match target {
+        let r = match &target {
             RenameTarget::Feature(_) => self.part_mut().rename_feature(i, &name),
             RenameTarget::Sketch(_) => self.part_mut().rename_sketch(i, &name),
         };
         if let Err(e) = r {
             self.history.cancel();
-            self.file_status = Some(Err(format!("Rename: {e}")));
+            let why = format!("Rename: {e}");
+            self.file_status = Some(Err(why.clone()));
+            // Inventor 2023: the warning offers Edit, back to the typed name in place.
+            self.rename_clash = Some((target, name, why, false));
+        }
+    }
+
+    /// The refused rename's warning (spec 0.21 B4): Edit opens the row's name field again with
+    /// what was typed (all selected), Cancel keeps the old name.
+    pub(super) fn rename_clash_window(&mut self, ctx: &egui::Context) {
+        let Some((target, typed, why, shown)) = self.rename_clash.clone() else {
+            return;
+        };
+        // Keys from the next frame on: the Enter that ended the rename must not answer Edit.
+        if let Some(c) = self.rename_clash.as_mut() {
+            c.3 = true;
+        }
+        let mut answer = None;
+        egui::Window::new("Rename")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.colored_label(super::theme::tokens().warning, "Warning:");
+                    ui.label(why.trim_start_matches("Rename: "));
+                });
+                ui.label(
+                    RichText::new("Edit the name, or keep the old one.")
+                        .small()
+                        .weak(),
+                );
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.add(super::theme::ok_button("Edit")).clicked() {
+                        answer = Some(true);
+                    }
+                    if ui.button("Cancel").clicked() {
+                        answer = Some(false);
+                    }
+                });
+            });
+        if shown && ctx.input(|i| i.key_pressed(Key::Enter)) {
+            answer = Some(true);
+        } else if shown && ctx.input(|i| i.key_pressed(Key::Escape)) {
+            answer = Some(false);
+        }
+        match answer {
+            Some(true) => {
+                self.rename_clash = None;
+                self.file_status = None;
+                ctx.data_mut(|d| d.insert_temp(rename_buffer_id(), (typed, false)));
+                self.rename = Some(target);
+            }
+            Some(false) => {
+                self.rename_clash = None;
+                self.file_status = None;
+            }
+            None => {}
         }
     }
 

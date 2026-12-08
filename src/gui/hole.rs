@@ -185,6 +185,13 @@ impl HoleDraft {
         self.def.centers.len() + self.points.len()
     }
 
+    /// Whether a click on a planar face may create a centre now (spec 0.21 P15): not while the
+    /// positions are the points of an existing sketch (outside Edit Feature), where Allow Center
+    /// Point Creation does not apply and the panel hides it.
+    pub(super) fn creation_applies(&self) -> bool {
+        self.def.sketch.is_empty() || self.edit.is_some()
+    }
+
     /// Moves clicked centre `k` so that its dimension `j` reads `value`.
     pub(super) fn set_dim(&mut self, j: usize, value: Real, expr: Option<String>) {
         let Some(d) = self.dims.get_mut(j) else {
@@ -761,8 +768,7 @@ impl CadCraftApp {
             HolePick::Face(name, at) => {
                 // Edit Feature of a hole on sketch points: new clicks become
                 // Center Points of that sketch at OK (`commit_hole`).
-                let editing_points = d.edit.is_some() && !d.def.sketch.is_empty();
-                if (!d.def.sketch.is_empty() && !editing_points) || !option(&ALLOW_CREATE) {
+                if !d.creation_applies() || !option(&ALLOW_CREATE) {
                     return;
                 }
                 match &d.face {
@@ -1255,6 +1261,18 @@ pub(super) fn thread_lines(c: &hole::CosmeticThread) -> Vec<Vec<Point3>> {
 mod tests {
     use super::*;
     use crate::part::standards::ISO_METRIC;
+
+    /// P15: Allow Center Point Creation applies to a new hole on a face and to Edit Feature,
+    /// never to a new hole on an existing sketch's points (the panel hides it there).
+    #[test]
+    fn center_creation_applies_only_where_it_can() {
+        let mut d = HoleDraft::new();
+        assert!(d.creation_applies());
+        d.def.sketch = "Sketch1".into();
+        assert!(!d.creation_applies());
+        d.edit = Some(0);
+        assert!(d.creation_applies());
+    }
 
     fn thread_faces(part: &PartDocument) -> usize {
         part.body

@@ -569,14 +569,23 @@ impl CadCraftApp {
     /// Opens the component of occurrence `id` in a tab of its own (the
     /// assembly stays open in its tab).
     pub(super) fn open_component(&mut self, id: u32) {
-        let Some(r) = self
+        let Some((r, place)) = self
             .assembly()
             .and_then(|a| a.find(id))
-            .map(|o| o.component)
+            .map(|o| (o.component, o.transform))
         else {
             return;
         };
+        // Spec 0.21 D5: the component is seen from where the assembly was looked at, in its
+        // own coordinates (the occurrence's turn taken off), fitted.
+        let (back, up) = self.camera.frame();
+        let tab = self.active_tab;
         self.open_doc(r);
+        if self.doc_opts.open_with_assembly_camera && self.active_tab != tab && !self.is_drawing() {
+            let inv = place.inverse();
+            self.camera.set_frame(inv * back, inv * up);
+            self.fit_view();
+        }
     }
 
     /// Opens component document `r` (a part or a subassembly) in a tab of

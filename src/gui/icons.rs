@@ -198,6 +198,8 @@ pub enum Icon {
     Parameters,
     /// Rebuild All (two arrows round a part).
     Rebuild,
+    /// Update All Sheets (spec 0.21 W4): two sheets, a turning arrow over them.
+    UpdateSheets,
     Rules,
     Assistant,
     /// AI Connector: a plug joined to a chat bubble.
@@ -2259,6 +2261,22 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, k: &Palette) {
             p.head((2.4, 6.0), (0.0, 1.0), acc);
             p.arc(8.0, 8.0, 6.5, 200.0, 340.0, acc);
             p.head((13.6, 10.0), (0.0, -1.0), acc);
+        }
+        UpdateSheets => {
+            p.rect(1.5, 4.5, 10.0, 15.0, ink);
+            p.line(
+                &[
+                    (3.5, 4.5),
+                    (3.5, 2.5),
+                    (12.0, 2.5),
+                    (12.0, 13.0),
+                    (10.0, 13.0),
+                ],
+                ink,
+            );
+            p.arc(11.0, 11.0, 4.0, 200.0, 340.0, acc);
+            p.head((14.8, 12.0), (0.0, -1.0), acc);
+            p.line(&[(3.5, 8.0), (7.5, 8.0)], hot);
         }
         Undo => {
             p.arc(9.0, 9.0, 4.5, -90.0, 180.0, acc);

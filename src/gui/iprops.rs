@@ -104,8 +104,12 @@ impl CadCraftApp {
                 Some(PathBuf::from(self.file_path.trim())).filter(|p| !p.as_os_str().is_empty())
             }
         };
+        // A document of a file of several (a part edited in place, spec 0.21 D9) is named
+        // itself, not after the file.
+        let several = w.linked.is_none() && self.project.documents().len() > 1;
         let file_name = path
             .as_ref()
+            .filter(|_| !several)
             .and_then(|p| p.file_stem())
             .and_then(|s| s.to_str())
             .map_or_else(|| name.clone(), str::to_owned);

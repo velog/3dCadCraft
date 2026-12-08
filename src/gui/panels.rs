@@ -5761,6 +5761,31 @@ Adaptive: {ADAPTIVE_SKETCH_TIP}"
                 {
                     super::i18n::set_bulgarian(bg);
                 }
+                ui.label(RichText::new("Documents").strong());
+                let o = &mut self.doc_opts;
+                ui.checkbox(&mut o.tab_display_name, "Show Display Name on document tabs")
+                    .on_hover_text(
+                        "A tab shows the document's name (the file's name without its extension when it holds one document); off: the file name, and the document after it when the file holds several",
+                    );
+                ui.checkbox(
+                    &mut o.open_with_assembly_camera,
+                    "Open components with the assembly's view direction",
+                )
+                .on_hover_text(
+                    "A part or subassembly opened from an assembly is seen from where the assembly was looked at, fitted; off: its own default view",
+                );
+                ui.horizontal(|ui| {
+                    ui.label("File dialog starts in");
+                    egui::ComboBox::from_id_salt("opt_dialog_start")
+                        .selected_text(o.dialog_start.label())
+                        .show_ui(ui, |ui| {
+                            for v in super::layout::DialogStart::ALL {
+                                ui.selectable_value(&mut o.dialog_start, v, v.label());
+                            }
+                        });
+                })
+                .response
+                .on_hover_text("Where Open, Save As and the other file dialogs start");
                 }
                 if tab == "Sketch" {
                 ui.label(RichText::new("Sketch").strong());
@@ -5950,18 +5975,47 @@ Adaptive: {ADAPTIVE_SKETCH_TIP}"
                     );
                 }
                 if tab == "Prompts" {
-                ui.label(RichText::new("Prompted Interaction").strong());
-                ui.checkbox(
-                    &mut self.cursor_value_enabled,
-                    "Value and its editor next to the cursor",
-                )
-                .on_hover_text(
-                    "While a command is open its value follows the mouse; typing a number edits it there",
-                );
-                ui.checkbox(&mut self.alias_input, "Show command alias input dialog")
-                    .on_hover_text(
-                        "A letter typed over the view opens a field next to the cursor with the matching commands; Enter or Space starts one (off: a letter starts its command at once)",
+                // Spec 0.21 V4 (Inventor 2026): a search over the prompts' names and texts.
+                let find_id = egui::Id::new("options_prompts_find");
+                let mut find: String = ui.data(|d| d.get_temp(find_id)).unwrap_or_default();
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut find)
+                            .hint_text("Search prompts")
+                            .desired_width(220.0),
                     );
+                    if !find.is_empty()
+                        && super::theme::glyph(ui, super::theme::Glyph::Close)
+                            .on_hover_text("Clear the search")
+                            .clicked()
+                    {
+                        find.clear();
+                    }
+                });
+                ui.data_mut(|d| d.insert_temp(find_id, find.clone()));
+                ui.label(RichText::new("Prompted Interaction").strong());
+                let prompts: [(&mut bool, &str, &str); 2] = [
+                    (
+                        &mut self.cursor_value_enabled,
+                        "Value and its editor next to the cursor",
+                        "While a command is open its value follows the mouse; typing a number edits it there",
+                    ),
+                    (
+                        &mut self.alias_input,
+                        "Show command alias input dialog",
+                        "A letter typed over the view opens a field next to the cursor with the matching commands; Enter or Space starts one (off: a letter starts its command at once)",
+                    ),
+                ];
+                let mut shown = 0;
+                for (on, text, tip) in prompts {
+                    if prompt_matches(&find, text, tip) {
+                        ui.checkbox(on, text).on_hover_text(tip);
+                        shown += 1;
+                    }
+                }
+                if shown == 0 {
+                    ui.label(RichText::new("No prompt matches the search").weak());
+                }
                 }
                 if tab == "Sketch" {
                 ui.checkbox(
@@ -6987,6 +7041,13 @@ impl CadCraftApp {
             .iter()
             .map(|u| u.values.clone())
             .collect();
+        // Spec 0.21 R4: a linked parameter's name tells where its value comes from.
+        let user_links: Vec<Option<String>> = self
+            .part()
+            .user_params
+            .iter()
+            .map(|u| u.link.as_ref().map(|l| self.param_link_source(l)))
+            .collect();
         let rows: Vec<_> = rows.iter().filter(|r| shown(r)).cloned().collect();
         let mut cols = self.param_cols;
         let mut font = self.param_font;
@@ -7241,6 +7302,13 @@ impl CadCraftApp {
                                 if let Some(n) = renamed {
                                     edits.push(Edit::Rename(r.name.clone(), n));
                                 }
+                                let name_resp = match r.owner {
+                                    ParamOwner::User(i) => match user_links.get(i).cloned().flatten() {
+                                        Some(src) => name_resp.on_hover_text(src),
+                                        None => name_resp,
+                                    },
+                                    _ => name_resp,
+                                };
                                 if let Some(src) = drop_on(ui, &name_resp, &r.name) {
                                     edits.push(Edit::Link(r.name.clone(), src));
                                 }
@@ -7881,10 +7949,40 @@ fn progress_bar(ui: &mut egui::Ui) {
     });
 }
 
+/// Application Options › Prompts search (spec 0.21 V4): every word of `find` in the prompt's
+/// name or its explanation, any case.
+fn prompt_matches(find: &str, text: &str, tip: &str) -> bool {
+    let hay = format!("{text} {tip}").to_lowercase();
+    find.to_lowercase()
+        .split_whitespace()
+        .all(|w| hay.contains(w))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::part::{ExtrudeFeature, Operation, Output, RevolveFeature};
+
+    /// V4: the Prompts tab's search reads names and explanations, word by word.
+    #[test]
+    fn the_prompts_search_reads_names_and_texts() {
+        assert!(prompt_matches("", "Show command alias input dialog", ""));
+        assert!(prompt_matches(
+            "ALIAS",
+            "Show command alias input dialog",
+            ""
+        ));
+        assert!(prompt_matches(
+            "cursor number",
+            "Value",
+            "typing a number next to the cursor"
+        ));
+        assert!(!prompt_matches(
+            "alias",
+            "Value and its editor",
+            "follows the mouse"
+        ));
+    }
 
     /// Every kind of Extrude / Revolve has an icon of its own in the browser.
     #[test]

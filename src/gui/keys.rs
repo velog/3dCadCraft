@@ -124,6 +124,30 @@ pub(super) fn panel_ok_key(ui: &egui::Ui, ready: bool) -> bool {
     panel_answer(take_panel_key(ui), ready) == Some(PanelAnswer::Ok)
 }
 
+/// Esc pressed while a menu or drop-down is open belongs to that menu only (spec 0.21 A12): the
+/// key is taken out of this frame's input, so no open command ends with it, and the caller closes
+/// the popups. True when it was taken.
+pub(super) fn escape_closes_popup(popup_open: bool, events: &mut Vec<egui::Event>) -> bool {
+    let is_esc = |e: &egui::Event| {
+        matches!(
+            e,
+            egui::Event::Key {
+                key: egui::Key::Escape,
+                modifiers,
+                ..
+            } if modifiers.is_none()
+        )
+    };
+    let pressed = events
+        .iter()
+        .any(|e| is_esc(e) && matches!(e, egui::Event::Key { pressed: true, .. }));
+    if !popup_open || !pressed {
+        return false;
+    }
+    events.retain(|e| !is_esc(e));
+    true
+}
+
 impl CadCraftApp {
     /// What is open now: the one place that lists every command.
     pub(super) fn open_state(&self) -> OpenState {
@@ -133,7 +157,7 @@ impl CadCraftApp {
             && (self.tools.pattern_dialog.is_some()
                 || self.tools.has_dialog()
                 || self.tools.edit_pattern.is_some());
-        let open: [(bool, &'static str); 36] = [
+        let open: [(bool, &'static str); 37] = [
             (self.doctor.is_some(), "Sketch Doctor"),
             (self.fa_tool_open(), "Frame Analysis"),
             (self.text_draft.is_some(), "Text"),
@@ -172,6 +196,7 @@ impl CadCraftApp {
             ),
             (self.relink.is_some(), "Replace Reference"),
             (self.confirm_delete.is_some(), "Delete Features"),
+            (self.rename_clash.is_some(), "Rename"),
             (self.rename.is_some(), "Rename"),
             (self.ff_edit.is_some(), "Edit Form"),
             (self.cons.draft.is_some(), "Constrain"),
@@ -194,6 +219,33 @@ impl CadCraftApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn esc(pressed: bool) -> egui::Event {
+        egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    /// Esc on an open menu closes the menu only: the key never reaches the command
+    /// (the drawing views' Next / Back / Done menu ended the command too).
+    #[test]
+    fn escape_on_an_open_menu_is_the_menu_s() {
+        let mut ev = vec![esc(true), esc(false), egui::Event::Text("a".into())];
+        assert!(escape_closes_popup(true, &mut ev));
+        assert_eq!(ev.len(), 1);
+        let mut ev = vec![esc(true), esc(false)];
+        assert!(!escape_closes_popup(false, &mut ev), "no menu: Esc stays");
+        assert_eq!(ev.len(), 2);
+        let mut ev = vec![egui::Event::Text("a".into())];
+        assert!(
+            !escape_closes_popup(true, &mut ev),
+            "no Esc: nothing to take"
+        );
+    }
 
     fn open(name: &'static str) -> OpenState {
         OpenState {

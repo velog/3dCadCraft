@@ -25,6 +25,43 @@ pub(super) struct LinkUi {
 }
 
 impl CadCraftApp {
+    /// Where linked parameter `link` reads its value, for its tooltip (spec 0.21 R4): the
+    /// source parameter and the document with its file, or the CSV file's full path.
+    pub(super) fn param_link_source(&self, link: &ParamLink) -> String {
+        match link {
+            ParamLink::Document { source, name } => {
+                let doc = self
+                    .project
+                    .document(source.document)
+                    .map(|d| d.name.clone());
+                let file = match source.library {
+                    Some(lib) => self
+                        .library_path(lib)
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_else(|| "a linked file that was not found".to_owned()),
+                    None if self.file_path.trim().is_empty() => {
+                        "this file (not saved yet)".to_owned()
+                    }
+                    None => self.file_path.trim().to_owned(),
+                };
+                match doc.filter(|_| source.library.is_none()) {
+                    Some(d) => format!(
+                        "Linked to {name} of {d}
+File: {file}"
+                    ),
+                    None => format!(
+                        "Linked to {name}
+File: {file}"
+                    ),
+                }
+            }
+            ParamLink::Csv { path, name } => format!(
+                "Linked to row {name} of a CSV sheet
+File: {path}"
+            ),
+        }
+    }
+
     /// The Link... window (one Undo step per Link / Break Link).
     pub(super) fn param_link_window(&mut self, ctx: &egui::Context) {
         if !self.param_link.open {

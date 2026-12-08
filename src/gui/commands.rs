@@ -3097,7 +3097,7 @@ pub static COMMANDS: &[Command] = &[
         .alias(&["RC"])
         .at(&[N_REVISION])
         .tip("A cloud round a change: click its corners, double-click closes it"),
-    dp("drw.update_all", "Update All Sheets", "Обновяване на всички листове", Icon::Rebuild, Dp::UpdateAllSheets)
+    dp("drw.update_all", "Update All Sheets", "Обновяване на всички листове", Icon::UpdateSheets, Dp::UpdateAllSheets)
         .alias(&["UAS"])
         .at(&[G_UPDATE])
         .tip("Update the views of every sheet"),
