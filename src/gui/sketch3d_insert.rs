@@ -212,11 +212,12 @@ impl CadCraftApp {
             return;
         };
         let (_, size) = self.sk3_body_frame();
-        // Project to Surface and Intersection Curve: the exact curve, as the
-        // regeneration computes it (the display triangles' `lines` otherwise).
+        // Project to Surface, Intersection and Silhouette Curve: the exact
+        // curve, as the regeneration computes it (the display triangles'
+        // `lines` otherwise).
         let exact = matches!(
             def,
-            CurveDef::Project { .. } | CurveDef::Intersection { .. }
+            CurveDef::Project { .. } | CurveDef::Intersection { .. } | CurveDef::Silhouette { .. }
         );
         let pieces = if exact {
             let part = self.part();

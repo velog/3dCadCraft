@@ -306,8 +306,20 @@ pub fn project_onto(curves: &[Vec<Point3>], tris: &[Tri], how: Projection) -> Ve
 /// The silhouette of the triangles `faces` (one list per face of a body) seen
 /// along `dir`: the edges between a triangle facing `dir` and one facing away,
 /// inside a face or between faces meeting smoothly (within 30°); sharp model
-/// edges are edges already.
+/// edges are edges already. A plane seen edge-on gives none.
 pub fn silhouette(faces: &[Vec<(Tri, Vector3)>], dir: Vector3) -> Vec<[Point3; 2]> {
+    silhouette_tagged(faces, dir)
+        .into_iter()
+        .map(|(s, _)| s)
+        .collect()
+}
+
+/// [`silhouette`] with the faces (indices into `faces`) of the two triangles
+/// along each edge.
+pub fn silhouette_tagged(
+    faces: &[Vec<(Tri, Vector3)>],
+    dir: Vector3,
+) -> Vec<([Point3; 2], [usize; 2])> {
     let Some(d) = dir.try_normalize(1e-12) else {
         return Vec::new();
     };
@@ -316,16 +328,16 @@ pub fn silhouette(faces: &[Vec<(Tri, Vector3)>], dir: Vector3) -> Vec<[Point3; 2
         (k(p.x), k(p.y), k(p.z))
     };
     type K = (i64, i64, i64);
-    /// The normals of the triangles along an edge, and the edge.
-    type Sides = Vec<(Vector3, [Point3; 2])>;
+    /// The normals of the triangles along an edge, the edge and the face.
+    type Sides = Vec<(Vector3, [Point3; 2], usize)>;
     let mut edges: HashMap<(K, K), Sides> = HashMap::new();
-    for f in faces {
+    for (fi, f) in faces.iter().enumerate() {
         for (t, n) in f {
             for i in 0..3 {
                 let (a, b) = (t[i], t[(i + 1) % 3]);
                 let (ka, kb) = (key(&a), key(&b));
                 let k = if ka <= kb { (ka, kb) } else { (kb, ka) };
-                edges.entry(k).or_default().push((*n, [a, b]));
+                edges.entry(k).or_default().push((*n, [a, b], fi));
             }
         }
     }
@@ -333,11 +345,14 @@ pub fn silhouette(faces: &[Vec<(Tri, Vector3)>], dir: Vector3) -> Vec<[Point3; 2
     edges
         .into_values()
         .filter_map(|v| {
-            let [(n1, s), (n2, _)] = v.as_slice() else {
+            let [(n1, s, f1), (n2, _, f2)] = v.as_slice() else {
                 return None;
             };
             let (a, b) = (n1.dot(&d), n2.dot(&d));
-            ((a > 0.0) != (b > 0.0) && n1.dot(n2) >= smooth).then_some(*s)
+            // A real turn away: a plane seen edge-on has normals off square to
+            // `d` by rounding only (as the drawings' outlines, `hlr`).
+            let turns = (a > 0.0) != (b > 0.0) && a.abs() > 1e-9 && b.abs() > 1e-9;
+            (turns && n1.dot(n2) >= smooth).then_some((*s, [*f1, *f2]))
         })
         .collect()
 }
@@ -666,27 +681,127 @@ pub fn project_exact(
 /// the span's middle carried onto the curve. Points that cannot be carried
 /// keep their place.
 pub fn meet_exact(line: &[Point3], a: &dyn Snap, b: &dyn Snap, r: Refine) -> Vec<Point3> {
-    let carry = |x: Point3, near: Point3| meet_onto(a, b, x, near, r.reach);
-    let pts: Vec<(Real, Point3)> = line
-        .iter()
-        .enumerate()
-        .map(|(i, &x)| (i as Real, carry(x, x).unwrap_or(x)))
-        .collect();
-    let mut pts = pts;
-    pts.dedup_by(|x, y| (x.1 - y.1).norm() < 1e-9);
-    if pts.len() < 2 {
-        return pts.into_iter().map(|x| x.1).collect();
-    }
-    // The curve's point "at" a parameter: the current spline's middle carried
-    // onto the curve. Parameters are the polyline's indices, so the span is
-    // found again from them.
-    let off = |x: Point3, near: Point3| {
+    let carry = |x: Point3, near: Point3, _: Vector3| meet_onto(a, b, x, near, r.reach);
+    let off = |x: Point3, near: Point3, _: Vector3| {
         let d = |s: &dyn Snap| match s.foot(x, near) {
             Some((f, _)) => (f - x).norm(),
             None => Real::INFINITY,
         };
         d(a).max(d(b))
     };
+    refine_carried(line, &carry, &off, r)
+}
+
+/// How far a point of the display triangles' outline may lie from the exact
+/// one: up to half a facet's turn times the radius (~0.3 mm on a Ø20 turned
+/// in 96 sectors), so 25 × the reach of a foot point (0.05 × the part's size).
+pub fn silhouette_reach(r: Refine) -> Real {
+    25.0 * r.reach
+}
+
+/// The point of the silhouette seen along `d` near `x` (a point of the
+/// display triangles' outline, `t` the outline's direction there): the foot
+/// of `x` on the surface, then Newton steps on n·d = 0 along the surface
+/// square to the outline (n × t, so the point does not slide along it), the
+/// slope taken a small step away. `None` where it does not converge within
+/// `reach` of `x` (a plane seen edge-on: n·d is 0 or never changes).
+pub fn silhouette_onto(
+    snap: &dyn Snap,
+    d: Vector3,
+    t: Vector3,
+    x: Point3,
+    near: Point3,
+    reach: Real,
+) -> Option<Point3> {
+    let d = d.try_normalize(1e-12)?;
+    let (mut p, mut n) = snap.foot(x, near)?;
+    let h = 1e-6 * reach;
+    for _ in 0..40 {
+        let g = n.dot(&d);
+        if g.abs() < 1e-14 {
+            break;
+        }
+        // Square to the outline in the tangent plane; along d's tangential
+        // part where the outline's direction is unknown or along the normal.
+        let w = n
+            .cross(&t)
+            .try_normalize(1e-6)
+            .or_else(|| (d - n * g).try_normalize(1e-12))?;
+        // Searched from the point reached (on the surface): the silhouette
+        // may cross into a neighbouring face (a revolve's sectors, a
+        // spline's knots), where `near`'s face would hold the foot at its
+        // edge.
+        let (p1, n1) = snap.foot(p + w * h, p)?;
+        let moved = (p1 - p).dot(&w);
+        let slope = (n1.dot(&d) - g) / moved;
+        if !slope.is_finite() || slope.abs() < 1e-9 / reach {
+            return None;
+        }
+        let s = (-g / slope).clamp(-0.25 * reach, 0.25 * reach);
+        let (q, m) = snap.foot(p + w * s, p)?;
+        let step = (q - p).norm();
+        (p, n) = (q, m);
+        if step < 1e-13 * (1.0 + p.coords.norm()) {
+            break;
+        }
+    }
+    (n.dot(&d).abs() < 1e-9 && (p - x).norm() <= reach).then_some(p)
+}
+
+/// [`silhouette_onto`] for a chain of the display triangles' silhouette:
+/// each point carried onto the exact silhouette, then points added until the
+/// spline through them stays within `r.tol` of it.
+pub fn silhouette_exact(line: &[Point3], snap: &dyn Snap, d: Vector3, r: Refine) -> Vec<Point3> {
+    let reach = silhouette_reach(r);
+    let carry = |x: Point3, near: Point3, t: Vector3| silhouette_onto(snap, d, t, x, near, reach);
+    // How far a point of the spline lies from the silhouette (its carried
+    // point; from the surface where it cannot be carried).
+    let off = |x: Point3, near: Point3, t: Vector3| match carry(x, near, t) {
+        Some(y) => (y - x).norm(),
+        None => match snap.foot(x, near) {
+            Some((f, _)) => (f - x).norm(),
+            None => Real::INFINITY,
+        },
+    };
+    // Refined to half the tolerance: only the spans' middles are measured,
+    // and the display outline a curved face starts from changes from build to
+    // build (a torus came out 2 % over the full tolerance once).
+    let half = Refine {
+        tol: 0.5 * r.tol,
+        ..r
+    };
+    refine_carried(line, &carry, &off, half)
+}
+
+/// A polyline carried point by point onto an exact curve by
+/// `carry(x, near, t)` (`near` a point already on it, or `x` itself; `t`
+/// the polyline's direction there), then refined until the spline through
+/// its points keeps within `r.tol` of it: each new point is a span's middle
+/// carried onto the curve; `off` measures a spline point's distance at a
+/// quarter and three quarters. Points that cannot be carried keep their
+/// place.
+pub fn refine_carried(
+    line: &[Point3],
+    carry: &dyn Fn(Point3, Point3, Vector3) -> Option<Point3>,
+    off: &dyn Fn(Point3, Point3, Vector3) -> Real,
+    r: Refine,
+) -> Vec<Point3> {
+    let n = line.len();
+    let tangent = |i: usize| -> Vector3 {
+        if n < 2 {
+            return Vector3::zeros();
+        }
+        line[(i + 1).min(n - 1)] - line[i.saturating_sub(1)]
+    };
+    let mut pts: Vec<(Real, Point3)> = line
+        .iter()
+        .enumerate()
+        .map(|(i, &x)| (i as Real, carry(x, x, tangent(i)).unwrap_or(x)))
+        .collect();
+    pts.dedup_by(|x, y| (x.1 - y.1).norm() < 1e-9);
+    if pts.len() < 2 {
+        return pts.into_iter().map(|x| x.1).collect();
+    }
     let mut cur = pts;
     for _ in 0..16 {
         if cur.len() >= r.cap {
@@ -696,11 +811,14 @@ pub fn meet_exact(line: &[Point3], a: &dyn Snap, b: &dyn Snap, r: Refine) -> Vec
         let spans = crate::part::sketch3d::interpolation_spans(&ps);
         let mut add = Vec::new();
         for (i, sp) in spans.iter().enumerate() {
+            let t = ps[i + 1] - ps[i];
             let m = bezier_at(sp, 0.5);
-            let Some(y) = carry(m, ps[i]) else { continue };
+            let Some(y) = carry(m, ps[i], t) else {
+                continue;
+            };
             let mut err = (y - m).norm();
-            for t in [0.25, 0.75] {
-                err = err.max(off(bezier_at(sp, t), ps[i]));
+            for u in [0.25, 0.75] {
+                err = err.max(off(bezier_at(sp, u), ps[i], t));
             }
             if err > r.tol && (y - ps[i]).norm() > 1e-9 && (y - ps[i + 1]).norm() > 1e-9 {
                 add.push((i, 0.5 * (cur[i].0 + cur[i + 1].0), y));

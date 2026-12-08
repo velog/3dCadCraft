@@ -6120,6 +6120,19 @@ fn slot_rows(rows: &mut Rows<'_>) {
             std::hint::black_box(t.update_derived(&inp));
         }),
     ));
+    // Silhouette Curve on the exact surfaces (rule 20: one OK): the slotted
+    // plate's 48 round slot ends seen slanted, each outline line carried
+    // onto n·d = 0 by Newton steps on the exact cylinders.
+    let sil = CurveDef::Silhouette {
+        dir: [1.0, 0.3, 0.0],
+    };
+    rows.push((
+        "3D sketch: an exact Silhouette Curve of a slotted plate",
+        150.0,
+        median_ms(3, || {
+            std::hint::black_box(derived::pieces(&sil, &inp, 24).unwrap());
+        }),
+    ));
 }
 
 /// The part completion cases alone (`cargo test --release --test perf part_completion`).
