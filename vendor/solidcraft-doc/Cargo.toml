@@ -7,10 +7,10 @@ license = "MIT OR Apache-2.0"
 
 
 [dependencies]
-solidcore-record = { git = "https://github.com/tangency-labs/solidcraft", rev = "2bddc670feb7f63c67f446e939d0ddbc536ede90" }
-solidcraft-geom = { git = "https://github.com/tangency-labs/solidcraft", rev = "2bddc670feb7f63c67f446e939d0ddbc536ede90" }
-solidcraft-kernel = { git = "https://github.com/tangency-labs/solidcraft", rev = "2bddc670feb7f63c67f446e939d0ddbc536ede90" }
-solidcraft-profile = { git = "https://github.com/tangency-labs/solidcraft", rev = "2bddc670feb7f63c67f446e939d0ddbc536ede90" }
+solidcore-record = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
+solidcraft-geom = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
+solidcraft-kernel = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
+solidcraft-profile = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
 thiserror = "2"

@@ -46,12 +46,13 @@ slotmap = { version = "1.1", features = ["serde"] }
 
 # Exact B-rep kernel: SolidCraft's kernel crate (MIT OR Apache-2.0, built on
 # truck, Apache-2.0), pinned to a reviewed commit. See ATTRIBUTION.md.
-solidcraft-kernel = { git = "https://github.com/tangency-labs/solidcraft", rev = "2bddc670feb7f63c67f446e939d0ddbc536ede90" }
-solidcraft-geom = { git = "https://github.com/tangency-labs/solidcraft", rev = "2bddc670feb7f63c67f446e939d0ddbc536ede90" }
-solidcore-record = { git = "https://github.com/tangency-labs/solidcraft", rev = "2bddc670feb7f63c67f446e939d0ddbc536ede90" }
+solidcraft-kernel = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
+solidcraft-geom = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
+solidcore-record = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
+solidcraft-kernel-services = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
 # Sheet metal (5.6): SolidCraft's sheet body model (flat pattern, bends, flanges),
 # reached only through `kernel::exact::sheet_metal`. See ATTRIBUTION.md.
-solidcraft-doc = { git = "https://github.com/tangency-labs/solidcraft", rev = "2bddc670feb7f63c67f446e939d0ddbc536ede90" }
+solidcraft-doc = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
 
 # --- Serialization (file format + JSON-RPC/MCP payloads) -------------------
 serde = { version = "1.0", features = ["derive", "rc"] }
@@ -115,7 +116,7 @@ opt-level = 0
 
 # solidcore is one very large crate: its full debug info got rustc killed on a Linux
 # machine (out of memory, SIGKILL). Line tables keep file:line in backtraces.
-[profile.dev.package.solidcore]
+[profile.dev.package.solidcore-kernel]
 debug = "line-tables-only"
 
 [profile.release]
@@ -123,20 +124,33 @@ lto = "thin"
 codegen-units = 1
 
 # One codegen unit for all of solidcore needs the most memory of the whole build.
-[profile.release.package.solidcore]
+[profile.release.package.solidcore-kernel]
 codegen-units = 16
 
 
 [patch."https://github.com/tangency-labs/solidcraft"]
 solidcraft-doc = { path = "vendor/solidcraft-doc" }
-solidcraft-kernel = { path = "vendor/solidcraft-kernel" }
-# SolidCraft carries solidcore as a subtree (solidcore main 6859c70, 2026-12-01); every solidcore
-# crate is our fork's instead: that commit plus our speed fixes (branch fix/tangent-chain-cert of our
-# fork velog/solidcore: solidcore-update4 + the tangent-end rib fix; vendor/README.md lists them).
+# solidcore's adapter (the code behind the `solidcraft-kernel` router) with our changes: vendor/README.md.
+solidcraft-kernel-solidcore = { path = "vendor/solidcraft-kernel-solidcore" }
+# SolidCraft carries solidcore as a subtree (solidcore main 7307102, 2026-12-08); every solidcore
+# crate is our fork's instead: that commit plus our fixes (branch solidcore-update5 of our fork
+# velog/solidcore, here its local clone until it is pushed; vendor/README.md lists them).
 # Drop it when upstream has them.
-solidcore = { git = "https://github.com/velog/solidcore", rev = "77e44ca1e9fe204988faea4a3b0d9bdd172ae800" }
-solidcore-record = { git = "https://github.com/velog/solidcore", rev = "77e44ca1e9fe204988faea4a3b0d9bdd172ae800" }
-solidcore-ops = { git = "https://github.com/velog/solidcore", rev = "77e44ca1e9fe204988faea4a3b0d9bdd172ae800" }
-solidcore-tess = { git = "https://github.com/velog/solidcore", rev = "77e44ca1e9fe204988faea4a3b0d9bdd172ae800" }
-solidcore-step = { git = "https://github.com/velog/solidcore", rev = "77e44ca1e9fe204988faea4a3b0d9bdd172ae800" }
-solidcore-cadir = { git = "https://github.com/velog/solidcore", rev = "77e44ca1e9fe204988faea4a3b0d9bdd172ae800" }
+solidcore = { path = "G:/bs/score5/crates/solidcore" }
+solidcore-kernel = { path = "G:/bs/score5/crates/solidcore-kernel" }
+solidcore-blend = { path = "G:/bs/score5/crates/solidcore-blend" }
+solidcore-sweep = { path = "G:/bs/score5/crates/solidcore-sweep" }
+solidcore-offset = { path = "G:/bs/score5/crates/solidcore-offset" }
+solidcore-deform = { path = "G:/bs/score5/crates/solidcore-deform" }
+solidcore-numerics = { path = "G:/bs/score5/crates/solidcore-numerics" }
+solidcore-failure = { path = "G:/bs/score5/crates/solidcore-failure" }
+solidcore-convert = { path = "G:/bs/score5/crates/solidcore-convert" }
+cad-values = { path = "G:/bs/score5/crates/cad-values" }
+cad-refusals = { path = "G:/bs/score5/crates/cad-refusals" }
+cad-mesh = { path = "G:/bs/score5/crates/cad-mesh" }
+cad-geom = { path = "G:/bs/score5/crates/cad-geom" }
+cad-nurbs = { path = "G:/bs/score5/crates/cad-nurbs" }
+solidcore-record = { path = "G:/bs/score5/crates/solidcore-record" }
+solidcore-ops = { path = "G:/bs/score5/crates/solidcore-ops" }
+solidcore-tess = { path = "G:/bs/score5/crates/solidcore-tess" }
+solidcore-step = { path = "G:/bs/score5/crates/solidcore-step" }
