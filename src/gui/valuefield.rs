@@ -261,6 +261,9 @@ pub fn value_field(ui: &mut egui::Ui, spec: &FieldSpec) -> Option<String> {
         // Parameter autocomplete (Inventor 2027.2): the list under the field
         // takes Up / Down / Enter / Esc before the text box sees them.
         let focused = ui.memory(|m| m.has_focus(te_id));
+        // Ctrl+Down opens the field's `>` menu (Inventor 2025, spec 0.21 P5).
+        let open_menu = focused
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::ArrowDown));
         let complete = if focused && editing.is_some() {
             completion_keys(ui, spec, &mut text)
         } else {
@@ -361,7 +364,7 @@ pub fn value_field(ui: &mut egui::Ui, spec: &FieldSpec) -> Option<String> {
                 ui.memory_mut(|m| m.request_focus(te_id));
             }
         }
-        ui.menu_button("›", |ui| {
+        let menu = ui.menu_button("›", |ui| {
             ui.menu_button("List Parameters", |ui| {
                 let mut any = false;
                 for p in spec
@@ -421,9 +424,15 @@ pub fn value_field(ui: &mut egui::Ui, spec: &FieldSpec) -> Option<String> {
                 ui.data_mut(|d| d.insert_temp(super::show_dims::request_id(), spec.id));
                 ui.close();
             }
-        })
-        .response
-        .on_hover_text("Parameters, recent values");
+        });
+        if open_menu {
+            egui::Popup::open_id(
+                ui.ctx(),
+                egui::Popup::default_response_id(&menu.response),
+            );
+        }
+        menu.response
+            .on_hover_text("Parameters, recent values (Ctrl+Down in the field)");
     });
     // The If window of this field (`>` → If...).
     let title = spec.name.filter(|n| !n.is_empty()).unwrap_or("value");

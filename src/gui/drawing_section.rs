@@ -143,7 +143,58 @@ impl DetailDraft {
     }
 }
 
+impl SectionDraft {
+    /// Its inputs for Next / Back (rule 21): (parent, line points, line ended).
+    pub(super) fn step_state(&self) -> (bool, usize, bool) {
+        (self.parent.is_some(), self.pts.len(), self.done)
+    }
+
+    /// Back to input `k` (0 parent, 1 line): that input and the later ones
+    /// are picked again.
+    pub(super) fn back_to(&mut self, k: usize) {
+        if k == 0 {
+            *self = Self::default();
+        } else {
+            self.pts.clear();
+            self.done = false;
+            self.sketch = None;
+        }
+    }
+}
+
+impl DetailDraft {
+    /// Its inputs for Next / Back (rule 21): parent, centre, size set.
+    pub(super) fn step_state(&self) -> [bool; 3] {
+        [
+            self.parent.is_some(),
+            self.center.is_some(),
+            self.size.is_some(),
+        ]
+    }
+
+    /// Back to input `k` (0 parent, 1 centre, 2 size).
+    pub(super) fn back_to(&mut self, k: usize) {
+        if k == 0 {
+            self.parent = None;
+        }
+        if k <= 1 {
+            self.center = None;
+        }
+        self.size = None;
+    }
+}
+
 impl AuxDraft {
+    /// Whether the edge is picked (Next / Back, rule 21).
+    pub(super) fn has_edge(&self) -> bool {
+        self.edge.is_some()
+    }
+
+    /// Back to the edge.
+    pub(super) fn back_to_edge(&mut self) {
+        self.edge = None;
+    }
+
     /// Status-bar prompt.
     pub(super) fn prompt(&self) -> &'static str {
         match self.edge {

@@ -2125,6 +2125,20 @@ impl DrawingDocument {
         true
     }
 
+    /// Moves view `id` of the active sheet to `at` alone (Inventor 2027.2: Alt
+    /// while dragging): its aligned children stay where they are and its own
+    /// alignment to its parent is not applied; a plain move aligns it again.
+    pub fn move_view_alone(&mut self, id: u32, at: [f64; 2]) -> bool {
+        let Some(v) = self.sheet_mut().and_then(|s| s.view_mut(id)) else {
+            return false;
+        };
+        if (v.position[0] - at[0]).hypot(v.position[1] - at[1]) < 1e-9 {
+            return false;
+        }
+        v.position = at;
+        true
+    }
+
     /// Deletes view `id` of the active sheet and every view projected from
     /// it (Inventor asks; dependents go with it). Returns the ids removed.
     pub fn delete_view(&mut self, id: u32) -> Vec<u32> {

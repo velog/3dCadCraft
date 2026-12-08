@@ -64,6 +64,9 @@ impl CadCraftApp {
         if self.editing.is_some() {
             return self.sketch_steps();
         }
+        if self.is_drawing() {
+            return self.drw_flow();
+        }
         if let Some(f) = self.constrain_flow() {
             return Some(f);
         }
@@ -390,6 +393,10 @@ impl CadCraftApp {
         }
         if self.editing.is_some() {
             self.sketch_step_activate(key);
+            return;
+        }
+        if self.is_drawing() {
+            self.drw_step_activate(key);
             return;
         }
         if self.constrain_activate(key) {

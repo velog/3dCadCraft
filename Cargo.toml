@@ -33,7 +33,7 @@ default = ["gui"]
 # egui UI + wgpu renderer. eframe re-exports its own wgpu (`eframe::wgpu`), so we
 # deliberately don't depend on `wgpu` directly: that guarantees a single wgpu
 # version in the dependency graph.
-gui = ["dep:eframe", "dep:chrono", "dep:image"]
+gui = ["dep:eframe", "dep:chrono", "dep:image", "dep:trash"]
 
 [dependencies]
 # Everything below the GUI; `src/lib.rs` re-exports its modules.
@@ -85,6 +85,9 @@ eframe = { version = "0.36", optional = true, default-features = false, features
 ] }
 # Local times in the file dialog (already in the tree through truck-stepio).
 chrono = { version = "0.4", optional = true, default-features = false, features = ["clock"] }
+# The file dialog's Delete moves to the Recycle Bin / trash (MIT; its platform
+# calls stay inside it: our crates keep `unsafe_code = "forbid"`).
+trash = { version = "5", optional = true }
 
 [dev-dependencies]
 approx = "0.5"

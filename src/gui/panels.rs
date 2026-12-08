@@ -237,6 +237,12 @@ pub(super) fn tree_fold(
     st
 }
 
+/// Whether a browser row named `name` with id `id` is kept by the search
+/// `query` (already lower case; empty keeps every row).
+pub(super) fn row_matches(query: &str, name: &str, id: &str) -> bool {
+    query.is_empty() || name.to_lowercase().contains(query) || id.to_lowercase().contains(query)
+}
+
 impl CadCraftApp {
     /// Model Browser: project → documents → Origin, features, sketches.
     pub(super) fn browser(&mut self, ui: &mut egui::Ui) {
@@ -264,6 +270,10 @@ impl CadCraftApp {
             .iter()
             .map(|d| (d.id, d.name.clone(), d.data.kind()))
             .collect();
+        if !self.is_assembly() && !self.is_drawing() {
+            self.part_search_row(ui);
+            self.follow_view_selection();
+        }
         egui::ScrollArea::vertical().show(ui, |ui| {
             let project_label = RichText::new(self.project.name.clone()).strong();
             ui.horizontal(|ui| {
@@ -414,6 +424,68 @@ impl CadCraftApp {
         {
             self.file_status = Some(Err(format!("Open File Location: {e}")));
         }
+    }
+
+    /// The part browser's search field (spec 0.21 B1), as the assembly browser's:
+    /// Ctrl+F focuses it, Esc in it clears it.
+    fn part_search_row(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            let r = ui.add(
+                egui::TextEdit::singleline(&mut self.part_search)
+                    .hint_text("Search")
+                    .desired_width(ui.available_width() - 28.0),
+            );
+            if std::mem::take(&mut self.part_search_focus) {
+                r.request_focus();
+            }
+            if r.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.part_search.clear();
+            }
+            if ui
+                .add_enabled(
+                    !self.part_search.is_empty(),
+                    super::theme::GlyphButton(super::theme::Glyph::Close),
+                )
+                .on_hover_text("Clear the search")
+                .clicked()
+            {
+                self.part_search.clear();
+            }
+        });
+    }
+
+    /// AutoScroll (spec 0.21 B2): when the selection changes, the row of the
+    /// feature that owns its last item is scrolled into sight this frame.
+    fn follow_view_selection(&mut self) {
+        self.browser_scroll = None;
+        if self.sel == self.browser_seen {
+            return;
+        }
+        self.browser_seen = self.sel.clone();
+        let part = self.part();
+        let owner = match self.sel.last() {
+            Some(super::select::SelItem::Feature(id)) => Some(id.clone()),
+            Some(super::select::SelItem::Face(n) | super::select::SelItem::Vertex(n)) => {
+                Some(crate::document::feature_of_face(n).to_owned())
+            }
+            Some(super::select::SelItem::Body(n)) => {
+                Some(crate::document::feature_of_face(n).to_owned())
+            }
+            Some(super::select::SelItem::Edge(e)) => {
+                // The newer of the edge's two faces' features (a Fillet's round
+                // over the Extrusion it rounds).
+                part.body
+                    .edge_faces(*e)
+                    .iter()
+                    .filter_map(|f| part.body.face(*f).and_then(|f| f.name.as_deref()))
+                    .map(crate::document::feature_of_face)
+                    .filter_map(|id| part.features.iter().position(|f| f.id() == id))
+                    .max()
+                    .map(|k| part.features[k].id().to_owned())
+            }
+            _ => None,
+        };
+        self.browser_scroll = owner.filter(|id| part.features.iter().any(|f| f.id() == id));
     }
 
     fn browser_cmd(&mut self, cmd: BrowserCmd) {
@@ -835,6 +907,21 @@ impl CadCraftApp {
                 // sketch stays where it was created. The End of Part marker
                 // stands where the history stops; below it everything is
                 // rolled back (greyed).
+                // The search (spec 0.21 B1) keeps the rows whose name or id holds the
+                // text, and a feature whose sketches do.
+                let query = self.part_search.trim().to_lowercase();
+                let sketch_hit = |i: usize| {
+                    let ps = &part.sketches[i];
+                    row_matches(&query, &ps.name, &ps.id)
+                };
+                let feature_hit = |f: &Feature| {
+                    row_matches(&query, f.name(), f.id())
+                        || f.sketch_ids().iter().any(|id| {
+                            part.sketches
+                                .iter()
+                                .any(|ps| ps.id == *id && row_matches(&query, &ps.name, &ps.id))
+                        })
+                };
                 let mut listed = vec![false; part.sketches.len()];
                 let n = part.features.len();
                 let eop = part.eop_index();
@@ -843,23 +930,36 @@ impl CadCraftApp {
                         let at = ps.after_features.unwrap_or(n).min(n);
                         if !listed[i] && at == pos && part.consumers(&ps.id).is_empty() {
                             listed[i] = true;
-                            self.sketch_row(ui, i, cmds);
+                            if sketch_hit(i) {
+                                self.sketch_row(ui, i, cmds);
+                            }
                         }
                     }
-                    if pos == eop {
+                    if pos == eop && query.is_empty() {
                         self.eop_row(ui, cmds);
                     }
                     if let Some(f) = part.features.get(pos) {
-                        self.feature_node(ui, pos, f, &mut listed, cmds);
+                        if feature_hit(f) {
+                            self.feature_node(ui, pos, f, &mut listed, cmds);
+                        } else {
+                            for id in f.sketch_ids() {
+                                if let Some(i) = part.sketches.iter().position(|ps| ps.id == id) {
+                                    listed[i] = true;
+                                }
+                            }
+                        }
                     }
                 }
                 for (i, done) in listed.iter().enumerate() {
-                    if !done {
+                    if !done && sketch_hit(i) {
                         self.sketch_row(ui, i, cmds);
                     }
                 }
                 for k in 0..part.sketches3d.len() {
-                    self.sketch3d_row(ui, k, cmds);
+                    let s = &part.sketches3d[k];
+                    if row_matches(&query, &s.name, &s.id) {
+                        self.sketch3d_row(ui, k, cmds);
+                    }
                 }
             });
     }
@@ -997,6 +1097,9 @@ impl CadCraftApp {
             .selectable_label(selected, text)
             .interact(egui::Sense::drag())
             .on_hover_text(tip);
+        if self.browser_scroll.as_deref() == Some(id) {
+            r.scroll_to_me(None);
+        }
         if r.hovered() && !suppressed && !rolled {
             cmds.push(BrowserCmd::Hover(id.to_owned()));
         }
@@ -5955,22 +6058,31 @@ pub(super) fn psection<R>(
     body: impl FnOnce(&mut egui::Ui) -> R,
 ) -> Option<R> {
     ui.add_space(2.0);
-    let r = egui::collapsing_header::CollapsingState::load_with_default_open(
+    let state = egui::collapsing_header::CollapsingState::load_with_default_open(
         ui.ctx(),
         ui.make_persistent_id(("psection", id)),
         true,
-    )
-    .show_header(ui, |ui| {
-        ui.label(RichText::new(title).strong());
-    })
-    .body(|ui| {
-        egui::Grid::new(("pgrid", id))
-            .num_columns(2)
-            .min_col_width(label_width(ui.ctx()))
-            .spacing([8.0, 6.0])
-            .show(ui, body)
-            .inner
-    });
+    );
+    // In-panel warnings (spec 0.21 P9): rows know their section, and a
+    // collapsed one carries its rows' warning on the header.
+    super::panel_warning::begin_section(ui.ctx(), id, state.is_open());
+    let warning = super::panel_warning::header(ui.ctx(), id);
+    let r = state
+        .show_header(ui, |ui| {
+            ui.label(RichText::new(title).strong());
+            if let Some(w) = &warning {
+                super::panel_warning::marker(ui, w);
+            }
+        })
+        .body(|ui| {
+            egui::Grid::new(("pgrid", id))
+                .num_columns(2)
+                .min_col_width(label_width(ui.ctx()))
+                .spacing([8.0, 6.0])
+                .show(ui, body)
+                .inner
+        });
+    super::panel_warning::end_section(ui.ctx());
     ui.separator();
     r.2.map(|x| x.inner)
 }
@@ -5981,13 +6093,23 @@ pub(super) fn psection<R>(
 pub(super) fn plabel(ui: &mut egui::Ui, text: &str) {
     let color = ui.visuals().weak_text_color();
     let w = label_width(ui.ctx());
+    // The panel's warning concerns this row (spec 0.21 P9): a red marker.
+    let warning = super::panel_warning::row(ui.ctx(), text);
     let r = ui.allocate_ui_with_layout(
         egui::vec2(w, 18.0),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             ui.set_min_width(w);
             ui.set_max_width(w);
-            ui.add(egui::Label::new(RichText::new(text).color(color)).truncate());
+            if let Some(t) = &warning {
+                super::panel_warning::marker(ui, t);
+                ui.add(
+                    egui::Label::new(RichText::new(text).color(super::theme::tokens().error))
+                        .truncate(),
+                );
+            } else {
+                ui.add(egui::Label::new(RichText::new(text).color(color)).truncate());
+            }
         },
     );
     let rect = r.response.rect;
@@ -6055,6 +6177,8 @@ fn icon_choice<T: PartialEq + Copy>(
 
 /// Inventor's yellow warning box.
 pub(super) fn warning_box(ui: &mut egui::Ui, text: &str) {
+    // The row the warning concerns gets a red marker too (spec 0.21 P9).
+    super::panel_warning::warn(ui.ctx(), text);
     let k = super::theme::tokens();
     egui::Frame::new()
         .fill(k.warn_box_fill)
@@ -6371,6 +6495,7 @@ pub(super) fn field_row(
         },
     );
     if let Some(t) = super::valuefield::value_field(ui, &spec) {
+        super::panel_warning::edited(ui.ctx(), label);
         fx.commits.push((field, t));
     }
     ui.end_row();
@@ -7799,6 +7924,26 @@ mod tests {
         assert_eq!(work_plane_id(&part, k), Some(id));
         assert_eq!(work_plane_id(&part, 0), None, "the box is no plane");
         assert_eq!(work_plane_id(&part, 99), None);
+    }
+
+    /// The part browser's search (spec 0.21 B1): by name or id, any case.
+    #[test]
+    fn the_browser_search_matches_names_and_ids() {
+        assert!(row_matches("", "Extrusion1", "Extrusion1"));
+        assert!(row_matches("fil", "Fillet1", "Fillet1"));
+        assert!(
+            row_matches("lid", "Lid", "Extrusion3"),
+            "renamed: by its name"
+        );
+        assert!(
+            row_matches("extrusion3", "Lid", "Extrusion3"),
+            "and by its id"
+        );
+        assert!(!row_matches("hole", "Fillet1", "Fillet1"));
+        assert!(
+            row_matches("ext", "EXTRUSION1", "x"),
+            "the name in capitals"
+        );
     }
 }
 

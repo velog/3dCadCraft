@@ -300,6 +300,10 @@ pub struct AppOptions {
     /// Registry ids of the recently run commands, newest first (alias
     /// input and command search, `commands::remember`).
     pub recent_commands: Vec<String>,
+    /// Folders pinned to the file dialog's places (spec 0.21 F12). Always
+    /// written: `lenient` loads only the fields the defaults serialize.
+    #[serde(default)]
+    pub file_pins: Vec<String>,
     /// Assembly constraints take the distance (angle) the components have
     /// now; off: they snap together at 0.
     pub constrain_current_offset: bool,
@@ -408,6 +412,7 @@ impl Default for AppOptions {
             selection: Default::default(),
             object_visibility: ObjectVisibility::default(),
             recent_commands: Vec::new(),
+            file_pins: Vec::new(),
             constrain_current_offset: false,
             thumbnail: ThumbnailSource::Iso,
             new_documents_separate: false,
@@ -1067,6 +1072,7 @@ impl CadCraftApp {
             selection: self.select,
             object_visibility: self.obj_vis,
             recent_commands: self.recent_commands.clone(),
+            file_pins: self.file_pins.clone(),
             constrain_current_offset: self.constrain_current_offset,
             thumbnail: self.thumbnail_source,
             new_documents_separate: self.docs.separate,
@@ -1144,6 +1150,7 @@ impl CadCraftApp {
         self.select = o.selection;
         self.obj_vis = o.object_visibility;
         self.recent_commands = o.recent_commands;
+        self.file_pins = o.file_pins;
         self.constrain_current_offset = o.constrain_current_offset;
         self.thumbnail_source = o.thumbnail;
         self.docs.separate = o.new_documents_separate;
@@ -1571,6 +1578,23 @@ mod tests {
             Ok(d) => d,
             Err(e) => panic!("tempdir: {e}"),
         }
+    }
+
+    #[test]
+    fn pinned_folders_and_quick_access_commands_load_again() {
+        let mut o = AppOptions {
+            file_pins: vec!["/work/jobs".to_owned()],
+            ..AppOptions::default()
+        };
+        o.keymap.qat_add("part.shell");
+        let v = match serde_json::to_value(&o) {
+            Ok(v) => v,
+            Err(e) => panic!("serialize: {e}"),
+        };
+        let (back, all) = lenient::<AppOptions>(&v);
+        assert!(all);
+        assert_eq!(back.file_pins, o.file_pins);
+        assert_eq!(back.keymap.qat, vec!["part.shell".to_owned()]);
     }
 
     #[test]

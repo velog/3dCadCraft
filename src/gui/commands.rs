@@ -214,6 +214,8 @@ pub enum AppCmd {
     Demote,
     /// Zoom Selected: fit the selection into the view.
     ZoomSelected,
+    /// Rotate at Angle: the 3D view turned by steps (spec 0.21 V3).
+    RotateAtAngle,
     /// Previous View of the view history.
     PreviousView,
     /// Next View of the view history.
@@ -2155,6 +2157,12 @@ pub static COMMANDS: &[Command] = &[
         .at(&[KEY])
         .tip("Fit the selected items into the view")
         .spec("0.3-view.md"),
+    c("view.rotate_at_angle", "Rotate at Angle", "Завъртане на ъгъл", Icon::RotateAngle)
+        .run(Action::App(AppCmd::RotateAtAngle))
+        .alias(&["RTA"])
+        .at(&[KEY])
+        .tip("Turn the view about a screen axis by a typed angle")
+        .spec("0.21-ui-modernisation.md"),
     c("view.previous", "Previous View", "Предишен изглед", Icon::Home)
         .run(Action::App(AppCmd::PreviousView))
         .key("F5")

@@ -161,6 +161,17 @@ fn views_place_move_delete() {
     // A projected view slides only along its axis.
     d.move_view(r, [320.0, 10.0]);
     assert_eq!(d.sheet().unwrap().view(r).unwrap().position, [320.0, 200.0]);
+    // Alt: the base alone; its children stay, a plain move aligns again.
+    assert!(d.move_view_alone(b, [180.0, 210.0]));
+    let s = d.sheet().unwrap();
+    assert_eq!(s.view(b).unwrap().position, [180.0, 210.0]);
+    assert_eq!(s.view(r).unwrap().position, [320.0, 200.0]);
+    assert_eq!(s.view(t).unwrap().position[0], 170.0);
+    assert!(d.move_view_alone(r, [330.0, 150.0]), "off its row");
+    assert_eq!(d.sheet().unwrap().view(r).unwrap().position, [330.0, 150.0]);
+    d.move_view(r, [330.0, 150.0]);
+    assert_eq!(d.sheet().unwrap().view(r).unwrap().position[1], 210.0);
+    d.move_view(b, [170.0, 200.0]);
     // Scale of the base reaches the children.
     d.sheet_mut().unwrap().view_mut(b).unwrap().scale = 2.0;
     let s = d.sheet().unwrap().clone();

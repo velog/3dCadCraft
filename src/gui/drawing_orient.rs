@@ -116,14 +116,27 @@ pub(super) fn cube_hit(o: ViewOrientation, hit: CubeHit) -> ViewOrientation {
 /// counter-clockwise seen from the axis' tip — right, up or the viewer).
 pub(super) fn rotate(o: ViewOrientation, axis: Axis, deg: f64) -> ViewOrientation {
     let f = o.frame();
+    let (toward, up) = turn_frame(f.toward, f.up, axis, deg);
+    ViewOrientation::from_frame(&ViewFrame::new(toward, up))
+}
+
+/// Rotate at Angle on any view frame (`toward`: towards the viewer, `up`:
+/// screen up): the model turns by `deg` about the screen axis, so the frame
+/// turns the other way. The 3D view's Rotate at Angle uses it on the camera.
+pub(super) fn turn_frame(
+    toward: nalgebra::Vector3<f64>,
+    up: nalgebra::Vector3<f64>,
+    axis: Axis,
+    deg: f64,
+) -> (nalgebra::Vector3<f64>, nalgebra::Vector3<f64>) {
+    let f = ViewFrame::new(toward, up);
     let a = match axis {
         Axis::Horizontal => f.right,
         Axis::Vertical => f.up,
         Axis::Normal => f.toward,
     };
-    // Turning the model one way turns the frame the other.
     let r = Rotation3::from_axis_angle(&Unit::new_normalize(a), -deg.to_radians());
-    ViewOrientation::from_frame(&ViewFrame::new(r * f.toward, r * f.up))
+    (r * f.toward, r * f.up)
 }
 
 /// Polylines on the view plane, their extent's middle and size.

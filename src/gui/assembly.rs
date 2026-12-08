@@ -3263,6 +3263,10 @@ impl CadCraftApp {
                 self.show_all();
                 ui.close();
             }
+            if ui.button("Rotate at Angle...").clicked() {
+                self.rotate_view = Some(Default::default());
+                ui.close();
+            }
         }
         if !self.asm.clipboard.is_empty()
             && ui
