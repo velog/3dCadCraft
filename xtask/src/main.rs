@@ -111,7 +111,14 @@ const MEDIUM: &[&str] = &[
 ];
 
 /// Integration tests with time budgets or long runs, each run alone (last).
-const TIMED: &[&str] = &["boolean_identity", "oracle", "perf_drawing", "perf"];
+const TIMED: &[&str] = &[
+    "boolean_identity",
+    "oracle",
+    "perf_drawing",
+    "perf",
+    // Recognize Features on a 753-face turned shaft (a budget of 40 s, most of it the kernel's revolve).
+    "recognize_turned",
+];
 
 /// Unit tests with a time budget: run alone after the others (sharing the
 /// machine with 36 parallel kernel tests, a 3 s test took 16 s).

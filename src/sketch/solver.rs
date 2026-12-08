@@ -294,37 +294,71 @@ impl<'a> System<'a> {
     fn jacobian(&self, x: &DVector<Real>, m: usize) -> SparseRows {
         let mut rows: SparseRows = Vec::with_capacity(m);
         let mut xp = x.clone();
+        for &eq in &self.equations {
+            self.rows_into(x, &mut xp, &mut rows, |x, log, out| {
+                self.eval_equation(eq, x, log, out);
+            });
+        }
+        rows.truncate(m);
+        rows
+    }
+
+    /// Appends the Jacobian rows of the residuals `eval` writes (central
+    /// differences over the unknowns it reads) to `rows`; `xp` is `x` on
+    /// entry and on return.
+    fn rows_into(
+        &self,
+        x: &DVector<Real>,
+        xp: &mut DVector<Real>,
+        rows: &mut SparseRows,
+        eval: impl Fn(&DVector<Real>, Option<&RefCell<Vec<usize>>>, &mut Vec<Real>),
+    ) {
         let mut base = Vec::new();
         let (mut fp, mut fm) = (Vec::new(), Vec::new());
-        for &eq in &self.equations {
-            let log = RefCell::new(Vec::new());
-            base.clear();
-            self.eval_equation(eq, x, Some(&log), &mut base);
-            let mut cols = log.into_inner();
-            cols.sort_unstable();
-            cols.dedup();
-            let first = rows.len();
-            rows.extend((0..base.len()).map(|_| Vec::with_capacity(cols.len())));
-            for &k in &cols {
-                let h = 1e-6 * (1.0 + x[k].abs());
-                fp.clear();
-                fm.clear();
-                xp[k] = x[k] + h;
-                self.eval_equation(eq, &xp, None, &mut fp);
-                xp[k] = x[k] - h;
-                self.eval_equation(eq, &xp, None, &mut fm);
-                xp[k] = x[k];
-                for (r, (a, b)) in fp.iter().zip(&fm).enumerate() {
-                    let d = (a - b) / (2.0 * h);
-                    if d != 0.0
-                        && let Some(row) = rows.get_mut(first + r)
-                    {
-                        row.push((k, d));
-                    }
+        let log = RefCell::new(Vec::new());
+        eval(x, Some(&log), &mut base);
+        let mut cols = log.into_inner();
+        cols.sort_unstable();
+        cols.dedup();
+        let first = rows.len();
+        rows.extend((0..base.len()).map(|_| Vec::with_capacity(cols.len())));
+        for &k in &cols {
+            let h = 1e-6 * (1.0 + x[k].abs());
+            fp.clear();
+            fm.clear();
+            xp[k] = x[k] + h;
+            eval(xp, None, &mut fp);
+            xp[k] = x[k] - h;
+            eval(xp, None, &mut fm);
+            xp[k] = x[k];
+            for (r, (a, b)) in fp.iter().zip(&fm).enumerate() {
+                let d = (a - b) / (2.0 * h);
+                if d != 0.0
+                    && let Some(row) = rows.get_mut(first + r)
+                {
+                    row.push((k, d));
                 }
             }
         }
-        rows.truncate(m);
+    }
+
+    /// The Jacobian rows of a constraint that is not (yet) in the sketch.
+    fn constraint_rows(
+        &self,
+        x: &DVector<Real>,
+        xp: &mut DVector<Real>,
+        c: &super::Constraint,
+    ) -> SparseRows {
+        let mut rows = Vec::new();
+        self.rows_into(x, xp, &mut rows, |x, log, out| {
+            let ev = Eval {
+                sketch: self.sketch,
+                index: &self.index,
+                x,
+                log,
+            };
+            c.residuals(&ev, out);
+        });
         rows
     }
 
@@ -598,6 +632,156 @@ impl Echelon {
         }
         v
     }
+}
+
+/// A pivot of [`Incremental`]: its column, its value there and its sparse row.
+type RowPivot = (usize, Real, Vec<(usize, Real)>);
+
+/// Row echelon form built one row at a time (see [`independent`]): each
+/// pivot row is zero in the pivot columns of the rows before it, so a new
+/// row is reduced by the pivots in the order they came.
+struct Incremental {
+    pivots: Vec<RowPivot>,
+    /// Per column: the pivot holding it.
+    of_col: Vec<Option<usize>>,
+    /// Work space: the row being reduced (dense) and its non-zero columns.
+    v: Vec<Real>,
+    touched: Vec<usize>,
+    queued: Vec<bool>,
+}
+
+impl Incremental {
+    /// Pivot threshold on unit-norm rows, as [`Echelon`]'s.
+    const TOL: Real = 1e-8;
+
+    fn new(n: usize) -> Self {
+        Self {
+            pivots: Vec::new(),
+            of_col: vec![None; n],
+            v: vec![0.0; n],
+            touched: Vec::new(),
+            queued: Vec::new(),
+        }
+    }
+
+    fn rank(&self) -> usize {
+        self.pivots.len()
+    }
+
+    /// Adds `row` when it is independent of the rows so far; returns
+    /// whether it was.
+    fn add(&mut self, row: &[(usize, Real)]) -> bool {
+        use std::cmp::Reverse;
+        use std::collections::BinaryHeap;
+        let norm = row.iter().map(|e| e.1 * e.1).sum::<Real>().sqrt();
+        if norm <= 0.0 {
+            return false;
+        }
+        self.queued.clear();
+        self.queued.resize(self.pivots.len(), false);
+        let mut heap = BinaryHeap::new();
+        for &(k, val) in row {
+            if self.v[k] == 0.0 {
+                self.touched.push(k);
+            }
+            self.v[k] += val / norm;
+            if let Some(p) = self.of_col[k]
+                && !self.queued[p]
+            {
+                self.queued[p] = true;
+                heap.push(Reverse(p));
+            }
+        }
+        while let Some(Reverse(p)) = heap.pop() {
+            let (c, pv, ref prow) = self.pivots[p];
+            let f = self.v[c] / pv;
+            if f == 0.0 {
+                continue;
+            }
+            for &(k, val) in prow {
+                if self.v[k] == 0.0 {
+                    self.touched.push(k);
+                    if let Some(q) = self.of_col[k]
+                        && !self.queued[q]
+                    {
+                        self.queued[q] = true;
+                        heap.push(Reverse(q));
+                    }
+                }
+                self.v[k] -= f * val;
+            }
+            self.v[c] = 0.0;
+        }
+        let best = self
+            .touched
+            .iter()
+            .copied()
+            .filter(|&k| self.of_col[k].is_none())
+            .max_by(|&a, &b| self.v[a].abs().total_cmp(&self.v[b].abs()));
+        let ok = best.is_some_and(|k| self.v[k].abs() > Self::TOL);
+        if let Some(c) = best.filter(|_| ok) {
+            let mut r: Vec<(usize, Real)> = self
+                .touched
+                .iter()
+                .copied()
+                .filter(|&k| self.of_col[k].is_none() && self.v[k].abs() > 1e-14)
+                .map(|k| (k, self.v[k]))
+                .collect();
+            r.sort_unstable_by_key(|e| e.0);
+            r.dedup_by_key(|e| e.0);
+            self.of_col[c] = Some(self.pivots.len());
+            self.pivots.push((c, self.v[c], r));
+        }
+        for &k in &self.touched {
+            self.v[k] = 0.0;
+        }
+        self.touched.clear();
+        ok
+    }
+
+    /// Takes the pivots back to the first `len`.
+    fn truncate(&mut self, len: usize) {
+        for (c, _, _) in self.pivots.drain(len..) {
+            self.of_col[c] = None;
+        }
+    }
+}
+
+/// Which of `cands`, taken in order, are independent of the sketch's
+/// equations and of the candidates chosen before them: the rank of the
+/// Jacobian at the stored geometry, as [`Sketch::add_if_independent`] tests
+/// it with two solves per candidate (quadratic on a sketch of hundreds of
+/// curves: a turned shaft's section of 750 curves took minutes). Stops once
+/// nothing is free. The stored geometry must meet the equations (a solved
+/// sketch) and the candidates (values measured on it). Returns the indices
+/// chosen and the freedom left.
+pub(crate) fn independent(sketch: &Sketch, cands: &[super::Constraint]) -> (Vec<usize>, usize) {
+    let system = System::new(sketch);
+    let n = system.params.len();
+    let x = system.initial_values();
+    let m = system.residuals(&x).len();
+    let mut inc = Incremental::new(n);
+    for row in &system.jacobian(&x, m) {
+        inc.add(row);
+    }
+    let mut xp = x.clone();
+    let mut chosen = Vec::new();
+    for (i, c) in cands.iter().enumerate() {
+        if inc.rank() >= n {
+            break;
+        }
+        if c.validate(sketch).is_err() {
+            continue;
+        }
+        let rows = system.constraint_rows(&x, &mut xp, c);
+        let before = inc.rank();
+        if !rows.is_empty() && rows.iter().all(|r| inc.add(r)) {
+            chosen.push(i);
+        } else {
+            inc.truncate(before);
+        }
+    }
+    (chosen, n - inc.rank())
 }
 
 /// Numerical rank of `j`: singular values above a relative threshold.

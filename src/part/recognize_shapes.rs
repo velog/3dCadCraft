@@ -753,7 +753,6 @@ pub(super) fn dimension(
 ) {
     use crate::sketch::{Constraint as C, Entity};
     let pos = |sk: &crate::sketch::Sketch, id| sk.point(id).map(|x| x.position);
-    let free = |sk: &crate::sketch::Sketch| sk.clone().solve().map_or(0, |r| r.dof);
     let mut cands: Vec<C> = Vec::new();
     let ents: Vec<(crate::sketch::EntityId, Entity)> =
         sk.entities().map(|(id, e)| (id, e.clone())).collect();
@@ -884,8 +883,7 @@ pub(super) fn dimension(
             });
         }
     }
-    let mut left = free(sk);
-    for mut c in cands {
+    for c in &mut cands {
         let angle = matches!(c, C::Angle { .. });
         if let Some(v) = c.value_mut() {
             *v = if angle {
@@ -894,12 +892,12 @@ pub(super) fn dimension(
                 rounded(*v)
             };
         }
-        if left == 0 {
-            break;
-        }
-        if let Ok(Some(_)) = sk.add_if_independent(c) {
-            left = free(sk);
-        }
+    }
+    // One rank pass over every candidate (two solves per candidate took
+    // minutes on a turned shaft's section of 750 curves).
+    let (chosen, _) = sk.independent_constraints(&cands);
+    for i in chosen {
+        let _ = sk.add_constraint(cands[i].clone());
     }
 }
 
