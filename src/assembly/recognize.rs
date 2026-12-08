@@ -607,6 +607,41 @@ pub fn coaxial_faces(
     found.into_iter().map(|(_, _, o, g)| (o, g)).collect()
 }
 
+/// Every planar face of the assembly's parts at any depth, by first-level occurrence, with
+/// its area: what Motion's Rotation–Translation ties a rack to (`motion_link::hold_slide`).
+pub fn planar_faces(
+    project: &Project,
+    linked: &Linked,
+    top: DocRef,
+    asm: &AssemblyDocument,
+) -> Vec<super::motion_link::PlanarFace> {
+    let mut geoms: HashMap<DocRef, std::rc::Rc<PartGeom>> = HashMap::new();
+    let mut out = Vec::new();
+    for l in tree::leaves(project, linked, top, asm) {
+        let Some(&top_id) = l.path.first() else {
+            continue;
+        };
+        let Some(part) = tree::part_of(project, linked, l.component) else {
+            continue;
+        };
+        let g = geoms
+            .entry(l.component)
+            .or_insert_with(|| std::rc::Rc::new(part_geom(&part.body)))
+            .clone();
+        let pl = placed(top_id, l.path[1..].to_vec(), String::new(), g, &l.world);
+        for (k, shape, _) in &pl.faces {
+            if matches!(shape, Shape::Plane { .. }) {
+                out.push(super::motion_link::PlanarFace {
+                    occurrence: top_id,
+                    face: face_ref(&pl, *k),
+                    area: pl.geom.faces[*k].area,
+                });
+            }
+        }
+    }
+    out
+}
+
 fn on_axis(p: &Point3, q: &Point3, d: &Vector3, tol: Real) -> bool {
     let v = q - p;
     (v - d * v.dot(d)).norm() < tol

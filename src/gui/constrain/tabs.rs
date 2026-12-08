@@ -51,7 +51,7 @@ fn motion_axis(g: &Result<Geom, String>) -> Option<motion_link::Axis> {
 
 impl CadCraftApp {
     /// Selection rows of a link tab with their own labels.
-    fn link_rows(&self, ui: &mut egui::Ui, d: &mut ConstrainDraft, labels: [(&str, &str); 2]) {
+    fn link_rows(&mut self, ui: &mut egui::Ui, d: &mut ConstrainDraft, labels: [(&str, &str); 2]) {
         ui.label("Selections");
         for (k, ((label, what), g)) in labels
             .into_iter()
@@ -62,13 +62,7 @@ impl CadCraftApp {
                 Some(g) => format!("{label}  {}", self.geom_label(g)),
                 None => format!("{label}  (pick {what})"),
             };
-            if ui
-                .selectable_label(d.active == k, text)
-                .on_hover_text("Click, then pick in the view")
-                .clicked()
-            {
-                d.active = k;
-            }
+            self.cons_row(ui, d, k, text, "Click, then pick in the view");
         }
     }
 
@@ -263,12 +257,7 @@ impl CadCraftApp {
         let Some(before) = self.assembly().cloned() else {
             return;
         };
-        let spec = LinkSpec {
-            a: a.clone(),
-            b: b.clone(),
-            ratio: d.ratio,
-            reverse: d.reverse,
-        };
+        let spec = LinkSpec::new(a.clone(), b.clone(), d.ratio, d.reverse);
         let mut work = before.clone();
         let made: Result<String, String> = {
             let local = |r: &GeomRef| self.asm_local_in(&before, r);
@@ -287,10 +276,17 @@ impl CadCraftApp {
                             AXIS_TOL,
                         )
                     };
+                    // A rack nothing measures the slide of is tied to planes (`hold_slide`).
+                    let planes = if d.motion == LinkKind::RotationTranslation {
+                        recognize::planar_faces(&self.project, &linked, top, &before)
+                    } else {
+                        Vec::new()
+                    };
                     motion_link::make_motion(
                         &mut work,
                         &local,
                         &partner,
+                        &planes,
                         d.motion,
                         &spec,
                         d.link_edit,
@@ -306,8 +302,39 @@ impl CadCraftApp {
                     })
                 }
                 ConsTab::Transitional => {
-                    motion_link::make_transitional(&mut work, &local, &spec, d.link_edit)
-                        .map(|m| format!("Transitional: link {} added", m.link))
+                    // The cam's chain: the picked face and the faces tangent to it.
+                    let chain = |g: &GeomRef| {
+                        let GeomRef::Face { name, .. } = g else {
+                            return Vec::new();
+                        };
+                        let linked = self.linked();
+                        crate::assembly::tree::nested(
+                            &self.project,
+                            &linked,
+                            &before,
+                            g.occurrence(),
+                            g.sub(),
+                        )
+                        .ok()
+                        .and_then(|n| {
+                            self.with_part(n.component, |p| motion_link::cam_chain(p, name))
+                        })
+                        .unwrap_or_default()
+                    };
+                    motion_link::make_transitional(&mut work, &local, &chain, &spec, d.link_edit)
+                        .map(|m| {
+                            let n = work
+                                .motion
+                                .links
+                                .iter()
+                                .find(|l| l.id == m.link)
+                                .and_then(|l| l.spec.as_ref())
+                                .map_or(0, |s| s.chain.len());
+                            format!(
+                                "Transitional: link {} added (cam chain of {n} faces)",
+                                m.link
+                            )
+                        })
                 }
                 ConsTab::Set => match (motion_link::ucs_of(&a), motion_link::ucs_of(&b)) {
                     (Some(x), Some(y)) => {
@@ -407,6 +434,106 @@ mod tests {
             assert!(d.constraint().is_none(), "{t:?}: no preview, no Mate");
             assert_eq!(d.command(), name);
         }
+    }
+
+    /// Rule 24: every Constrain selection that takes a plane offers XY / XZ / YZ of the
+    /// assembly at once, and the quick choice fills it with the assembly's origin plane.
+    #[test]
+    fn every_plane_selector_offers_the_standard_planes() {
+        use crate::assembly::relation::{ASSEMBLY, ConstraintKind};
+        use crate::command::flow::PickKind;
+        use crate::part::{OriginPlane, PlaneRef};
+        let with = |f: &dyn Fn(&mut ConstrainDraft)| {
+            let mut d = ConstrainDraft::new();
+            f(&mut d);
+            d
+        };
+        let mut drafts: Vec<(String, ConstrainDraft)> = [
+            ConstraintKind::Mate,
+            ConstraintKind::Flush,
+            ConstraintKind::Angle,
+            ConstraintKind::Tangent,
+            ConstraintKind::Insert,
+            ConstraintKind::Symmetry,
+        ]
+        .into_iter()
+        .map(|k| (format!("{k:?}"), with(&|d| d.kind = k)))
+        .collect();
+        drafts.push(("Assemble".into(), ConstrainDraft::assemble()));
+        drafts.push(("Joint".into(), ConstrainDraft::joint()));
+        for t in [ConsTab::Motion, ConsTab::Transitional, ConsTab::Set] {
+            drafts.push((format!("{t:?}"), with(&|d| d.tab = t)));
+        }
+        let mut offered = 0;
+        for (name, d) in &drafts {
+            let slots = if d.kind == ConstraintKind::Symmetry {
+                3
+            } else {
+                2
+            };
+            for k in 0..slots {
+                let takes = d.slot_kinds(k).contains(&PickKind::Plane);
+                let set = d.tab == ConsTab::Set;
+                assert_eq!(d.offers_planes(k), takes && !set, "{name} selection {k}");
+                offered += usize::from(d.offers_planes(k));
+            }
+        }
+        // Mate, Flush, Angle, Tangent (2 each), Symmetry (3), Assemble's target, a joint (2).
+        assert_eq!(offered, 2 * 4 + 3 + 1 + 2);
+        let off = |name: &str, k: usize| {
+            let d = &drafts.iter().find(|x| x.0 == name).unwrap().1;
+            d.offers_planes(k)
+        };
+        assert!(!off("Insert", 0) && !off("Motion", 1) && !off("Transitional", 0));
+        assert!(
+            !off("Assemble", 0),
+            "the component that moves is no plane of the assembly"
+        );
+        // The quick choice: the assembly's own XY plane, the next selection active.
+        let mut d = ConstrainDraft::new();
+        d.quick_plane(0, &PlaneRef::Origin(OriginPlane::XY), None)
+            .unwrap();
+        assert_eq!(
+            d.a,
+            Some(GeomRef::Origin {
+                occurrence: ASSEMBLY,
+                sub: Vec::new(),
+                item: OriginItem::XyPlane,
+            })
+        );
+        assert_eq!(d.active, 1);
+        // Both on the assembly's origin: nothing would move.
+        let e = d
+            .quick_plane(1, &PlaneRef::Origin(OriginPlane::YZ), None)
+            .unwrap_err();
+        assert!(e.contains("component"), "{e}");
+        assert!(d.b.is_none());
+        // A UCS plane is a work plane of the assembly's tools part.
+        d.quick_plane(1, &PlaneRef::Work("UCS1:XZ".into()), Some(7))
+            .unwrap();
+        assert_eq!(
+            d.b,
+            Some(GeomRef::Work {
+                occurrence: 7,
+                sub: Vec::new(),
+                id: "UCS1:XZ".into(),
+            })
+        );
+        assert!(
+            d.quick_plane(0, &PlaneRef::Work("UCS1:XY".into()), None)
+                .is_err(),
+            "no UCS without the tools part"
+        );
+        // Symmetry's plane, and an Insert takes none.
+        let mut d = with(&|d| d.kind = ConstraintKind::Symmetry);
+        d.quick_plane(2, &PlaneRef::Origin(OriginPlane::YZ), None)
+            .unwrap();
+        assert!(d.plane.is_some() && d.active == 2);
+        let mut d = with(&|d| d.kind = ConstraintKind::Insert);
+        assert!(
+            d.quick_plane(0, &PlaneRef::Origin(OriginPlane::XY), None)
+                .is_err()
+        );
     }
 
     #[test]
