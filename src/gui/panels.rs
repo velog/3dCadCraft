@@ -6895,7 +6895,73 @@ impl CadCraftApp {
                 // A text cell that applies on Enter / focus loss.
                 let mut cell = |ui: &mut egui::Ui, key: String, current: &str, width: f32, bad: bool| -> (Option<String>, egui::Response) {
                     let text = buf.entry(key.clone()).or_insert_with(|| current.to_owned());
-                    let mut te = egui::TextEdit::singleline(text).desired_width(width * font);
+                    // An equation cell offers the names / functions that start
+                    // with the word being typed (never the row's own name): Up /
+                    // Down light one, Enter or Tab takes it, Esc closes the list,
+                    // a click takes one too. The keys are read before the text
+                    // field, or Enter would commit the half-typed word.
+                    let te_id = egui::Id::new(("param_cell", key.as_str()));
+                    let st_id = te_id.with("suggest");
+                    let focused = ui.memory(|m| m.has_focus(te_id));
+                    let own = key.strip_prefix("e:").unwrap_or("").to_lowercase();
+                    let word_at = text
+                        .char_indices()
+                        .rev()
+                        .find(|(_, c)| !(c.is_alphanumeric() || *c == '_'))
+                        .map_or(0, |(i, c)| i + c.len_utf8());
+                    let word = text[word_at..].to_lowercase();
+                    // (lit row, text the list was closed at with Esc)
+                    let (mut row, closed): (usize, Option<String>) =
+                        ui.data(|d| d.get_temp(st_id)).unwrap_or_default();
+                    let list: Vec<String> = if !key.starts_with("e:")
+                        || !focused
+                        || word.is_empty()
+                        || closed.as_deref() == Some(text.as_str())
+                    {
+                        Vec::new()
+                    } else {
+                        suggest
+                            .iter()
+                            .filter(|s| {
+                                let l = s.to_lowercase();
+                                l.starts_with(&word) && l != word && l != own
+                            })
+                            .take(8)
+                            .cloned()
+                            .collect()
+                    };
+                    let mut closed = closed;
+                    let mut pick = None;
+                    if !list.is_empty() {
+                        row = row.min(list.len() - 1);
+                        let key_in = |ui: &mut egui::Ui, k| {
+                            ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k))
+                        };
+                        if key_in(ui, egui::Key::ArrowDown) {
+                            row = (row + 1) % list.len();
+                        } else if key_in(ui, egui::Key::ArrowUp) {
+                            row = (row + list.len() - 1) % list.len();
+                        } else if key_in(ui, egui::Key::Enter) || key_in(ui, egui::Key::Tab) {
+                            pick = Some(list[row].clone());
+                        } else if key_in(ui, egui::Key::Escape) {
+                            closed = Some(text.clone());
+                        }
+                    }
+                    // The cursor goes to the end of a taken name.
+                    let cursor_to_end = |ui: &egui::Ui, text: &str| {
+                        if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), te_id) {
+                            let end = egui::text::CCursor::new(text.chars().count());
+                            st.cursor.set_char_range(Some(egui::text::CCursorRange::one(end)));
+                            st.store(ui.ctx(), te_id);
+                        }
+                    };
+                    if let Some(s) = pick.take() {
+                        text.truncate(word_at);
+                        text.push_str(&s);
+                        row = 0;
+                        cursor_to_end(ui, text);
+                    }
+                    let mut te = egui::TextEdit::singleline(text).id(te_id).desired_width(width * font);
                     if bad {
                         te = te.text_color(super::theme::tokens().error);
                     }
@@ -6906,45 +6972,28 @@ impl CadCraftApp {
                     if key.starts_with("e:") && r.has_focus() {
                         super::if_builder::draw_hint(ui, r.rect.translate(egui::vec2(0.0, 2.0)), text, &rows);
                     }
-                    // An equation cell: the names / functions that start with
-                    // the word being typed (a click puts it in).
-                    if key.starts_with("e:") && r.has_focus() {
-                        let word_at = text
-                            .char_indices()
-                            .rev()
-                            .find(|(_, c)| !(c.is_alphanumeric() || *c == '_'))
-                            .map_or(0, |(i, c)| i + c.len_utf8());
-                        let word = text[word_at..].to_lowercase();
-                        let list: Vec<&String> = if word.is_empty() {
-                            Vec::new()
-                        } else {
-                            suggest
-                                .iter()
-                                .filter(|s| s.to_lowercase().starts_with(&word) && s.to_lowercase() != word)
-                                .take(8)
-                                .collect()
-                        };
-                        if !list.is_empty() {
-                            let mut pick = None;
-                            egui::Area::new(egui::Id::new(("param_suggest", key.as_str())))
-                                .fixed_pos(r.rect.left_bottom())
-                                .order(egui::Order::Foreground)
-                                .show(ui.ctx(), |ui| {
-                                    egui::Frame::popup(ui.style()).show(ui, |ui| {
-                                        for s in &list {
-                                            if ui.selectable_label(false, s.as_str()).clicked() {
-                                                pick = Some((*s).clone());
-                                            }
+                    if !list.is_empty() && r.has_focus() && closed.as_deref() != Some(text.as_str()) {
+                        egui::Area::new(egui::Id::new(("param_suggest", key.as_str())))
+                            .fixed_pos(r.rect.left_bottom())
+                            .order(egui::Order::Foreground)
+                            .show(ui.ctx(), |ui| {
+                                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                                    for (k, s) in list.iter().enumerate() {
+                                        if ui.selectable_label(k == row, s.as_str()).clicked() {
+                                            pick = Some(s.clone());
                                         }
-                                    });
+                                    }
                                 });
-                            if let Some(s) = pick {
-                                text.truncate(word_at);
-                                text.push_str(&s);
-                                r.request_focus();
-                            }
+                            });
+                        if let Some(s) = pick {
+                            text.truncate(word_at);
+                            text.push_str(&s);
+                            row = 0;
+                            r.request_focus();
+                            cursor_to_end(ui, text);
                         }
                     }
+                    ui.data_mut(|d| d.insert_temp(st_id, (row, closed)));
                     if r.lost_focus() {
                         let t = text.clone();
                         buf.remove(&key);

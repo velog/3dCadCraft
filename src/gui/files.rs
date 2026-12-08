@@ -1591,7 +1591,10 @@ impl CadCraftApp {
                         }
                         let mut text = d.filter.clone();
                         let r = ui.add(
+                            // A fixed id: the clear button appears beside it after the
+                            // first letter and an automatic id moved, losing the focus.
                             egui::TextEdit::singleline(&mut text)
+                                .id(egui::Id::new("file_dialog_search"))
                                 .hint_text("Search this folder")
                                 .desired_width(180.0),
                         );
@@ -2088,13 +2091,16 @@ fn preview_pane(ui: &mut egui::Ui, d: &mut FileDialog, w: f32, h: f32) {
                             ui.painter().image(
                                 t.id(),
                                 rect.shrink(4.0),
-                                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                                egui::Rect::from_min_max(
+                                    egui::pos2(0.0, 0.0),
+                                    egui::pos2(1.0, 1.0),
+                                ),
                                 egui::Color32::WHITE,
                             );
                         }
                         None => note(
                             ui,
-                            "No preview picture: saved by an older version (save it again to add one)",
+                            "No preview picture in this file (save it from the app to add one)",
                         ),
                     }
                 }
@@ -2127,10 +2133,7 @@ fn preview_pane(ui: &mut egui::Ui, d: &mut FileDialog, w: f32, h: f32) {
                     rows.push((label, val.to_owned()));
                 }
             }
-            rows.push((
-                "Design State",
-                v.properties.design_state.label().to_owned(),
-            ));
+            rows.push(("Design State", v.properties.design_state.label().to_owned()));
             let parts = v
                 .documents
                 .iter()

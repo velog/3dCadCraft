@@ -1649,10 +1649,22 @@ impl CadCraftApp {
                     .wrap(),
                 );
             }
-            ui.horizontal(|ui| {
+            // 0 alone read as "no deformation" while one was drawn: name the
+            // factor the view uses.
+            let auto = match &self.fa.run {
+                Some(Outcome::Static(r)) if self.fa.scale <= 0.0 => {
+                    let big = largest(&r.members, |_, s| Show::Displacement.of(s, &BLANK));
+                    Some(self.deform_scale(model_size(&r.model), big))
+                }
+                _ => None,
+            };
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Display scale");
                 ui.add(ExprValue::new(&mut self.fa.scale).range(0.0..=1.0e9))
                     .on_hover_text("0 = automatic (5 % of the model)");
+                if let Some(a) = auto {
+                    ui.label(format!("auto × {a:.0}"));
+                }
             });
             ui.checkbox(&mut self.fa.animate, "Animate");
         }
