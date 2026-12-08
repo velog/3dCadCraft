@@ -1858,3 +1858,187 @@ fn survey_one(text: &str, tx: &std::sync::mpsc::Sender<(bool, String)>) {
     }
     let _ = tx.send((true, line));
 }
+
+/// A part revolved about Z from a section drawn on XZ: `lines` points
+/// joined in order, then `arcs` (centre, start, end) counter-clockwise.
+fn turned(outline: &[(Real, Real)], arcs: &[((Real, Real), usize)]) -> PartDocument {
+    use crate::part::revolve::{AxisRef, RevolveFeature};
+    let mut p = PartDocument::default();
+    let i = p
+        .create_sketch(SketchPlacement::on_origin_plane(OriginPlane::XZ), &opts())
+        .unwrap();
+    let sk = &mut p.sketches[i].sketch;
+    let pts: Vec<_> = outline
+        .iter()
+        .map(|&(x, y)| sk.add_point(Point2::new(x, y)))
+        .collect();
+    for k in 0..pts.len() {
+        let (a, b) = (pts[k], pts[(k + 1) % pts.len()]);
+        match arcs.iter().find(|x| x.1 == k) {
+            // From b round to a: the groove goes into the material.
+            Some(&((cx, cy), _)) => {
+                let c = sk.add_point(Point2::new(cx, cy));
+                sk.add_arc(c, b, a).unwrap();
+            }
+            None => {
+                sk.add_line_between(a, b).unwrap();
+            }
+        }
+    }
+    let r = sk.regions();
+    assert_eq!(r.len(), 1);
+    p.add_revolve(
+        i,
+        RevolveFeature::new(
+            vec![ProfileRef::of(&r[0], r[0].interior_point())],
+            AxisRef::Origin(2),
+        ),
+    )
+    .unwrap();
+    assert!(p.feature_health.is_empty(), "{:?}", p.feature_health);
+    p
+}
+
+/// A shaft with a round groove (a torus face in the base) and one with a
+/// rounded end (a torus face meeting the end at the axis' side).
+#[test]
+fn a_turned_base_with_round_faces_becomes_a_revolve() {
+    // A Ø40 shaft with an R5 groove between z = 10 and 20.
+    let groove = turned(
+        &[
+            (0.0, 0.0),
+            (20.0, 0.0),
+            (20.0, 10.0),
+            (20.0, 20.0),
+            (20.0, 30.0),
+            (0.0, 30.0),
+        ],
+        &[((20.0, 15.0), 2)],
+    );
+    // A Ø40 shaft whose top rim is a quarter round R4.
+    let rounded_end = turned(
+        &[
+            (0.0, 0.0),
+            (20.0, 0.0),
+            (20.0, 26.0),
+            (16.0, 30.0),
+            (0.0, 30.0),
+        ],
+        &[((16.0, 26.0), 2)],
+    );
+    for (name, p) in [("groove", groove), ("rounded end", rounded_end)] {
+        let q = imported(&p);
+        let (found, prop) = with_base(&q);
+        let b = found.base.as_ref().unwrap();
+        assert_eq!(b.kind, BaseKind::Revolve, "{name}");
+        assert!(
+            matches!(prop.part.features[0], Feature::Revolve(_)),
+            "{name}"
+        );
+        let arcs = prop.part.sketches[0]
+            .sketch
+            .entities()
+            .filter(|(_, e)| matches!(e, crate::sketch::Entity::Arc { .. }))
+            .count();
+        assert_eq!(arcs, 1, "{name}");
+    }
+}
+
+/// A whole torus (a ring, its section a whole circle off the axis) is the
+/// revolve of a circle.
+#[test]
+fn a_ring_becomes_the_revolve_of_a_circle() {
+    use crate::part::revolve::{AxisRef, RevolveFeature};
+    let mut p = PartDocument::default();
+    let i = p
+        .create_sketch(SketchPlacement::on_origin_plane(OriginPlane::XZ), &opts())
+        .unwrap();
+    let sk = &mut p.sketches[i].sketch;
+    let c = sk.add_point(Point2::new(30.0, 5.0));
+    sk.add_circle_at(c, 4.0).unwrap();
+    let r = sk.regions();
+    p.add_revolve(
+        i,
+        RevolveFeature::new(
+            vec![ProfileRef::of(&r[0], r[0].interior_point())],
+            AxisRef::Origin(2),
+        ),
+    )
+    .unwrap();
+    assert!(p.feature_health.is_empty(), "{:?}", p.feature_health);
+    let q = imported(&p);
+    let (found, prop) = with_base(&q);
+    assert_eq!(found.base.as_ref().unwrap().kind, BaseKind::Revolve);
+    let sk = &prop.part.sketches[0].sketch;
+    assert!(
+        sk.entities()
+            .any(|(_, e)| matches!(e, crate::sketch::Entity::Circle { .. }))
+    );
+}
+
+fn corpus(name: &str) -> PartDocument {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/step_corpus")
+        .join(name);
+    let text = std::fs::read_to_string(path).unwrap();
+    let mut q = PartDocument::default();
+    q.add_body_op(BodyOpFeature::new(BodyOp::Import(ImportOp::new(
+        "part.step",
+        text.as_str(),
+    ))))
+    .unwrap();
+    assert!(q.feature_health.is_empty(), "{:?}", q.feature_health);
+    q
+}
+
+/// Tori written as NURBS or as two faces of one torus (a patch and the rest
+/// round it) by other programs.
+#[test]
+fn imported_tori_become_revolves() {
+    for name in [
+        "conformance/torus_ring_nurbs.step",
+        "regressions/torus_patch_and_rest.step",
+        "regressions/torus_patch_and_rest_revolved.step",
+    ] {
+        let q = corpus(name);
+        let found = find(&q, Standards::global());
+        let b = found
+            .base
+            .as_ref()
+            .unwrap_or_else(|| panic!("{name}: {:?}", found.left));
+        assert_eq!(b.kind, BaseKind::Revolve, "{name}");
+        let k = (0..found.items())
+            .find(|&i| found.item(i) == Some(Item::Base))
+            .unwrap();
+        let prop = propose(&q, &found, &[k], true).unwrap();
+        assert!(prop.dropped.is_empty(), "{name}: {:?}", prop.dropped);
+        assert!(import_ids(&prop.part).is_empty(), "{name}");
+        verify(&q, &prop.part).unwrap();
+        fully_dimensioned(&prop.part);
+    }
+}
+
+/// A tetrahedron with a corner at the origin: its flat faces' corners lie
+/// on circles about Y in (r, z), but it is no body of revolution.
+#[test]
+fn a_tetrahedron_is_no_revolve() {
+    let q = corpus("regressions/net_steps_back_within_tolerance.step");
+    let found = find(&q, Standards::global());
+    assert!(found.base.is_none(), "{:?}", found.base);
+    assert!(
+        found
+            .left
+            .iter()
+            .any(|l| l.reason.contains("neither a prism"))
+    );
+}
+
+/// A cylinder 100 m from the origin: its sketch circle at x = 100000 made
+/// no region (the profile's samples were 10 mm coarse there).
+#[test]
+fn a_cylinder_far_from_the_origin_becomes_an_extrude() {
+    let q = corpus("conformance/far_cylinder.step");
+    let (found, prop) = with_base(&q);
+    assert_eq!(found.base.as_ref().unwrap().kind, BaseKind::Extrude);
+    assert!(matches!(prop.part.features[0], Feature::Extrude(_)));
+}

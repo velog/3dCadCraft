@@ -379,8 +379,45 @@ fn turned_faces(ctx: &Ctx, faces: &[FaceId], l: &Line3) -> bool {
     let tol = (ctx.tol * 10.0).max(1e-4);
     faces.iter().all(|&f| {
         let pts = section_points(ctx.body, f, l);
-        !pts.is_empty() && section_curve(&pts, None, tol).is_some()
+        !pts.is_empty()
+            && meridional(ctx.body, f, l, tol)
+            && section_curve(&pts, None, tol).is_some()
     })
+}
+
+/// Whether face `f`'s normals lie in the planes through `l` (true of every
+/// surface of revolution about it): a flat face's three corners lie on a
+/// circle in `(r, z)` too, and a tetrahedron passed for a body turned about
+/// an axis through its corner.
+fn meridional(body: &BRep, f: FaceId, l: &Line3, tol: Real) -> bool {
+    let Some(m) = body.face(f).and_then(|x| x.mesh.as_ref()) else {
+        return false;
+    };
+    // Off-meridian part of a normal at `p` (0 on a surface of revolution).
+    let skew = |p: &Point3, n: &Vector3| {
+        let v = p - l.o;
+        let rad = v - l.a * v.dot(&l.a);
+        if rad.norm() < tol * 10.0 {
+            return 0.0;
+        }
+        n.dot(&l.a.cross(&rad).normalize()).abs()
+    };
+    if m.normals.len() == m.positions.len() {
+        m.positions
+            .iter()
+            .zip(&m.normals)
+            .all(|(p, n)| skew(p, n) < 1e-2)
+    } else {
+        // Facet normals lean off a meridian by up to a sixth of the facet's
+        // angle.
+        m.triangles.iter().all(|t| {
+            let [a, b, c] = t.map(|i| m.positions[i as usize]);
+            let Some(n) = (b - a).cross(&(c - a)).try_normalize(1e-15) else {
+                return true;
+            };
+            skew(&Point3::from((a.coords + b.coords + c.coords) / 3.0), &n) < 0.15
+        })
+    }
 }
 
 fn section_points(body: &BRep, f: FaceId, l: &Line3) -> Vec<(Real, Real)> {
@@ -397,6 +434,8 @@ struct Piece2 {
     a: (Real, Real),
     b: (Real, Real),
     arc: Option<((Real, Real), (Real, Real))>,
+    /// A whole circle about the arc's centre (a whole torus: `a` = `b`).
+    whole: bool,
 }
 
 /// The radius of face `f` when its outline is one circle (pieces of one
@@ -469,6 +508,21 @@ fn section_curve(
         .then_some(Some(((ux, uy), m)))
 }
 
+/// Whether `pts` go all round centre `c` (no gap of a quarter turn): the
+/// section of a whole torus face, not of a patch of one.
+fn whole_turn(pts: &[(Real, Real)], c: (Real, Real)) -> bool {
+    let mut a: Vec<Real> = pts.iter().map(|p| (p.1 - c.1).atan2(p.0 - c.0)).collect();
+    if a.len() < 4 {
+        return false;
+    }
+    a.sort_by(Real::total_cmp);
+    let wrap = a[0] + std::f64::consts::TAU - a[a.len() - 1];
+    a.windows(2)
+        .map(|w| w[1] - w[0])
+        .chain(std::iter::once(wrap))
+        .all(|g| g < std::f64::consts::FRAC_PI_2)
+}
+
 /// The meridian of a body turned about `l`: one closed loop (or more) of
 /// pieces in `(r, z)`, closed along the axis.
 fn meridian(ctx: &Ctx, l: &Line3) -> Result<Vec<Vec<Piece2>>, String> {
@@ -507,10 +561,74 @@ fn meridian(ctx: &Ctx, l: &Line3) -> Result<Vec<Vec<Piece2>>, String> {
                         return Err("an edge is not round about the axis".into());
                     }
                 }
-                _ => return Err("an edge is not round about the axis".into()),
+                Curve::BSpline(c) => {
+                    // A free-form edge (a NURBS torus' or sphere's): a rim when
+                    // every point of it has one (r, z), a seam when it lies in
+                    // one plane through the axis.
+                    let samples: Vec<Point3> = (0..=16)
+                        .map(|i| {
+                            let t = edge.range.min
+                                + (edge.range.max - edge.range.min) * i as Real / 16.0;
+                            c.point_at(t)
+                        })
+                        .collect();
+                    let rz: Vec<(Real, Real)> = samples.iter().map(|p| l.rz(p)).collect();
+                    if rz.iter().all(|q| d2(*q, rz[0]) < tol) {
+                        let q = rz[0];
+                        if q.0 >= tol && !rims.iter().any(|x| d2(*x, q) < tol) {
+                            rims.push(q);
+                        }
+                        continue;
+                    }
+                    let side = |p: &Point3| {
+                        let v = p - l.o;
+                        let r = v - a * v.dot(&a);
+                        r.try_normalize(1e-12)
+                    };
+                    let dirs: Vec<Vector3> = samples
+                        .iter()
+                        .filter(|p| l.rz(p).0 > tol)
+                        .filter_map(side)
+                        .collect();
+                    let flat = dirs
+                        .first()
+                        .is_some_and(|d0| dirs.iter().all(|d| d.dot(d0) > 1.0 - 1e-6));
+                    if !flat {
+                        return Err("an edge is not round about the axis".into());
+                    }
+                }
             }
         }
+        if !meridional(body, f, l, tol) {
+            return Err("a face is not turned about the axis".into());
+        }
         let pts = section_points(body, f, l);
+        // A whole circle in the section (a whole torus, or a face of one
+        // however its edges cut it: bounded by seams, by one rim, or the
+        // rest round a patch), whatever its rims.
+        if let Some(Some((c, m))) = section_curve(&pts, None, tol)
+            && whole_turn(&pts, c)
+        {
+            let r = d2(c, m);
+            if c.0 - r < tol {
+                return Err("a face closes in a way not recognised yet".into());
+            }
+            let piece = Piece2 {
+                a: (c.0 + r, c.1),
+                b: (c.0 + r, c.1),
+                arc: Some((c, (c.0 - r, c.1))),
+                whole: true,
+            };
+            let same = |x: &Piece2| {
+                x.whole
+                    && x.arc
+                        .is_some_and(|(xc, _)| d2(xc, c) < tol && d2(x.a, piece.a) < tol)
+            };
+            if !pieces.iter().any(same) {
+                pieces.push(piece);
+            }
+            continue;
+        }
         let ends = match rims.as_slice() {
             [p, q] => (*p, *q),
             [p] => {
@@ -533,15 +651,43 @@ fn meridian(ctx: &Ctx, l: &Line3) -> Result<Vec<Vec<Piece2>>, String> {
             a: ends.0,
             b: ends.1,
             arc,
+            whole: false,
+        };
+        // The same piece again (a face the kernel cut in sectors): the same
+        // ends and the same curve between them; a half torus on its flat
+        // ring has an arc and a line between the same two points.
+        let side = |p: &Piece2, q: (Real, Real)| {
+            let (a, b) = (p.a, p.b);
+            ((b.0 - a.0) * (q.1 - a.1) - (b.1 - a.1) * (q.0 - a.0)).signum()
         };
         let same = |x: &Piece2| {
-            (d2(x.a, piece.a) < tol && d2(x.b, piece.b) < tol)
-                || (d2(x.a, piece.b) < tol && d2(x.b, piece.a) < tol)
+            let ends = (d2(x.a, piece.a) < tol && d2(x.b, piece.b) < tol)
+                || (d2(x.a, piece.b) < tol && d2(x.b, piece.a) < tol);
+            ends && match (x.arc, piece.arc) {
+                (None, None) => true,
+                (Some((xc, xm)), Some((pc, pm))) => d2(xc, pc) < tol && side(x, xm) == side(x, pm),
+                _ => false,
+            }
         };
         if !pieces.iter().any(same) {
             pieces.push(piece);
         }
     }
+    // Pieces of a whole circle (a patch of a torus) are in it.
+    let wholes: Vec<((Real, Real), Real)> = pieces
+        .iter()
+        .filter(|p| p.whole)
+        .filter_map(|p| p.arc.map(|(c, _)| (c, d2(c, p.a))))
+        .collect();
+    pieces.retain(|p| {
+        p.whole
+            || !p.arc.is_some_and(|(c, _)| {
+                let r = d2(c, p.a);
+                wholes
+                    .iter()
+                    .any(|(wc, wr)| d2(*wc, c) < tol && (wr - r).abs() < tol)
+            })
+    });
     // Close along the axis.
     let mut on_axis: Vec<Real> = Vec::new();
     for p in &pieces {
@@ -560,11 +706,12 @@ fn meridian(ctx: &Ctx, l: &Line3) -> Result<Vec<Vec<Piece2>>, String> {
             a: (0.0, z[0]),
             b: (0.0, z[1]),
             arc: None,
+            whole: false,
         });
     }
-    // Chains.
-    let mut loops = Vec::new();
-    let mut rest = pieces;
+    // Chains (a whole circle is a loop of its own).
+    let (wholes, mut rest): (Vec<Piece2>, Vec<Piece2>) = pieces.into_iter().partition(|p| p.whole);
+    let mut loops: Vec<Vec<Piece2>> = wholes.into_iter().map(|p| vec![p]).collect();
     while let Some(first) = rest.pop() {
         let mut chain = vec![first];
         let start = first.a;
@@ -756,6 +903,10 @@ fn make_base(
             .map(|lp| {
                 lp.iter()
                     .map(|p| match p.arc {
+                        Some((c, _)) if p.whole => Seg::Circle {
+                            c: at(c.0, c.1),
+                            r: d2(c, p.a),
+                        },
                         None => Seg::Line {
                             a: at(p.a.0, p.a.1),
                             b: at(p.b.0, p.b.1),

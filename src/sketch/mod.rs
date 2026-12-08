@@ -946,6 +946,16 @@ impl Sketch {
         solver::dof_analysis(self)
     }
 
+    /// Which of `cands`, in order, would add no redundancy: each independent
+    /// of the sketch's equations and of the candidates chosen before it (the
+    /// rank test of [`Sketch::add_if_independent`], in one pass over a sketch
+    /// of any size). The stored geometry must meet the equations and the
+    /// candidates. Returns the indices chosen and the freedom left after
+    /// adding them; stops once nothing is free.
+    pub fn independent_constraints(&self, cands: &[Constraint]) -> (Vec<usize>, usize) {
+        solver::independent(self, cands)
+    }
+
     /// Solves the sketch with default [`SolverOptions`].
     ///
     /// On success the geometry is updated in place. If the constraints cannot
@@ -1110,6 +1120,107 @@ mod tests {
 
     fn p(x: Real, y: Real) -> Point2 {
         Point2::new(x, y)
+    }
+
+    /// `independent_constraints` chooses what `add_if_independent` one by
+    /// one does: on a rectangle with an arc corner, candidates with
+    /// redundant ones among them (the four sides' lengths, a repeated
+    /// radius, a distance implied by two others).
+    #[test]
+    fn independent_constraints_match_one_by_one() {
+        let mut s = Sketch::default();
+        let q = [
+            p(0.0, 0.0),
+            p(40.0, 0.0),
+            p(40.0, 20.0),
+            p(35.0, 25.0),
+            p(0.0, 25.0),
+        ];
+        let ids: Vec<PointId> = q.iter().map(|&x| s.add_point(x)).collect();
+        let c = s.add_point(p(35.0, 20.0));
+        let l: Vec<EntityId> = (0..2)
+            .map(|k| s.add_line_between(ids[k], ids[k + 1]).unwrap())
+            .collect();
+        let arc = s.add_arc(c, ids[2], ids[3]).unwrap();
+        let l4 = s.add_line_between(ids[4], ids[0]).unwrap();
+        let l5 = s.add_line_between(ids[3], ids[4]).unwrap();
+        for e in [l[0], l5] {
+            s.add_constraint(Constraint::Horizontal { line: e })
+                .unwrap();
+        }
+        for e in [l[1], l4] {
+            s.add_constraint(Constraint::Vertical { line: e }).unwrap();
+        }
+        let o = ids[0];
+        let cands = vec![
+            Constraint::HorizontalDistance {
+                a: ids[0],
+                b: ids[1],
+                value: 40.0,
+            },
+            Constraint::VerticalDistance {
+                a: ids[1],
+                b: ids[2],
+                value: 20.0,
+            },
+            Constraint::HorizontalDistance {
+                a: ids[4],
+                b: ids[3],
+                value: 35.0,
+            },
+            Constraint::VerticalDistance {
+                a: ids[0],
+                b: ids[4],
+                value: 25.0,
+            },
+            Constraint::Radius {
+                circle: arc,
+                value: 5.0,
+            },
+            Constraint::Radius {
+                circle: arc,
+                value: 5.0,
+            },
+            Constraint::HorizontalDistance {
+                a: o,
+                b: ids[1],
+                value: 40.0,
+            },
+            Constraint::VerticalDistance {
+                a: o,
+                b: ids[3],
+                value: 25.0,
+            },
+            Constraint::HorizontalDistance {
+                a: o,
+                b: c,
+                value: 35.0,
+            },
+            Constraint::VerticalDistance {
+                a: o,
+                b: c,
+                value: 20.0,
+            },
+            Constraint::Fix {
+                point: o,
+                at: p(0.0, 0.0),
+            },
+        ];
+        let (fast, left) = s.independent_constraints(&cands);
+        let mut slow = Vec::new();
+        let mut t = s.clone();
+        for (i, c) in cands.iter().enumerate() {
+            if t.clone().solve().unwrap().dof == 0 {
+                break;
+            }
+            if let Ok(Some(_)) = t.add_if_independent(c.clone()) {
+                slow.push(i);
+            }
+        }
+        assert_eq!(fast, slow);
+        let r = t.solve().unwrap();
+        assert_eq!((r.dof, r.redundant), (left, 0));
+        assert!(fast.len() < cands.len());
     }
 
     fn pos(s: &Sketch, id: PointId) -> Point2 {

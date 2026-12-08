@@ -434,6 +434,20 @@ impl Sketch {
             .map(|p| p.coords.amax())
             .fold(1.0, Real::max);
         let tol = 1e-7 * scale;
+        // Chord tolerance of the samples: from the curves' own extent, not
+        // from how far they are from the sketch origin (a Ø20 circle 100 m
+        // away was sampled 10 mm coarse, two points, and made no region).
+        let size = {
+            let mut lo = Vector2::repeat(Real::INFINITY);
+            let mut hi = Vector2::repeat(Real::NEG_INFINITY);
+            for (_, c) in &pieces {
+                for p in [c.start(), c.point(0.25), c.point(0.5), c.point(0.75)] {
+                    lo = lo.inf(&p.coords);
+                    hi = hi.sup(&p.coords);
+                }
+            }
+            (hi - lo).amax().max(1.0).min(scale)
+        };
         // Coincident pieces (a curve drawn on a projected edge, squares
         // sharing the plate's outline) are one edge: two edges between the
         // same vertices made a zero-area face and lost the regions around.
@@ -553,7 +567,7 @@ impl Sketch {
             let poly: Vec<Point2> = cycle
                 .iter()
                 .flat_map(|&h| {
-                    let pts = half(h).sample(1e-4 * scale);
+                    let pts = half(h).sample(1e-4 * size);
                     pts[..pts.len() - 1].to_vec()
                 })
                 .collect();
@@ -597,7 +611,7 @@ impl Sketch {
             .collect();
         let polys: Vec<Vec<Point2>> = regions
             .iter()
-            .map(|r| r.outer.polygon(1e-4 * scale))
+            .map(|r| r.outer.polygon(1e-4 * size))
             .collect();
         let comp_of = |parent: &mut Vec<usize>, cycle: &[usize]| find(parent, origin(cycle[0]));
         // Each piece's outer boundary is a hole of the smallest face of

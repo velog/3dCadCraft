@@ -2346,14 +2346,20 @@ fn triangles(part: &PartDocument) -> Vec<[Point3; 3]> {
     v
 }
 
+/// The volume inside closed triangles, its tetrahedra taken from the first
+/// vertex: from the part origin, a part 100 m away summed terms of ~10¹⁰
+/// mm³ to a few thousand and lost the digits that count.
 fn volume(tris: &[[Point3; 3]]) -> Real {
+    let Some(o) = tris.first().map(|t| t[0]) else {
+        return 0.0;
+    };
     tris.iter()
-        .map(|[p, q, s]| p.coords.dot(&q.coords.cross(&s.coords)) / 6.0)
+        .map(|[p, q, s]| (p - o).dot(&(q - o).cross(&(s - o))) / 6.0)
         .sum()
 }
 
 /// Whether `rebuilt` is the body of `original`: the same volume within
-/// `1e-4 · V` and no material only one side has (distances both ways within
+/// `1e-4 · V` (or `1e-3 ·` the area, the meshes' sag) and no material only one side has (distances both ways within
 /// `1e-4 ·` the part size, at least 0.02 mm: the display meshes' own sag).
 pub fn verify(original: &PartDocument, rebuilt: &PartDocument) -> Result<(), String> {
     if !rebuilt.feature_health.is_empty() {
@@ -2367,7 +2373,16 @@ pub fn verify(original: &PartDocument, rebuilt: &PartDocument) -> Result<(), Str
     }
     let (a, b) = (triangles(original), triangles(rebuilt));
     let (va, vb) = (volume(&a), volume(&b));
-    if (va - vb).abs() > 1e-4 * va.abs() {
+    // Two display meshes of one curved face lie inside it by different sags:
+    // a torus of tube radius 2 lost 0.24 % as imported, 0.32 % rebuilt. The
+    // distances below still catch a missing feature.
+    let area = |t: &[[Point3; 3]]| {
+        t.iter()
+            .map(|[p, q, s]| (q - p).cross(&(s - p)).norm() / 2.0)
+            .sum::<Real>()
+    };
+    let sag = 1e-3 * area(&a).min(area(&b));
+    if (va - vb).abs() > (1e-4 * va.abs()).max(sag) {
         return Err(format!(
             "the rebuilt body is not the same (volume {vb:.3} instead of {va:.3} mm³)"
         ));
