@@ -1906,11 +1906,7 @@ impl Planned {
             (Planned::Part(PartPlanned::RepairBodies), "Tangent Edge Analysis", None) => {
                 Some("Comes later (spec 7.7d §3.4)")
             }
-            (
-                Planned::Part(PartPlanned::RepairBodies),
-                "Maintain as surface" | "Delete Wires" | "Stitch to the body",
-                None,
-            )
+            (Planned::Part(PartPlanned::RepairBodies), "Delete Wires", None)
             | (Planned::Part(PartPlanned::RepairBodies), "Reverse" | "Keep", Some(_)) => {
                 Some("Comes later: this repair tool has its panel only (spec 7.7d §3.5)")
             }
@@ -3290,7 +3286,7 @@ impl PartDialog {
             super::explain::pane(ui, g);
         }
         ui.separator();
-        ui.label(RichText::new(self.kind.about()).weak());
+        ui.add(egui::Label::new(RichText::new(self.kind.about()).weak()).wrap());
         let tip = format!(
             "Interface only: the logic comes next ({}; FEATURES {})",
             self.kind.spec(),
@@ -4320,6 +4316,11 @@ impl CadCraftApp {
             // Find Errors only shows: OK on its tabs is Finish.
             Planned::Part(PartPlanned::RepairBodies) if !super::repair::builds(&d) => {
                 self.part_planned = None;
+            }
+            Planned::Part(PartPlanned::RepairBodies) => {
+                if self.repair_ok(&d) {
+                    self.part_planned = None;
+                }
             }
             Planned::Part(_) if d.kind.has_logic() => {
                 if self.surface_ok(&d) {

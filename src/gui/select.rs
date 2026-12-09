@@ -604,7 +604,7 @@ impl CadCraftApp {
                 } else {
                     "Solid Body"
                 };
-                format!("{kind} {n}")
+                format!("{kind} {}", part.body_display_name(n))
             }
             SelItem::Sketch(i) => part
                 .sketches
