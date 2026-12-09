@@ -65,6 +65,7 @@ pub mod plastic;
 pub mod primitive;
 pub mod progress;
 pub mod recognize;
+pub mod repair;
 pub mod revolve;
 pub mod rib;
 pub mod select;

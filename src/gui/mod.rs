@@ -150,6 +150,7 @@ mod presets;
 mod project;
 mod recognize;
 mod renderer;
+mod repair;
 mod reps;
 mod ribbon;
 mod sel_menu;
@@ -5275,6 +5276,7 @@ impl CadCraftApp {
             AppCmd::ZoomWindow => self.zoom_window = Some(None),
             AppCmd::Measure => self.toggle_measure(),
             AppCmd::RecognizeFeatures => self.recognize_start(),
+            AppCmd::FindErrors => self.repair_start(true),
             AppCmd::Customize => self.customize.open = true,
         }
     }

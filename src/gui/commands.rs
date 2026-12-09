@@ -226,6 +226,8 @@ pub enum AppCmd {
     Measure,
     /// Recognize Features of imported bodies (spec 7.7b).
     RecognizeFeatures,
+    /// Find Errors of the bodies (Repair Bodies' tab, spec 7.7d).
+    FindErrors,
     /// Tools → Customize: the user's keys (Keyboard tab).
     Customize,
 }
@@ -981,11 +983,18 @@ pub static COMMANDS: &[Command] = &[
         .short("Convert")
         .alias(&["FFC"])
         .at(&[M_FREEFORM]),
-    c("part.repair_bodies", "Repair Bodies", "Поправка на тела", Icon::RepairBodies)
+    pp("part.repair_bodies", "Repair Bodies", "Поправка на тела", Icon::RepairBodies, Pp::RepairBodies)
         .alias(&["RB"])
+        .spec("7.7d-repair-bodies.md")
+        .tip("Finds and mends errors of imported bodies: Find Errors, Heal Errors, Stitch and the other repair tools as tabs")
+        .at(&[M_SURFACE]),
+    c("part.find_errors", "Find Errors", "Търсене на грешки", Icon::FindErrors)
+        .alias(&["FER"])
+        .run(Action::App(AppCmd::FindErrors))
         .at(&[M_SURFACE])
         .env(PART)
-        .todo("5.4"),
+        .tip("Checks the bodies for gaps, openings, faces turned round and other errors; a row lights the error in the view")
+        .spec("7.7d-repair-bodies.md"),
     c("part.fit_mesh_face", "Fit Mesh Face", "Лице по мрежа", Icon::FitMeshFace)
         .alias(&["FMF"])
         .at(&[M_SURFACE])

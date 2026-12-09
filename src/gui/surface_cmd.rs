@@ -274,6 +274,9 @@ impl CadCraftApp {
         if kind == PartPlanned::Direct {
             return self.direct_op_from(d, old);
         }
+        if kind == PartPlanned::RepairBodies {
+            return self.repair_op(d);
+        }
         if matches!(
             kind,
             PartPlanned::Grill

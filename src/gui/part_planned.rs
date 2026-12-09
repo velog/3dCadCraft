@@ -104,6 +104,16 @@ const TOOL: &[PickKind] = &[
     PickKind::SketchCurve,
 ];
 
+/// Repair Bodies: whole bodies, solids or surfaces (a click on a face takes its body).
+const REPAIR_BODIES: &[PickKind] = &[PickKind::Body, PickKind::Surface];
+/// Repair Bodies' Extract Loop: a face or one edge of its loop.
+const LOOP: &[PickKind] = &[
+    PickKind::Face,
+    PickKind::PlanarFace,
+    PickKind::Edge,
+    PickKind::StraightEdge,
+];
+
 const DIRECTIONS: &[&str] = &["Direction 1", "Direction 2", "Symmetric"];
 /// Simplify's presets (part and assembly).
 pub(super) const SIMPLIFY_PRESETS: &[&str] = &[
@@ -206,6 +216,8 @@ pub enum PartPlanned {
     ExtendSurface,
     RuledSurface,
     ReplaceFace,
+    /// Inventor's repair environment for imported bodies (spec 7.7d).
+    RepairBodies,
     // 3D Model › Plastic Part
     Grill,
     Boss,
@@ -244,7 +256,7 @@ pub enum PartPlanned {
 impl PartPlanned {
     /// Every planned command, in ribbon order.
     #[cfg_attr(not(test), allow(dead_code))]
-    pub const ALL: [PartPlanned; 44] = [
+    pub const ALL: [PartPlanned; 45] = [
         PartPlanned::Emboss,
         PartPlanned::Decal,
         PartPlanned::Mark,
@@ -262,6 +274,7 @@ impl PartPlanned {
         PartPlanned::ExtendSurface,
         PartPlanned::RuledSurface,
         PartPlanned::ReplaceFace,
+        PartPlanned::RepairBodies,
         PartPlanned::Grill,
         PartPlanned::Boss,
         PartPlanned::Rest,
@@ -312,6 +325,7 @@ impl PartPlanned {
             ExtendSurface => "Extend Surface",
             RuledSurface => "Ruled Surface",
             ReplaceFace => "Replace Face",
+            RepairBodies => "Repair Bodies",
             Grill => "Grill",
             Boss => "Boss",
             Rest => "Rest",
@@ -363,6 +377,7 @@ impl PartPlanned {
             ExtendSurface => Icon::ExtendSurface,
             RuledSurface => Icon::RuledSurface,
             ReplaceFace => Icon::ReplaceFace,
+            RepairBodies => Icon::RepairBodies,
             Grill => Icon::Grill,
             Boss => Icon::Boss,
             Rest => Icon::Rest,
@@ -402,6 +417,7 @@ impl PartPlanned {
             Import => "7.7",
             Unwrap | Stitch | Sculpt | Patch | TrimSurface | ExtendSurface | RuledSurface => "5.4",
             ReplaceFace => "2.14",
+            RepairBodies => "7.7",
             Direct => "5.5",
             CopyObject | BendPart => "2.13",
             SketchDrivenPattern => "2.11",
@@ -442,6 +458,10 @@ impl PartPlanned {
             ExtendSurface => "Lengthens surface edges by a distance or up to a face.",
             RuledSurface => "A surface from edges: normal or tangent to a face, or along a vector.",
             ReplaceFace => "Replaces faces by surfaces or planes: the body follows the new face.",
+            RepairBodies => concat!(
+                "Finds and mends errors of imported bodies: gaps, openings, faces turned round; ",
+                "the tabs are the repair environment's commands."
+            ),
             Grill => "Vent openings: boundary, islands, ribs and spars.",
             Boss => "A screw boss (head or thread side) with stiffening ribs.",
             Rest => "A raised or recessed platform on a face.",
@@ -942,6 +962,159 @@ impl PartPlanned {
                     Check("Automatic Face Chain", true),
                 ],
             )],
+            RepairBodies => &[
+                Page(
+                    "Bodies",
+                    &[
+                        Sel(
+                            "bodies",
+                            "Bodies",
+                            "Select the bodies to repair",
+                            REPAIR_BODIES,
+                        ),
+                        Button("Select All"),
+                        Note("Imported bodies first; any body of the part can be checked"),
+                    ],
+                ),
+                Page(
+                    "Find Errors",
+                    &[
+                        Button("Find Errors"),
+                        Check("Error Glyph Visibility", true),
+                        Note(super::repair::RESULTS),
+                    ],
+                ),
+                Page(
+                    "Heal Errors",
+                    &[
+                        Num("Allowable Change", 0.01, " mm"),
+                        Button("Analyze Selected Bodies"),
+                        Note(
+                            "OK stitches the surface bodies whose gaps are within Allowable Change",
+                        ),
+                    ],
+                ),
+                Page(
+                    "Stitch",
+                    &[
+                        Radio("Select", &["Body", "Face"], 0),
+                        Sel(
+                            "stitch",
+                            "Surfaces",
+                            "Select the surface bodies to stitch (none: the bodies to repair)",
+                            REPAIR_BODIES,
+                        ),
+                        Num("Fill Gaps Smaller Than", 0.00025, " mm"),
+                        Check("Maintain as Surface", false),
+                        Check("Tangent Edge Analysis", false),
+                        Button("Find Remaining Gaps and Free Edges"),
+                    ],
+                ),
+                Page(
+                    "Unstitch",
+                    &[Sel(
+                        "unstitch",
+                        "Faces",
+                        "Select the faces to take out of their quilt or solid",
+                        FACES,
+                    )],
+                ),
+                Page(
+                    "Transfer Surface",
+                    &[
+                        Sel(
+                            "transfer",
+                            "Surfaces",
+                            "Select the faces to move to another body",
+                            FACES,
+                        ),
+                        Sel(
+                            "target",
+                            "Target Body",
+                            "Select the body that takes them (none: a new composite)",
+                            REPAIR_BODIES,
+                        ),
+                        Check("Maintain as surface", false),
+                    ],
+                ),
+                Page(
+                    "Extend Faces",
+                    &[
+                        Sel(
+                            "extend",
+                            "Edges",
+                            "Click the surface edges to extend",
+                            EDGES,
+                        ),
+                        Num("Extension", 1.0, " mm"),
+                    ],
+                ),
+                Page(
+                    "Edit Regions",
+                    &[
+                        Sel(
+                            "region_face",
+                            "Face",
+                            "Click the face whose regions to edit",
+                            FACES,
+                        ),
+                        Sel(
+                            "keep",
+                            "Regions",
+                            "Click the regions of the face to keep",
+                            FACES,
+                        ),
+                    ],
+                ),
+                Page(
+                    "Reverse Normal",
+                    &[
+                        Radio("Reverse", &["Individual Face", "Lump or quilt"], 0),
+                        Sel(
+                            "reverse",
+                            "Surfaces",
+                            "Select the surfaces whose direction to reverse",
+                            FACES_SURFACES,
+                        ),
+                    ],
+                ),
+                Page(
+                    "Extract Loop",
+                    &[
+                        Sel(
+                            "loop",
+                            "Loop",
+                            "Select the face or one edge of the loop to untrim",
+                            LOOP,
+                        ),
+                        Check("Delete Wires", false),
+                    ],
+                ),
+                Page(
+                    "Boundary Trim",
+                    &[
+                        Sel(
+                            "cutting",
+                            "Cutting Edges",
+                            "Select edges one after another until they close a boundary",
+                            CURVES,
+                        ),
+                        Radio("Keep", &["Face", "Loop"], 0),
+                    ],
+                ),
+                Page(
+                    "Boundary Patch",
+                    &[
+                        Sel(
+                            "patch",
+                            "Boundary",
+                            "Select the free edges round an opening",
+                            EDGES,
+                        ),
+                        Check("Stitch to the body", true),
+                    ],
+                ),
+            ],
             Grill => &[
                 Page(
                     "Boundary",
@@ -1713,6 +1886,7 @@ impl Planned {
                     | PartPlanned::SketchDrivenPattern
                     | PartPlanned::Simplify
                     | PartPlanned::Direct
+                    | PartPlanned::RepairBodies
             )
         )
     }
@@ -1725,6 +1899,20 @@ impl Planned {
                 if super::direct_edit::option_off(label, choice).is_some() =>
             {
                 super::direct_edit::option_off(label, choice)
+            }
+            (Planned::Part(PartPlanned::RepairBodies), "Select", Some("Face")) => {
+                Some("Comes later: surfaces are whole bodies here (spec 7.7d §3.4)")
+            }
+            (Planned::Part(PartPlanned::RepairBodies), "Tangent Edge Analysis", None) => {
+                Some("Comes later (spec 7.7d §3.4)")
+            }
+            (
+                Planned::Part(PartPlanned::RepairBodies),
+                "Maintain as surface" | "Delete Wires" | "Stitch to the body",
+                None,
+            )
+            | (Planned::Part(PartPlanned::RepairBodies), "Reverse" | "Keep", Some(_)) => {
+                Some("Comes later: this repair tool has its panel only (spec 7.7d §3.5)")
             }
             (Planned::Part(PartPlanned::Derive), "Derive Style", Some("Body as work surface"))
             | (
@@ -2000,6 +2188,8 @@ pub(super) struct PartDialog {
     pub note_for: Option<&'static str>,
     /// Direct Edit: its triad's drag (`gui/direct_edit.rs`).
     pub direct: super::direct_edit::Triad,
+    /// Repair Bodies: Find Errors' result (`gui/repair.rs`).
+    pub repair: super::repair::RepairPanel,
 }
 
 /// Insert Frame's list of picked lines (`PartDialog::skel`, spec 6.1 §3.1a).
@@ -2086,6 +2276,10 @@ pub(super) enum Chain {
 /// Buttons that run something (the rest stay disabled).
 const LIVE_BUTTONS: &[&str] = &[
     "Find Remaining Free Edges",
+    "Select All",
+    "Find Errors",
+    "Analyze Selected Bodies",
+    "Find Remaining Gaps and Free Edges",
     "Browse...",
     "Refresh Categories",
     "+ Add Set",
@@ -2216,6 +2410,7 @@ impl PartDialog {
             start_view: None,
             note_for: None,
             direct: Default::default(),
+            repair: Default::default(),
         }
     }
 
@@ -3052,7 +3247,13 @@ impl PartDialog {
             self.kind.section()
         );
         let (mut cancel, mut ok) = (false, false);
-        let logic = self.kind.has_logic();
+        let repair_off = if super::repair::is_repair(self) {
+            super::repair::ok_off(self)
+        } else {
+            None
+        };
+        let tip = repair_off.map_or(tip, str::to_owned);
+        let logic = self.kind.has_logic() && repair_off.is_none();
         let busy = self.busy;
         let title = self.kind.title();
         super::theme::panel_footer(ui, |ui| {
@@ -3148,6 +3349,9 @@ impl PartDialog {
                 ui.label(RichText::new(t).strong());
                 ui.end_row();
             }
+            Note(t) if t == super::repair::RESULTS && super::repair::is_repair(self) => {
+                super::repair::results_ui(self, ui);
+            }
             Note(t)
                 if super::gear_key::is_bearing(self) && t.starts_with("The fitting bearings") =>
             {
@@ -3212,7 +3416,7 @@ impl PartDialog {
                     && let Some(n) = &self.note
                 {
                     plabel(ui, "");
-                    ui.label(RichText::new(n.as_str()).small());
+                    ui.add(egui::Label::new(RichText::new(n.as_str()).small()).wrap());
                     ui.end_row();
                 }
             }
@@ -3704,6 +3908,9 @@ impl CadCraftApp {
                 out.push(item.clone());
             }
         }
+        if super::repair::is_repair(d) {
+            out.extend(self.repair_lit_items(d));
+        }
         out
     }
 
@@ -3821,6 +4028,8 @@ impl CadCraftApp {
                 self.derive_browse();
             } else if d.kind.is_import() {
                 self.open_dialog(super::files::DialogPurpose::ImportCad);
+            } else if super::repair::is_repair(&d) {
+                self.repair_button(&mut d, b);
             } else if b == "Refresh Categories" {
                 d.note = Some(super::frame::refresh_categories());
             } else if b == "+ Add Set" {
@@ -4044,6 +4253,10 @@ impl CadCraftApp {
                 if self.make_components_ok(&d) {
                     self.part_planned = None;
                 }
+            }
+            // Find Errors only shows: OK on its tabs is Finish.
+            Planned::Part(PartPlanned::RepairBodies) if !super::repair::builds(&d) => {
+                self.part_planned = None;
             }
             Planned::Part(_) if d.kind.has_logic() => {
                 if self.surface_ok(&d) {
