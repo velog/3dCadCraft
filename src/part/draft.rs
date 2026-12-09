@@ -684,7 +684,7 @@ pub fn edge_of(body: &BRep, r: &EdgeRef) -> Option<EdgeId> {
 /// points: a straight edge samples as its two ends, and two edges of one
 /// line split by a Boolean, as two bodies of a split part have, tie at
 /// their points).
-fn polyline_distance(pts: &[Point3], p: &Point3) -> Real {
+pub(crate) fn polyline_distance(pts: &[Point3], p: &Point3) -> Real {
     let seg = |a: &Point3, b: &Point3| {
         let d = b - a;
         let l = d.norm_squared();

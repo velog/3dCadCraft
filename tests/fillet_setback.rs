@@ -252,3 +252,139 @@ fn setbacks_save_load_and_stay_off_old_files() {
     let text = serde_json::to_string(&g.features).unwrap();
     assert!(!text.contains("setbacks"), "{text}");
 }
+
+#[test]
+fn setback_distance_is_a_parameter() {
+    use cadcraft3d::part::Feature;
+    use cadcraft3d::part::expr::Unit;
+    use cadcraft3d::part::params::{feature_field_names, feature_field_param, feature_value};
+    let p0 = PartDocument::with_box("Box1", [80.0, 60.0, 20.0]).unwrap();
+    let c = [80.0, 60.0, 20.0];
+    let mut p = p0.clone();
+    let sb = p.add_user_parameter(Unit::Mm);
+    p.rename_parameter(&sb, "sb").unwrap();
+    p.set_parameter_expr("sb", "8").unwrap();
+    let mut f = BlendFeature::fillet(corner_edges(&p0, c), 4.0);
+    f.setbacks = vec![corner(&p0, c, 8.0)];
+    // The open dialog: the field takes an expression of a parameter.
+    let mut draft = Feature::Blend(f);
+    assert!(feature_field_names(&draft).contains(&"setback1"));
+    p.apply_draft_field(&mut draft, "setback1", "sb * 1.25")
+        .unwrap();
+    assert_eq!(feature_value(&draft, "setback1"), Some(10.0));
+    let Feature::Blend(f) = draft else {
+        panic!("not a blend")
+    };
+    p.add_blend(f).unwrap_or_else(|e| panic!("{e}"));
+    healthy(&p, "setback 10");
+    let k = p.features.len() - 1;
+    // The field has a parameter name of its own and keeps its equation.
+    let param = feature_field_param(&p.features[k], "setback1").unwrap();
+    assert!(!param.name.is_empty());
+    assert_eq!(param.expr.as_deref(), Some("sb * 1.25"));
+    let v10 = fine(&p);
+    // A changed parameter moves the setback: 1.25 × 6 = 7.5 mm.
+    p.set_parameter_expr("sb", "6").unwrap();
+    p.regenerate().unwrap();
+    healthy(&p, "setback 7.5");
+    assert_eq!(feature_value(&p.features[k], "setback1"), Some(7.5));
+    let v75 = fine(&p);
+    assert!((v75 - v10).abs() > 1e-6 * v10, "{v10} vs {v75}");
+    // The same as a plain 7.5 mm setback.
+    let mut q = p0.clone();
+    let mut g = BlendFeature::fillet(corner_edges(&p0, c), 4.0);
+    g.setbacks = vec![corner(&p0, c, 7.5)];
+    q.add_blend(g).unwrap();
+    assert!((fine(&q) - v75).abs() < 1e-6 * v75, "{} vs {v75}", fine(&q));
+    // A Minimal corner has no distance field.
+    let Feature::Blend(mut b) = p.features[k].clone() else {
+        panic!("not a blend")
+    };
+    b.setbacks[0].minimal = true;
+    assert!(!feature_field_names(&Feature::Blend(b)).contains(&"setback1"));
+}
+
+#[test]
+fn removing_a_corner_moves_its_followers_parameters() {
+    use cadcraft3d::part::Feature;
+    use cadcraft3d::part::params::feature_field_param;
+    let p = PartDocument::with_box("Box1", [50.0, 30.0, 10.0]).unwrap();
+    let (a, b) = ([50.0, 0.0, 10.0], [50.0, 30.0, 10.0]);
+    let mut f = BlendFeature::fillet(corner_edges(&p, a), 2.0);
+    f.setbacks = vec![corner(&p, a, 4.0), corner(&p, b, 5.0)];
+    let mut draft = Feature::Blend(f);
+    p.apply_draft_field(&mut draft, "setback2", "far = 5")
+        .unwrap();
+    let Feature::Blend(mut f) = draft else {
+        panic!("not a blend")
+    };
+    f.remove_setback(0);
+    assert_eq!(f.setbacks.len(), 1);
+    assert_eq!(f.setbacks[0].distance, 5.0);
+    let param = feature_field_param(&Feature::Blend(f.clone()), "setback1").unwrap();
+    assert_eq!(param.name, "far");
+    assert!(feature_field_param(&Feature::Blend(f), "setback2").is_none());
+}
+
+#[test]
+fn setback_in_a_second_set() {
+    // The corner's three edges are the second set (r 3); the first set (r 2) is an edge far
+    // from it. Built as the first set instead, the body is the same.
+    let p = PartDocument::with_box("Box1", [80.0, 60.0, 20.0]).unwrap();
+    let c = [80.0, 60.0, 20.0];
+    let far = edges_where(&p, |h| h[0].abs() < 1e-6 && h[1].abs() < 1e-6);
+    assert_eq!(far.len(), 1, "{far:?}");
+    let mut second = BlendFeature::fillet(far.clone(), 2.0);
+    second.sets.push(FilletSet {
+        edges: corner_edges(&p, c),
+        radius: 3.0,
+    });
+    second.setbacks = vec![corner(&p, c, 6.0)];
+    let mut q = p.clone();
+    q.add_blend(second)
+        .unwrap_or_else(|e| panic!("second set: {e}"));
+    healthy(&q, "second set");
+    let mut first = BlendFeature::fillet(corner_edges(&p, c), 3.0);
+    first.sets.push(FilletSet {
+        edges: far.clone(),
+        radius: 2.0,
+    });
+    first.setbacks = vec![corner(&p, c, 6.0)];
+    let mut r = p.clone();
+    r.add_blend(first)
+        .unwrap_or_else(|e| panic!("first set: {e}"));
+    healthy(&r, "first set");
+    assert!(
+        (fine(&q) - fine(&r)).abs() < 1e-6 * fine(&r),
+        "{} vs {}",
+        fine(&q),
+        fine(&r)
+    );
+    // Without the setback the second set's corner is another body.
+    let mut plain = BlendFeature::fillet(far, 2.0);
+    plain.sets.push(FilletSet {
+        edges: corner_edges(&p, c),
+        radius: 3.0,
+    });
+    let mut s = p.clone();
+    s.add_blend(plain).unwrap();
+    assert!((fine(&s) - fine(&q)).abs() > 1e-7 * fine(&s));
+}
+
+#[test]
+fn a_corner_of_two_radii_is_refused() {
+    let p = PartDocument::with_box("Box1", [80.0, 60.0, 20.0]).unwrap();
+    let c = [80.0, 60.0, 20.0];
+    let mut edges = corner_edges(&p, c);
+    let last = edges.pop().unwrap();
+    let mut f = BlendFeature::fillet(edges, 4.0);
+    f.sets.push(FilletSet {
+        edges: vec![last],
+        radius: 2.0,
+    });
+    f.setbacks = vec![corner(&p, c, 8.0)];
+    let mut q = p.clone();
+    let e = q.add_blend(f).expect_err("a corner of two radii built");
+    assert!(e.to_string().contains("different radii"), "{e}");
+    assert_eq!(q.features.len(), p.features.len());
+}

@@ -3196,44 +3196,12 @@ Adaptive: {ADAPTIVE_SKETCH_TIP}"
                                 .on_hover_text(
                                     "Click corners where three or more rounded edges meet; a second click removes one",
                                 );
-                            ui.label(d.def.setbacks.len().to_string());
+                            ui.label(format!("{} selected", d.def.setbacks.len()));
                             if !d.def.setbacks.is_empty() && ui.small_button("Clear").clicked() {
-                                d.def.setbacks.clear();
+                                d.def.clear_setbacks();
                             }
                         });
                         ui.end_row();
-                        let mut gone = None;
-                        for (k, c) in d.def.setbacks.iter_mut().enumerate() {
-                            plabel(ui, "");
-                            ui.push_id(("setback", k), |ui| {
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.label(format!("Corner {}", k + 1));
-                                    ui.add_enabled_ui(!c.minimal, |ui| {
-                                        ui.add(
-                                            super::valuefield::ExprValue::new(&mut c.distance)
-                                                .range(0.001..=1e6)
-                                                .suffix(" mm"),
-                                        )
-                                        .on_hover_text(
-                                            "How far along each edge from the vertex the corner's patch starts",
-                                        );
-                                    });
-                                    ui.checkbox(&mut c.minimal, "Minimal").on_hover_text(
-                                        "The least setback the corner builds with",
-                                    );
-                                    if super::theme::glyph(ui, super::theme::Glyph::Close)
-                                        .on_hover_text("Remove the corner")
-                                        .clicked()
-                                    {
-                                        gone = Some(k);
-                                    }
-                                });
-                            });
-                            ui.end_row();
-                        }
-                        if let Some(k) = gone {
-                            d.def.setbacks.remove(k);
-                        }
                     }
                 }
             }
@@ -3336,6 +3304,8 @@ Adaptive: {ADAPTIVE_SKETCH_TIP}"
         let mut partial_toggle: Option<bool> = None;
         let partial_on = d.def.partial.is_some();
         let cone = &mut d.def.cone_corners;
+        let setbacks = &mut d.def.setbacks;
+        let mut setback_gone = None;
         psection(ui, "blend_size", "Size", |ui| {
             if let BlendKind::Chamfer { method, flip, .. } = &mut d.def.kind {
                 plabel(ui, "Method");
@@ -3368,6 +3338,9 @@ Adaptive: {ADAPTIVE_SKETCH_TIP}"
             }
             let chord = matches!(snapshot, crate::part::Feature::Blend(ref b) if b.fillet_type == crate::part::FilletType::Chord);
             for field in crate::part::params::feature_field_names(&snapshot) {
+                if field.starts_with("setback") {
+                    continue;
+                }
                 let set_label;
                 let label = match field {
                     "radius" if chord => "Chord",
@@ -3387,6 +3360,48 @@ Adaptive: {ADAPTIVE_SKETCH_TIP}"
                     other => other,
                 };
                 field_row(ui, &mut fx, label, &snapshot, field);
+            }
+            // Corner setbacks (Inventor's Setback tab): a distance per corner
+            // (a parameter, like the radii), Minimal, remove.
+            for (k, c) in setbacks.iter_mut().enumerate() {
+                let label = format!("Corner {}", k + 1);
+                let extra = |ui: &mut egui::Ui, c: &mut crate::part::CornerSetback| {
+                    ui.checkbox(&mut c.minimal, "Minimal")
+                        .on_hover_text("The least setback the corner builds with");
+                    super::theme::glyph(ui, super::theme::Glyph::Close)
+                        .on_hover_text("Remove the corner")
+                        .clicked()
+                };
+                let field = crate::part::params::SETBACKS.get(k).copied();
+                let removed = match field {
+                    Some(field) if !c.minimal => {
+                        field_row_with(ui, &mut fx, &label, &snapshot, field, |ui| extra(ui, c))
+                    }
+                    _ => {
+                        plabel(ui, &label);
+                        let r = ui
+                            .horizontal_wrapped(|ui| {
+                                if c.minimal {
+                                    ui.label("Minimal").on_hover_text(
+                                        "Found by the geometry kernel at each rebuild",
+                                    );
+                                } else {
+                                    ui.add(
+                                        super::valuefield::ExprValue::new(&mut c.distance)
+                                            .range(0.001..=1e6)
+                                            .suffix(" mm"),
+                                    );
+                                }
+                                extra(ui, c)
+                            })
+                            .inner;
+                        ui.end_row();
+                        r
+                    }
+                };
+                if removed {
+                    setback_gone = Some(k);
+                }
             }
             if let (crate::part::Feature::Blend(b), Some((_, len))) = (&snapshot, single_edge)
                 && let Some(p) = &b.partial
@@ -3409,6 +3424,9 @@ Adaptive: {ADAPTIVE_SKETCH_TIP}"
         });
         let commits = std::mem::take(&mut fx.commits);
         drop(fx);
+        if let Some(k) = setback_gone {
+            d.def.remove_setback(k);
+        }
         match (partial_toggle, single_edge) {
             (Some(true), Some((start, len))) => {
                 d.def.partial = Some(crate::part::PartialChamfer {
@@ -5458,7 +5476,9 @@ Adaptive: {ADAPTIVE_SKETCH_TIP}"
                             use super::blend::EdgeMode;
                             let cmd = d.def.command();
                             let n = d.def.all_edges().len();
-                            if d.def.fillet_type == crate::part::FilletType::FullRound {
+                            if d.corners {
+                                super::i18n::tr(super::blend::CORNER_PROMPT).into_owned()
+                            } else if d.def.fillet_type == crate::part::FilletType::FullRound {
                                 format!("{cmd}: click the middle face (between two parallel side faces), then OK")
                             } else {
                                 match d.mode {
@@ -6427,8 +6447,35 @@ pub(super) fn field_row(
     f: &Feature,
     field: &'static str,
 ) {
-    use crate::part::params::{feature_field_param, feature_field_unit, feature_value};
     plabel(ui, label);
+    field_widget(ui, fx, label, f, field);
+    ui.end_row();
+}
+
+/// [`field_row`] with more widgets after the field in the same row
+/// (`extra`'s result is returned).
+pub(super) fn field_row_with<R>(
+    ui: &mut egui::Ui,
+    fx: &mut Fields,
+    label: &str,
+    f: &Feature,
+    field: &'static str,
+    extra: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    plabel(ui, label);
+    let r = ui
+        .horizontal_wrapped(|ui| {
+            field_widget(ui, fx, label, f, field);
+            extra(ui)
+        })
+        .inner;
+    ui.end_row();
+    r
+}
+
+/// The expression field of [`field_row`] (no label, no row end).
+fn field_widget(ui: &mut egui::Ui, fx: &mut Fields, label: &str, f: &Feature, field: &'static str) {
+    use crate::part::params::{feature_field_param, feature_field_unit, feature_value};
     let p = feature_field_param(f, field);
     let name = p
         .as_ref()
@@ -6457,7 +6504,6 @@ pub(super) fn field_row(
     if let Some(t) = super::valuefield::value_field(ui, &spec) {
         fx.commits.push((field, t));
     }
-    ui.end_row();
 }
 
 /// The Revolve options (Inventor's Behavior / Output sections). Returns

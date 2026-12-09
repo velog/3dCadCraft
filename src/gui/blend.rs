@@ -39,6 +39,9 @@ pub(super) struct BlendDraft {
     pub corners: bool,
 }
 
+/// The status-bar prompt while the Setback row's Vertices toggle is on.
+pub(super) const CORNER_PROMPT: &str = "Fillet: click corners where three or more rounded edges meet (a second click removes one); turn Vertices off to pick edges again";
+
 impl BlendDraft {
     pub(super) fn fillet() -> Self {
         Self {
@@ -99,7 +102,7 @@ impl BlendDraft {
             .iter()
             .position(|c| (Point3::from(c.at) - p).norm() <= tol)
         {
-            self.def.setbacks.remove(k);
+            self.def.remove_setback(k);
             return;
         }
         let radius = match self.def.kind {
@@ -487,13 +490,19 @@ impl CadCraftApp {
             if let Some(s) = self.camera.project(&Point3::from(c.at), rect) {
                 painter.circle_filled(s, 5.0, sel);
                 painter.circle_stroke(s, 7.0, Stroke::new(1.5, sel));
-                painter.text(
-                    s + egui::vec2(9.0, -9.0),
-                    egui::Align2::LEFT_BOTTOM,
+                // The corner's number on a label beside the dot, as in the
+                // panel's Corner rows.
+                let scheme = crate::gui::theme::canvas();
+                let galley = painter.layout_no_wrap(
                     format!("{}", k + 1),
-                    egui::FontId::proportional(12.0),
-                    sel,
+                    egui::FontId::proportional(13.0),
+                    scheme.label_text,
                 );
+                let at = s + egui::vec2(10.0, -10.0 - galley.size().y);
+                let r = egui::Rect::from_min_size(at, galley.size()).expand2(egui::vec2(4.0, 2.0));
+                painter.rect_filled(r, 3.0, scheme.label_fill);
+                painter.rect_stroke(r, 3.0, Stroke::new(1.0, sel), egui::StrokeKind::Inside);
+                painter.galley(at, galley, scheme.label_text);
             }
         }
         if let Some(p) = hover

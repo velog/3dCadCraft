@@ -2908,44 +2908,44 @@ fn special_fillet(
                 radii[i].push(*r);
             }
         }
-        // Corner setbacks: each to the solid whose picks lie nearest its vertex.
+        // Corner setbacks: each with the solid and the radius of its edges.
         let corners = if chord || bl.setbacks.is_empty() {
             Vec::new()
         } else {
-            setback_corners(bl, body, &pts)?
+            setback_corners(bl, body, &pts, &radii)?
         };
         for i in 0..cur.len() {
             if pts[i].is_empty() {
                 continue;
             }
-            let here: Vec<(Point3, &super::blend::CornerSetback)> = corners
-                .iter()
-                .filter(|(k, _, _)| *k == i)
-                .map(|(_, p, c)| (*p, *c))
-                .collect();
+            let here: Vec<&SetbackCorner> = corners.iter().filter(|c| c.solid == i).collect();
             out[i] = if !here.is_empty() {
-                // Radius groups one after another; the setbacks go with the
-                // first set's radius (their corners are its edges').
+                // One kernel call per radius (it rounds every edge of a call
+                // with one radius); each corner goes with the radius of its
+                // edges, so setbacks work in every set.
                 let smooth = bl.continuity == super::blend::FilletContinuity::Smooth;
                 let mut s = out[i].clone();
-                let mut k = 0;
-                let mut first = true;
-                while k < pts[i].len() {
-                    let r = radii[i][k];
-                    let mut at = Vec::new();
-                    while k < pts[i].len() && radii[i][k] == r {
-                        at.push(pts[i][k]);
-                        k += 1;
+                let mut groups: Vec<(Real, Vec<Point3>)> = Vec::new();
+                for (p, r) in pts[i].iter().zip(&radii[i]) {
+                    match groups.iter_mut().find(|(g, _)| g == r) {
+                        Some((_, at)) => at.push(*p),
+                        None => groups.push((*r, vec![*p])),
                     }
-                    s = if first {
-                        setback_round(&s, &at, r, &here, smooth, &bl.id).map_err(cannot)?
+                }
+                for (r, at) in &groups {
+                    let mine: Vec<(Point3, &super::blend::CornerSetback)> = here
+                        .iter()
+                        .filter(|c| c.radius == *r)
+                        .map(|c| (c.at, c.setback))
+                        .collect();
+                    s = if !mine.is_empty() {
+                        setback_round(&s, at, *r, &mine, smooth, &bl.id).map_err(cannot)?
                     } else if smooth {
-                        exact::fillet_g2(&s, &at, r, &bl.id).map_err(cannot)?
+                        exact::fillet_g2(&s, at, *r, &bl.id).map_err(cannot)?
                     } else {
-                        let rs = vec![r; at.len()];
-                        exact::fillet_each(&s, &at, &rs, &bl.id).map_err(cannot)?
+                        let rs = vec![*r; at.len()];
+                        exact::fillet_each(&s, at, &rs, &bl.id).map_err(cannot)?
                     };
-                    first = false;
                 }
                 s
             } else if chord {
@@ -3025,38 +3025,96 @@ fn special_fillet(
     Ok(out)
 }
 
+/// A set-back corner found in the body before the feature.
+struct SetbackCorner<'a> {
+    /// The solid (index into the pick lists) whose edges meet there.
+    solid: usize,
+    /// The vertex.
+    at: Point3,
+    /// The radius of the corner's rounded edges (their set's).
+    radius: Real,
+    /// The setback.
+    setback: &'a super::blend::CornerSetback,
+}
+
 /// The corners of `bl`'s setbacks found in `body` (the body before the
-/// feature): per setback the solid (index into `pts`, the solids' pick
-/// points) whose picks lie nearest its vertex, the vertex and the setback.
-/// A corner that is gone is the feature's error (rule 8).
+/// feature): per setback its vertex, the solid (index into `pts`, the
+/// solids' pick points, `radii` their radii) whose picked edges meet there
+/// and their radius. A corner that is gone is the feature's error (rule 8),
+/// and so is one whose edges belong to sets of different radii (the kernel
+/// sets back a corner whose edges are rounded in one call, at one radius).
 fn setback_corners<'a>(
     bl: &'a BlendFeature,
     body: &BRep,
     pts: &[Vec<Point3>],
-) -> Result<Vec<(usize, Point3, &'a super::blend::CornerSetback)>, Fail> {
+    radii: &[Vec<Real>],
+) -> Result<Vec<SetbackCorner<'a>>, Fail> {
     let size = body
         .vertices()
         .map(|(_, v)| v.point.coords.amax())
         .fold(0.0, Real::max)
         .max(1.0);
+    let opts = TessellationOptions::default();
     let mut out = Vec::new();
     for (n, c) in bl.setbacks.iter().enumerate() {
         let Some(p) = c.resolve(body, size * 0.05 + 1e-3) else {
             return Err(User(format!("the corner of setback {} is gone", n + 1)));
         };
-        let nearest = pts
-            .iter()
-            .enumerate()
-            .flat_map(|(i, v)| v.iter().map(move |q| ((*q - p).norm(), i)))
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, i)| i);
-        let Some(i) = nearest else {
-            continue;
-        };
         if !c.minimal && (c.distance.is_nan() || c.distance <= 0.0) {
             return Err(User(format!("setback {} must be positive", n + 1)));
         }
-        out.push((i, p, c));
+        // The body's edges at the vertex, and the picks lying on them.
+        let tol = size * 1e-6 + 1e-6;
+        let lines: Vec<Vec<Point3>> = body
+            .edges()
+            .filter_map(|(e, x)| {
+                let a = body.vertex(x.start)?.point;
+                let b = body.vertex(x.end)?.point;
+                ((a - p).norm() <= tol || (b - p).norm() <= tol)
+                    .then(|| body.sample_edge(e, &opts).ok())
+                    .flatten()
+            })
+            .collect();
+        let reach = size * 1e-3 + 1e-4;
+        let mut on: Vec<(usize, Real)> = Vec::new();
+        for (i, (v, rs)) in pts.iter().zip(radii).enumerate() {
+            for (q, r) in v.iter().zip(rs) {
+                if lines
+                    .iter()
+                    .any(|l| super::draft::polyline_distance(l, q) <= reach)
+                {
+                    on.push((i, *r));
+                }
+            }
+        }
+        // No pick on its edges (sampled too coarsely to tell): the nearest pick.
+        if on.is_empty() {
+            let nearest = pts
+                .iter()
+                .zip(radii)
+                .enumerate()
+                .flat_map(|(i, (v, rs))| {
+                    v.iter().zip(rs).map(move |(q, r)| ((*q - p).norm(), i, *r))
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            let Some((_, i, r)) = nearest else {
+                continue;
+            };
+            on.push((i, r));
+        }
+        let (i, r) = on[0];
+        if on.iter().any(|(_, x)| *x != r) {
+            return Err(User(format!(
+                "setback {}: the corner's edges are in sets of different radii (a corner is set back at one radius)",
+                n + 1
+            )));
+        }
+        out.push(SetbackCorner {
+            solid: i,
+            at: p,
+            radius: r,
+            setback: c,
+        });
     }
     Ok(out)
 }
