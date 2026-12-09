@@ -130,12 +130,14 @@ mod manip;
 mod material;
 mod measure;
 mod measure_pick;
+mod mini_bar;
 mod motion;
 mod move_bodies;
 mod nav;
 mod new_file;
 mod overlay;
 mod pack;
+mod palette;
 mod panel_warning;
 mod panels;
 mod param_link;
@@ -456,6 +458,21 @@ pub(super) fn select_other_chip(
         step = keys;
     }
     (step, accept)
+}
+
+/// Whether a floating window (an egui `Window`, `Order::Middle`) lies under the latest pointer:
+/// a window over the view is not the view, so Select Other neither opens nor stays there
+/// (Application Options open over the view showed the strip on top of its rows). The
+/// topmost layer is not enough: the strip itself (`Order::Foreground`) sits over the window.
+pub(super) fn window_under_pointer(ctx: &egui::Context) -> bool {
+    let Some(p) = ctx.pointer_latest_pos() else {
+        return false;
+    };
+    ctx.memory(|m| {
+        m.areas().visible_layer_ids().into_iter().any(|l| {
+            l.order == egui::Order::Middle && m.area_rect(l.id).is_some_and(|r| r.contains(p))
+        })
+    })
 }
 
 /// The step Select Other's keys ask for this frame: Left / Up back, Right / Down on,
@@ -1039,6 +1056,11 @@ struct CadCraftApp {
     show_labels: bool,
     /// Application Options → Display → Thread texture (cosmetic threads).
     thread_texture: bool,
+    /// Application Options → Display → Mini-toolbar (spec 0.21 V7).
+    mini_toolbar: bool,
+    /// Where the mini-toolbar was last dragged to in the view (`None`: beside the
+    /// command's last click) and that click.
+    mini_bar: mini_bar::MiniBarState,
     /// Application Options › Part › Fast path for many identical through cuts.
     fast_cuts: bool,
     /// Application Options › Part › Build in the background (spec 0.19 §3.3); off in tests.
@@ -1582,6 +1604,8 @@ impl CadCraftApp {
             sketch_opts: SketchOptions::default(),
             show_labels: true,
             thread_texture: true,
+            mini_toolbar: true,
+            mini_bar: Default::default(),
             fast_cuts: true,
             background_ok: !cfg!(test),
             bg: None,
@@ -7062,7 +7086,9 @@ impl CadCraftApp {
         }
         self.other_in_command = in_command;
         // A menu or popup open over the view: the control would cover its rows.
-        let popup = egui::Popup::is_any_open(ui.ctx()) || self.sel_menu.is_some();
+        let popup = egui::Popup::is_any_open(ui.ctx())
+            || self.sel_menu.is_some()
+            || window_under_pointer(ui.ctx());
         if popup {
             self.select_other = None;
         }
@@ -7085,11 +7111,11 @@ impl CadCraftApp {
                     // A window opened over the view (Open, a dialog): the
                     // control stayed on top of it. Its own popup (a
                     // foreground area) keeps it.
+                    // The cursor gone off the view (to the ribbon, a panel)
+                    // closes it too: it stood over a window opened from there.
                     let ctx = ui.ctx();
-                    let covered = ctx
-                        .pointer_latest_pos()
-                        .and_then(|q| ctx.layer_id_at(q))
-                        .is_some_and(|l| l.order == egui::Order::Middle);
+                    let covered = window_under_pointer(ctx)
+                        || ctx.pointer_latest_pos().is_some_and(|q| !rect.contains(q));
                     if covered {
                         self.select_other = None;
                         self.rest = None;

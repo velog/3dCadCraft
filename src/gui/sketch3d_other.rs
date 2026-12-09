@@ -236,6 +236,11 @@ impl CadCraftApp {
             }
             (None, _) => {}
         }
+        if super::window_under_pointer(ui.ctx())
+            && let Some(e) = self.sketch3d.as_mut()
+        {
+            e.other = None;
+        }
         let open = self.sketch3d.as_ref().is_some_and(|e| e.other.is_some());
         // A frame when the rest is long enough (egui paints on input only).
         if !open
@@ -255,7 +260,7 @@ impl CadCraftApp {
             && crate::command::depth::may_open(
                 now - since,
                 false,
-                egui::Popup::is_any_open(ui.ctx()),
+                egui::Popup::is_any_open(ui.ctx()) || super::window_under_pointer(ui.ctx()),
             )
         {
             let items = self.sk3_candidates(p, rect, want);

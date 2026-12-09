@@ -258,6 +258,8 @@ pub struct AppOptions {
     pub show_labels: bool,
     /// Cosmetic threads drawn as a texture on their faces.
     pub thread_texture: bool,
+    /// The mini-toolbar of an open command in the view (spec 0.21 V7).
+    pub mini_toolbar: bool,
     /// Fast path for many identical through cuts (spec 0.19 §3.2).
     pub fast_cuts: bool,
     /// OK, Rebuild All and edits build the part on a worker thread (spec 0.19 §3.3).
@@ -444,6 +446,7 @@ impl Default for AppOptions {
             inference: InferenceSettings::default(),
             show_labels: true,
             thread_texture: true,
+            mini_toolbar: true,
             fast_cuts: true,
             background_ok: true,
             ai_connector: false,
@@ -1095,6 +1098,7 @@ impl CadCraftApp {
             inference: self.tools.inference,
             show_labels: self.show_labels,
             thread_texture: self.thread_texture,
+            mini_toolbar: self.mini_toolbar,
             fast_cuts: self.fast_cuts,
             background_ok: self.background_ok || cfg!(test),
             ai_connector: self.ai.allowed,
@@ -1169,6 +1173,7 @@ impl CadCraftApp {
             self.scene_dirty = true;
         }
         self.internal_names = o.internal_names;
+        self.mini_toolbar = o.mini_toolbar;
         self.fast_cuts = o.fast_cuts;
         self.background_ok = o.background_ok && !cfg!(test);
         if o.ai_connector != self.ai.allowed && !cfg!(test) {
@@ -1579,6 +1584,7 @@ impl CadCraftApp {
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
                 .show(ui, |ui| self.viewport(ui, frame));
+            self.mini_bar_ui(ui.ctx());
         }
         self.shift_menu_ui(ui.ctx());
         self.constraint_menu_ui(ui.ctx());

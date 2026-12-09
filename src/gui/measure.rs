@@ -86,6 +86,75 @@ fn dot_at(painter: &egui::Painter, s: egui::Pos2, kind: SnapKind, col: Color32, 
     }
 }
 
+/// Measure's selection filter (spec 0.21 M2, Inventor 2025's palette): what a click in
+/// the view may take while Measure is open, in a part and in an assembly.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum MeasureFilter {
+    /// Faces, edges and points (the default).
+    #[default]
+    Any,
+    Faces,
+    Edges,
+    /// Vertices, edge middles and circle centres.
+    Points,
+}
+
+impl MeasureFilter {
+    pub const ALL: [MeasureFilter; 4] = [Self::Any, Self::Faces, Self::Edges, Self::Points];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Any => "All",
+            Self::Faces => "Faces",
+            Self::Edges => "Edges",
+            Self::Points => "Points",
+        }
+    }
+
+    pub fn icon(self) -> super::icons::Icon {
+        use super::icons::Icon;
+        match self {
+            Self::Any => Icon::Select,
+            Self::Faces => Icon::Cylinder,
+            Self::Edges => Icon::FilletEdge,
+            Self::Points => Icon::WorkPoint,
+        }
+    }
+
+    /// The selection categories it lets through in a part (`loop_mode`: edges only).
+    pub fn categories(self, loop_mode: bool) -> Option<crate::command::selection::Filter> {
+        use crate::command::selection::{Category as C, Filter};
+        if loop_mode {
+            return Some(Filter::of(&[C::Edge]));
+        }
+        match self {
+            Self::Any => None,
+            Self::Faces => Some(Filter::of(&[C::Face])),
+            Self::Edges => Some(Filter::of(&[C::Edge])),
+            Self::Points => Some(Filter::of(&[C::Vertex, C::WorkPoint])),
+        }
+    }
+
+    /// Whether an edge middle or a circle centre may be snapped to.
+    pub fn snaps(self, loop_mode: bool) -> bool {
+        !loop_mode && matches!(self, Self::Any | Self::Points)
+    }
+
+    /// Whether an assembly pick passes (`loop_mode`: edges only).
+    pub fn takes(self, loop_mode: bool, pick: &AsmPick) -> bool {
+        let edge = matches!(pick, AsmPick::Geom(GeomRef::Edge { .. }));
+        if loop_mode {
+            return edge;
+        }
+        match self {
+            Self::Any => true,
+            Self::Faces => matches!(pick, AsmPick::Geom(GeomRef::Face { .. })),
+            Self::Edges => edge,
+            Self::Points => matches!(pick, AsmPick::Point { .. }),
+        }
+    }
+}
+
 /// State of the Measure window.
 #[derive(Default)]
 pub(super) struct MeasureUi {
@@ -93,8 +162,10 @@ pub(super) struct MeasureUi {
     /// The last result and what it was computed from (body + selection):
     /// the closest pair is too heavy for every frame.
     cache: std::cell::RefCell<Option<(String, Result<Measurement, String>)>>,
-    /// Measure Loop: a picked edge gives the length of its loop.
+    /// Measure Loop: a picked edge gives the length of its loop (parts and assemblies).
     pub loop_mode: bool,
+    /// The palette's selection filter.
+    pub filter: MeasureFilter,
     /// Accumulate: values added with "Add to Accumulate" (label, mm).
     pub acc: Vec<(String, f64)>,
     /// In an assembly: the picked points, faces and edges of components (two
@@ -156,6 +227,9 @@ impl CadCraftApp {
 
     /// Measure Loop of the selected edge: (length, edge count).
     fn measured_loop(&self) -> Option<(f64, usize)> {
+        if self.is_assembly() {
+            return self.asm_measured_loop();
+        }
         let e = self.sel.iter().rev().find_map(|s| match s {
             SelItem::Edge(e) => Some(*e),
             _ => None,
@@ -166,6 +240,20 @@ impl CadCraftApp {
             _ => None,
         });
         measure::loop_length(&self.part().body, e, face).map(|(l, es)| (l, es.len()))
+    }
+
+    /// Measure Loop in an assembly: the loop of the last picked component edge, in its
+    /// part (a rigid placement keeps lengths).
+    fn asm_measured_loop(&self) -> Option<(f64, usize)> {
+        let g = self.measure.asm_picks.last()?;
+        let AsmPick::Geom(geom @ GeomRef::Edge { edge, .. }) = g else {
+            return None;
+        };
+        let (component, _) = self.geom_part(geom)?;
+        self.with_part(component, |p| {
+            let e = edge_by_ref(&p.body, edge)?;
+            measure::loop_length(&p.body, e, None).map(|(l, es)| (l, es.len()))
+        })?
     }
 
     /// The value "Add to Accumulate" takes: the loop, the distance of a
@@ -322,8 +410,19 @@ impl CadCraftApp {
     /// The point, face or edge Measure takes at `p`: a point first, so two
     /// corners, middles or centres give their distance.
     fn asm_pick_under(&self, p: egui::Pos2, rect: egui::Rect) -> Option<AsmPick> {
-        self.asm_snap_under(p, rect)
-            .or_else(|| self.geom_under_pub(p, rect).map(AsmPick::Geom))
+        let (f, lp) = (self.measure.filter, self.measure.loop_mode);
+        let snap = if f.snaps(lp) {
+            self.asm_snap_under(p, rect)
+        } else {
+            None
+        };
+        snap.or_else(|| {
+            if f == MeasureFilter::Faces && !lp {
+                return self.face_under_pub(p, rect).map(AsmPick::Geom);
+            }
+            self.geom_under_pub(p, rect).map(AsmPick::Geom)
+        })
+        .filter(|g| f.takes(lp, g))
     }
 
     /// Draws a pick: a dot on a point, the geometry otherwise.
@@ -352,7 +451,7 @@ impl CadCraftApp {
     /// The middle or centre Measure snaps to in a part (`idle`): vertices come
     /// from the selection itself.
     pub(super) fn measure_snap_at(&self, p: egui::Pos2, rect: egui::Rect) -> Option<SelItem> {
-        if !self.measure.open || self.measure.loop_mode {
+        if !self.measure.open || !self.measure.filter.snaps(self.measure.loop_mode) {
             return None;
         }
         let key = self.body_key();
@@ -434,7 +533,8 @@ impl CadCraftApp {
         if clicked {
             match self.measure.asm_hover.clone() {
                 Some(g) => {
-                    if self.measure.asm_picks.len() >= 2 {
+                    // Loop takes one edge; a pair otherwise.
+                    if self.measure.loop_mode || self.measure.asm_picks.len() >= 2 {
                         self.measure.asm_picks.clear();
                     }
                     self.measure.asm_picks.push(g);
@@ -469,6 +569,29 @@ impl CadCraftApp {
         true
     }
 
+    /// Measure's palette (spec 0.21 M2): Measure / Loop and the selection filter, one
+    /// icon button each, in parts and assemblies.
+    fn measure_palette(&mut self, ui: &mut egui::Ui) {
+        use super::ribbon;
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.measure.loop_mode, false, "Measure");
+            ui.selectable_value(&mut self.measure.loop_mode, true, "Loop")
+                .on_hover_text("Click an edge: the length of its closed loop");
+            ui.separator();
+            let free = !self.measure.loop_mode;
+            for f in MeasureFilter::ALL {
+                let on = free && self.measure.filter == f;
+                if ribbon::icon_button(ui, f.icon(), "", ribbon::Size::Mini, free, on, false)
+                    .on_hover_text(format!("Selection filter: {}", f.label()))
+                    .on_disabled_hover_text("Loop takes edges only")
+                    .clicked()
+                {
+                    self.measure.filter = f;
+                }
+            }
+        });
+    }
+
     pub(super) fn measure_window(&mut self, ctx: &egui::Context) {
         if !self.measure.open {
             // Its snapped points mean nothing to any other command.
@@ -494,17 +617,11 @@ impl CadCraftApp {
             )
             .show(ctx, |ui| {
                 let asm = self.is_assembly();
-                if asm {
-                    self.measure.loop_mode = false;
-                } else {
-                    ui.horizontal(|ui| {
-                        ui.selectable_value(&mut self.measure.loop_mode, false, "Measure");
-                        ui.selectable_value(&mut self.measure.loop_mode, true, "Loop")
-                            .on_hover_text("Click an edge: the length of its closed loop");
-                    });
-                }
+                self.measure_palette(ui);
                 ui.label(
-                    RichText::new(if self.measure.loop_mode {
+                    RichText::new(if self.measure.loop_mode && asm {
+                        "Click an edge of a component: the length of the loop it belongs to."
+                    } else if self.measure.loop_mode {
                         "Click an edge: the length of the loop it belongs to (with a face selected too: that face's loop)."
                     } else if asm {
                         "Click a point, a face or an edge of a component; click a second \
@@ -733,5 +850,35 @@ mod tests {
             vec![Target::Face("B".into()), Target::Vertex("V".into())]
         );
         assert!(targets(&[]).0.is_empty());
+    }
+
+    /// Measure's filter (spec 0.21 M2): each choice lets its own kind through, Loop
+    /// takes edges only whatever the filter says, and no snapped points then.
+    #[test]
+    fn the_measure_filter_takes_its_kind() {
+        use crate::command::selection::Category as C;
+        let point = AsmPick::Point {
+            occurrence: 1,
+            sub: Vec::new(),
+            kind: SnapKind::Center,
+            local: [0.0; 3],
+        };
+        let face = AsmPick::Geom(GeomRef::Face {
+            occurrence: 1,
+            sub: Vec::new(),
+            name: "Box1:Top".into(),
+            hint: [0.0; 3],
+        });
+        let f = MeasureFilter::Faces;
+        assert!(f.takes(false, &face) && !f.takes(false, &point));
+        assert!(MeasureFilter::Points.takes(false, &point));
+        assert!(MeasureFilter::Any.takes(false, &face) && MeasureFilter::Any.takes(false, &point));
+        // Loop: edges only.
+        assert!(!MeasureFilter::Any.takes(true, &face));
+        assert!(!MeasureFilter::Points.snaps(true) && MeasureFilter::Points.snaps(false));
+        assert!(!MeasureFilter::Edges.snaps(false));
+        assert!(MeasureFilter::Any.categories(false).is_none());
+        let e = MeasureFilter::Faces.categories(true);
+        assert!(e.is_some_and(|e| e.has(C::Edge) && !e.has(C::Face)));
     }
 }

@@ -100,8 +100,16 @@ impl CadCraftApp {
     /// Computes this frame's pick filter (start of `viewport`).
     pub(super) fn update_pick_filter(&self) {
         let kinds = self.active_pick_kinds();
-        self.pick_filter
-            .set(cs::effective(kinds.as_deref(), self.select.filter));
+        let mut eff = cs::effective(kinds.as_deref(), self.select.filter);
+        // Measure's own filter narrows the view's picks while its window is open
+        // (spec 0.21 M2); it never empties them.
+        if self.measure.open
+            && let Some(m) = self.measure.filter.categories(self.measure.loop_mode)
+            && !eff.filter.and(m).is_empty()
+        {
+            eff.filter = eff.filter.and(m);
+        }
+        self.pick_filter.set(eff);
     }
 
     /// What the open command's active input takes (`None`: no command, the
