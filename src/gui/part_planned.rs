@@ -3286,7 +3286,13 @@ impl PartDialog {
             super::explain::pane(ui, g);
         }
         ui.separator();
-        ui.add(egui::Label::new(RichText::new(self.kind.about()).weak()).wrap());
+        // Wrapped at the panel's visible edge: a wide row above (a long pick chip) widens the
+        // child `Ui` past what Properties shows, and a plain wrap was cut off there.
+        let visible = (ui.clip_rect().right() - ui.cursor().left() - 4.0).max(80.0);
+        ui.scope(|ui| {
+            ui.set_max_width(visible.min(ui.available_width()));
+            ui.add(egui::Label::new(RichText::new(self.kind.about()).weak()).wrap());
+        });
         let tip = format!(
             "Interface only: the logic comes next ({}; FEATURES {})",
             self.kind.spec(),
