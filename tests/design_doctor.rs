@@ -1,6 +1,7 @@
 //! Design Doctor (spec 0.22) on a regenerated part: a feature whose face is gone is a sick
 //! feature row, a sketch with an open end and a gap gives Sketch Doctor's rows, Fix All Safe
-//! closes the gap. With `CADCRAFT_DOCTOR_OUT=<file>` the part is saved for a check in the app.
+//! closes the gap, imported loose faces are body rows. With `CADCRAFT_DOCTOR_OUT=<file>` the
+//! part is saved for a check in the app.
 
 use cadcraft3d::doctor::{self, Area, Remedy, Severity, Subject};
 use cadcraft3d::document::{DocumentData, Project};
@@ -14,7 +15,8 @@ fn sick_part() -> PartDocument {
     let mut part = PartDocument::with_box("Box1", [60.0, 40.0, 20.0]).expect("box");
     let top = part.body.find_face("Box1:Top").expect("top");
     let mut sh = ShellFeature::new(2.0);
-    sh.remove.push(face_ref(&part.body, top, None).expect("face"));
+    sh.remove
+        .push(face_ref(&part.body, top, None).expect("face"));
     part.add_shell(sh).expect("shell");
     // The shell's face is renamed away: it becomes sick at the next regeneration.
     let k = part.features.len() - 1;
@@ -68,11 +70,44 @@ fn a_regenerated_part_lists_its_sick_feature_and_sketch_problems() {
     assert!(doctor::fix_all_safe(&mut fixed) >= 1);
     fixed.regenerate().expect("regenerate");
     let after = doctor::part_issues(&fixed);
-    assert!(!after.iter().any(|x| x.sketch_kind == Some(ProblemKind::Gap)));
+    assert!(
+        !after
+            .iter()
+            .any(|x| x.sketch_kind == Some(ProblemKind::Gap))
+    );
     // The sick feature stays: Fix All Safe repairs sketches only.
     assert!(
         after
             .iter()
             .any(|x| matches!(&x.subject, Subject::Feature { .. }))
+    );
+}
+
+/// Imported loose faces: each is a surface whose sides meet the next one's unstitched, so the
+/// Bodies section lists their gaps (Repair Bodies' Find Errors) and offers Repair Bodies.
+#[test]
+fn unstitched_imported_faces_are_body_rows() {
+    use cadcraft3d::part::import::ImportOp;
+    use cadcraft3d::part::{BodyOp, BodyOpFeature};
+    let file = "tests/data/open_box_faces.stp";
+    let text = std::fs::read_to_string(file).expect(file);
+    let mut p = PartDocument::default();
+    p.add_body_op(BodyOpFeature::new(BodyOp::Import(ImportOp::new(
+        file,
+        text.as_str(),
+    ))))
+    .expect(file);
+    let rows: Vec<_> = doctor::part_issues(&p)
+        .into_iter()
+        .filter(|x| x.area == Area::Bodies)
+        .collect();
+    assert_eq!(rows.len(), 5, "{rows:#?}");
+    assert!(
+        rows.iter()
+            .all(|x| x.remedies == vec![Remedy::RepairBodies])
+    );
+    assert!(
+        rows.iter()
+            .all(|x| x.title.starts_with("Gaps between surfaces"))
     );
 }

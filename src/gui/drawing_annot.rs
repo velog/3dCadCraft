@@ -655,7 +655,9 @@ impl CadCraftApp {
                             value: None,
                             prims: Vec::new(),
                             why: match &why {
-                                Orphan::Missing(e) => Some(format!("{} lost its edge {e}", kind_word(&a.kind))),
+                                Orphan::Missing(e) => {
+                                    Some(format!("{} lost its edge {e}", kind_word(&a.kind)))
+                                }
                                 Orphan::NoView | Orphan::Broken => None,
                             },
                             orphan: match why {

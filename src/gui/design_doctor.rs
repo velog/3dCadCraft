@@ -11,8 +11,8 @@ use eframe::egui::{self, RichText};
 
 use super::icons::Icon;
 use super::{CadCraftApp, Selection};
-use crate::document::DocumentId;
 use crate::doctor::{self, Issue, Remedy, Severity, Subject};
+use crate::document::DocumentId;
 
 /// The Design Doctor window's state.
 #[derive(Default)]
@@ -140,6 +140,7 @@ impl CadCraftApp {
                 .get(*index)
                 .map_or(Icon::DesignDoctor, |f| super::panels::feature_look(f).0),
             Subject::PartItem { .. } => Icon::DesignDoctor,
+            Subject::Body { .. } => Icon::RepairBodies,
             Subject::Relationship(_) | Subject::Assembly => Icon::Coincident,
             Subject::ComponentPattern(_) => Icon::AsmPattern,
             Subject::Annotation(_) => Icon::Dimension,
@@ -162,7 +163,12 @@ impl CadCraftApp {
                 }
             }
             Subject::Feature { index, id } => {
-                if self.part().features.get(index).is_some_and(|f| f.id() == id) {
+                if self
+                    .part()
+                    .features
+                    .get(index)
+                    .is_some_and(|f| f.id() == id)
+                {
                     self.selection = Selection::Feature(index);
                 }
             }
@@ -190,7 +196,10 @@ impl CadCraftApp {
                 }
             }
             Subject::Annotation(id) => self.drw.sel_ann = Some(id),
-            Subject::Sketch3d { .. } | Subject::PartItem { .. } | Subject::Assembly => {}
+            Subject::Sketch3d { .. }
+            | Subject::PartItem { .. }
+            | Subject::Body { .. }
+            | Subject::Assembly => {}
         }
     }
 
@@ -202,7 +211,12 @@ impl CadCraftApp {
         self.design_doctor.message = None;
         match (&issue.subject, r) {
             (Subject::Sketch { index, id }, Remedy::Sketch(t)) => {
-                if !self.part().sketches.get(*index).is_some_and(|s| &s.id == id) {
+                if !self
+                    .part()
+                    .sketches
+                    .get(*index)
+                    .is_some_and(|s| &s.id == id)
+                {
                     return self.design_doctor_analyze();
                 }
                 // Treat on the closed sketch, so the part regenerates with it.
@@ -230,7 +244,12 @@ impl CadCraftApp {
                 }
             }
             (Subject::Feature { index, id }, r) => {
-                if !self.part().features.get(*index).is_some_and(|f| f.id() == id) {
+                if !self
+                    .part()
+                    .features
+                    .get(*index)
+                    .is_some_and(|f| f.id() == id)
+                {
                     return self.design_doctor_analyze();
                 }
                 match r {
@@ -260,6 +279,7 @@ impl CadCraftApp {
                 }
                 self.design_doctor_analyze();
             }
+            (Subject::Body { .. }, Remedy::RepairBodies) => self.repair_start(true),
             (Subject::ComponentPattern(id), Remedy::EditPattern) => {
                 let id = *id;
                 self.edit_pattern(id);
@@ -470,9 +490,7 @@ impl CadCraftApp {
         if fix_all {
             self.design_doctor_fix_all();
         }
-        if interference
-            && let Some(c) = super::commands::by_id("inspect.interference")
-        {
+        if interference && let Some(c) = super::commands::by_id("inspect.interference") {
             self.start_command(c);
         }
     }

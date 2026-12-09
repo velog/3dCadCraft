@@ -43,13 +43,34 @@ impl Severity {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Subject {
     /// A 2D sketch of the part (`PartDocument::sketches[index]`).
-    Sketch { index: usize, id: String },
+    Sketch {
+        /// Its index in `PartDocument::sketches`.
+        index: usize,
+        /// Its id.
+        id: String,
+    },
     /// A 3D sketch of the part (by id).
-    Sketch3d { id: String },
+    Sketch3d {
+        /// Its id.
+        id: String,
+    },
     /// A feature of the part (`PartDocument::features[index]`).
-    Feature { index: usize, id: String },
+    Feature {
+        /// Its index in `PartDocument::features`.
+        index: usize,
+        /// Its id.
+        id: String,
+    },
+    /// A body of the part by its persistent name (Repair Bodies' Find Errors).
+    Body {
+        /// The body's persistent name.
+        name: String,
+    },
     /// Something of the part known only by the id `feature_health` gives it.
-    PartItem { id: String },
+    PartItem {
+        /// The id.
+        id: String,
+    },
     /// An assembly relationship (constraint or joint) by id.
     Relationship(u32),
     /// A Pattern Component by id.
@@ -67,6 +88,8 @@ pub enum Area {
     Sketches,
     /// Features.
     Features,
+    /// Bodies (Repair Bodies' Find Errors).
+    Bodies,
     /// Assembly relationships.
     Relationships,
     /// Component patterns.
@@ -81,6 +104,7 @@ impl Area {
         match self {
             Area::Sketches => "Sketches",
             Area::Features => "Features",
+            Area::Bodies => "Bodies",
             Area::Relationships => "Relationships",
             Area::Patterns => "Component patterns",
             Area::Annotations => "Annotations",
@@ -107,6 +131,8 @@ pub enum Remedy {
     DeleteRelationship,
     /// Open the component pattern in its panel.
     EditPattern,
+    /// Open Repair Bodies on its Find Errors tab.
+    RepairBodies,
 }
 
 impl Remedy {
@@ -121,6 +147,7 @@ impl Remedy {
             Remedy::SuppressRelationship => "Suppress Relationship",
             Remedy::DeleteRelationship => "Delete Relationship",
             Remedy::EditPattern => "Edit Pattern",
+            Remedy::RepairBodies => "Repair Bodies",
         }
     }
 
@@ -269,6 +296,63 @@ pub fn part_issues(part: &PartDocument) -> Vec<Issue> {
         out.extend(sketch_issues(part, i));
     }
     out.extend(health_issues(part));
+    out.extend(body_issues(part));
+    out
+}
+
+/// Repair Bodies' Find Errors on every body of the part (spec 7.7d): one row per body and kind
+/// of error. A surface body's free outline is no error (its openings are left out), but a gap
+/// to another surface is (not stitched); mesh bodies are not checked.
+pub fn body_issues(part: &PartDocument) -> Vec<Issue> {
+    use crate::part::repair::{self, ErrorKind, Health};
+    let names = repair::candidates(part);
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for r in repair::find_errors(&part.body, &names) {
+        if matches!(r.health, Health::Healthy | Health::NotChecked) {
+            continue;
+        }
+        for kind in ErrorKind::ALL {
+            // A surface's own outline is no hole in it.
+            if r.surface && kind == ErrorKind::Opening {
+                continue;
+            }
+            let found: Vec<_> = r.of(kind).collect();
+            let Some(first) = found.first() else {
+                continue;
+            };
+            let worst = found
+                .iter()
+                .map(|f| f.severity)
+                .max()
+                .unwrap_or(first.severity);
+            out.push(Issue {
+                subject: Subject::Body {
+                    name: r.body.clone(),
+                },
+                area: Area::Bodies,
+                severity: if worst == repair::Severity::Error {
+                    Severity::Error
+                } else {
+                    Severity::Warning
+                },
+                name: r.body.clone(),
+                title: format!("{} ({})", kind.folder(), found.len()),
+                cause: format!(
+                    "{} ({}). Repair Bodies' {} mends it.",
+                    first.text,
+                    r.health.label(),
+                    kind.repair()
+                ),
+                sketch_kind: None,
+                at: None,
+                remedies: vec![Remedy::RepairBodies],
+                safe: false,
+            });
+        }
+    }
     out
 }
 
@@ -456,9 +540,7 @@ pub fn annotation_issues(orphans: &[(u32, String, String)]) -> Vec<Issue> {
             severity: Severity::Warning,
             name: name.clone(),
             title: "Orphaned annotation".into(),
-            cause: format!(
-                "{why}. It is kept and marked on the sheet; reattach it or delete it."
-            ),
+            cause: format!("{why}. It is kept and marked on the sheet; reattach it or delete it."),
             sketch_kind: None,
             at: None,
             remedies: Vec::new(),
@@ -537,10 +619,19 @@ mod tests {
             .filter(|x| matches!(&x.subject, Subject::Sketch { index, .. } if *index == i))
             .collect();
         assert_eq!(ours.len(), direct.len());
-        assert!(ours.iter().any(|x| x.sketch_kind == Some(ProblemKind::Gap) && x.safe));
-        assert!(ours.iter().all(|x| x.area == Area::Sketches && x.name == "Sketch9"));
+        assert!(
+            ours.iter()
+                .any(|x| x.sketch_kind == Some(ProblemKind::Gap) && x.safe)
+        );
+        assert!(
+            ours.iter()
+                .all(|x| x.area == Area::Sketches && x.name == "Sketch9")
+        );
         // Every sketch row offers Edit Sketch last.
-        assert!(ours.iter().all(|x| x.remedies.last() == Some(&Remedy::EditSketch)));
+        assert!(
+            ours.iter()
+                .all(|x| x.remedies.last() == Some(&Remedy::EditSketch))
+        );
         // Sketch Doctor's findings are not health: the marker stays cheap and silent.
         assert_eq!(quick_count(&part), 0);
     }
@@ -594,11 +685,10 @@ mod tests {
             vec![Remedy::EditFeature, Remedy::SuppressFeature]
         );
         assert!(feature.cause.contains("Box1:Top"));
-        assert!(
-            issues
-                .iter()
-                .any(|x| x.subject == Subject::PartItem { id: "Ghost7".into() })
-        );
+        assert!(issues.iter().any(|x| x.subject
+            == Subject::PartItem {
+                id: "Ghost7".into()
+            }));
         assert!(
             issues
                 .iter()

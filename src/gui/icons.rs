@@ -2606,7 +2606,18 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, k: &Palette) {
         }
         DesignDoctor => {
             // A block seen at an angle, one edge red (a problem), and a cross over it.
-            p.line(&[(1.5, 8.0), (6.0, 5.5), (10.5, 8.0), (10.5, 14.0), (6.0, 15.5), (1.5, 14.0), (1.5, 8.0)], ink);
+            p.line(
+                &[
+                    (1.5, 8.0),
+                    (6.0, 5.5),
+                    (10.5, 8.0),
+                    (10.5, 14.0),
+                    (6.0, 15.5),
+                    (1.5, 14.0),
+                    (1.5, 8.0),
+                ],
+                ink,
+            );
             p.line(&[(1.5, 8.0), (6.0, 10.0), (10.5, 8.0)], ink);
             p.line(&[(6.0, 10.0), (6.0, 15.5)], hot);
             p.line(&[(12.5, 1.0), (12.5, 7.0)], acc);

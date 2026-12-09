@@ -1297,7 +1297,10 @@ fn tab_panels(tab: Tab, st: &State) -> Vec<PanelDef> {
             panel("Parameters", vec![c("tools.parameters").large()]),
             panel(
                 "Update",
-                vec![c("tools.rebuild_all").large(), c("tools.design_doctor").large()],
+                vec![
+                    c("tools.rebuild_all").large(),
+                    c("tools.design_doctor").large(),
+                ],
             ),
             panel(
                 "Automation",
