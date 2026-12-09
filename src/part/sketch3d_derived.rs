@@ -167,10 +167,22 @@ pub fn plane_tris(pl: &crate::kernel::Plane, centre: Point3, size: Real) -> Vec<
 
 /// Every face's display triangles with their normals (Silhouette Curve).
 pub fn faces_with_normals(body: &BRep) -> Vec<Vec<(Tri, Vector3)>> {
+    named_faces_with_normals(body)
+        .into_iter()
+        .map(|(_, t)| t)
+        .collect()
+}
+
+/// A face's persistent name and its display triangles with their normals.
+pub type NamedTris = (Option<String>, Vec<(Tri, Vector3)>);
+
+/// [`faces_with_normals`] with each face's persistent name.
+pub fn named_faces_with_normals(body: &BRep) -> Vec<NamedTris> {
     body.faces()
         .filter_map(|(_, f)| {
             let m = f.mesh.as_ref()?;
-            Some(
+            Some((
+                f.name.clone(),
                 m.triangles
                     .iter()
                     .filter_map(|t| {
@@ -179,7 +191,7 @@ pub fn faces_with_normals(body: &BRep) -> Vec<Vec<(Tri, Vector3)>> {
                         Some((t, n))
                     })
                     .collect(),
-            )
+            ))
         })
         .collect()
 }
@@ -372,8 +384,9 @@ pub fn curve_points(lines: Vec<Vec<Point3>>, steps: usize, size: Real) -> Vec<Ve
 }
 
 /// The points of the sketch curves definition `def` makes: [`compute`] and
-/// [`curve_points`], then for Project to Surface and Intersection Curve every
-/// point carried onto the exact surfaces and more points added until the
+/// [`curve_points`], then for Project to Surface, Intersection Curve and
+/// Silhouette Curve every point carried onto the exact surfaces (a
+/// silhouette's onto n·d = 0, [`curves::silhouette_exact`]) and more points added until the
 /// splines through them keep within [`curves::Refine::for_size`]'s tolerance
 /// of the exact curve (a straight result stays two points).
 pub fn pieces(def: &CurveDef, inp: &Inputs<'_>, steps: usize) -> Result<Vec<Vec<Point3>>, String> {
@@ -432,7 +445,94 @@ pub fn pieces(def: &CurveDef, inp: &Inputs<'_>, steps: usize) -> Result<Vec<Vec<
                 .map(straight)
                 .collect())
         }
-        _ => Ok(curve_points(compute(def, inp, steps)?, steps, size)),
+        CurveDef::Silhouette { dir } => {
+            let d = Vector3::new(dir[0], dir[1], dir[2]);
+            let faces = named_faces_with_normals(inp.body);
+            let tris: Vec<Vec<(Tri, Vector3)>> = faces.iter().map(|f| f.1.clone()).collect();
+            let segs = curves::silhouette_tagged(&tris, d);
+            // The faces the outline crosses, each with the box of its
+            // triangles (every piece of the name).
+            let mut boxes: Vec<(String, Point3, Point3)> = Vec::new();
+            for (_, fs) in &segs {
+                for &k in fs {
+                    if let Some((Some(n), _)) = faces.get(k)
+                        && !boxes.iter().any(|b| b.0 == *n)
+                    {
+                        let (lo, hi) = ([Real::INFINITY; 3], [Real::NEG_INFINITY; 3]);
+                        boxes.push((n.clone(), lo.into(), hi.into()));
+                    }
+                }
+            }
+            for (name, t) in &faces {
+                let Some(b) = boxes.iter_mut().find(|b| Some(&b.0) == name.as_ref()) else {
+                    continue;
+                };
+                for q in t.iter().flat_map(|(tri, _)| tri) {
+                    b.1 = b.1.inf(q);
+                    b.2 = b.2.sup(q);
+                }
+            }
+            let segs: Vec<[Point3; 2]> = segs.into_iter().map(|(s, _)| s).collect();
+            let lines = curves::chain_segments(&segs, 1e-5 * size);
+            let pad = curves::silhouette_reach(r);
+            // Each chain carried on the surfaces of the faces near it only:
+            // a foot point searches every surface it is given (a plate's 96
+            // slot ends took 15 s together).
+            let jobs: Vec<(Vec<Point3>, FaceSnap)> = curve_points(lines, steps, size)
+                .into_iter()
+                .map(|l| {
+                    let (mut lo, mut hi) = (l[0], l[0]);
+                    for q in &l {
+                        lo = lo.inf(q);
+                        hi = hi.sup(q);
+                    }
+                    let near: Vec<String> = boxes
+                        .iter()
+                        .filter(|(_, a, b)| {
+                            (0..3).all(|k| a[k] <= hi[k] + pad && b[k] >= lo[k] - pad)
+                        })
+                        .map(|b| b.0.clone())
+                        .collect();
+                    let snap = FaceSnap::new(inp, &near, r.reach);
+                    (l, snap)
+                })
+                .collect();
+            // The chains are independent: carried on threads of their own.
+            let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+            let chunk = jobs.len().div_ceil(threads).max(1);
+            let carried: Vec<Vec<Vec<Point3>>> = std::thread::scope(|s| {
+                let mut jobs = jobs;
+                let mut shares = Vec::new();
+                while !jobs.is_empty() {
+                    let rest = jobs.split_off(chunk.min(jobs.len()));
+                    shares.push(std::mem::replace(&mut jobs, rest));
+                }
+                let handles: Vec<_> = shares
+                    .into_iter()
+                    .map(|c| {
+                        s.spawn(move || {
+                            c.iter()
+                                .map(|(l, snap)| curves::silhouette_exact(l, snap, d, r))
+                                .collect::<Vec<_>>()
+                        })
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|h| {
+                        h.join()
+                            .map_err(|_| "the silhouette could not be computed".to_string())
+                    })
+                    .collect::<Result<_, _>>()
+            })?;
+            Ok(carried
+                .into_iter()
+                .flatten()
+                .filter(long)
+                .map(straight)
+                .collect())
+        }
+        CurveDef::Equation { .. } => Ok(curve_points(compute(def, inp, steps)?, steps, size)),
     }
 }
 
