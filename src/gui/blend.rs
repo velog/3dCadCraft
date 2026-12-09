@@ -105,13 +105,22 @@ impl BlendDraft {
             self.def.remove_setback(k);
             return;
         }
-        let radius = match self.def.kind {
+        let Some(mut c) = crate::part::CornerSetback::of_vertex(body, v, 1.0) else {
+            return;
+        };
+        // The default is 1.5 × the radius of the set whose edges meet at the
+        // corner (an edge between two of its faces), else the first set's.
+        let first = match self.def.kind {
             crate::part::BlendKind::Fillet { radius } => radius,
             _ => 1.0,
         };
-        if let Some(c) = crate::part::CornerSetback::of_vertex(body, v, 1.5 * radius) {
-            self.def.setbacks.push(c);
-        }
+        let at_corner = |e: &crate::part::EdgeRef| e.faces.iter().all(|f| c.faces.contains(f));
+        let radius = std::iter::once((self.def.edges.as_slice(), first))
+            .chain(self.def.sets.iter().map(|s| (s.edges.as_slice(), s.radius)))
+            .find(|(edges, _)| edges.iter().any(at_corner))
+            .map_or(first, |(_, r)| r);
+        c.distance = 1.5 * radius;
+        self.def.setbacks.push(c);
     }
 
     /// Whether faces (not edges) are picked: Loop, Feature, Full Round.

@@ -3372,33 +3372,31 @@ Adaptive: {ADAPTIVE_SKETCH_TIP}"
                         .on_hover_text("Remove the corner")
                         .clicked()
                 };
-                let field = crate::part::params::SETBACKS.get(k).copied();
-                let removed = match field {
+                // The distance on the Corner row, Minimal and remove on a row
+                // of their own (a wide panel column cut them off beside it).
+                match crate::part::params::SETBACKS.get(k).copied() {
                     Some(field) if !c.minimal => {
-                        field_row_with(ui, &mut fx, &label, &snapshot, field, |ui| extra(ui, c))
+                        field_row(ui, &mut fx, &label, &snapshot, field);
                     }
                     _ => {
                         plabel(ui, &label);
-                        let r = ui
-                            .horizontal_wrapped(|ui| {
-                                if c.minimal {
-                                    ui.label("Minimal").on_hover_text(
-                                        "Found by the geometry kernel at each rebuild",
-                                    );
-                                } else {
-                                    ui.add(
-                                        super::valuefield::ExprValue::new(&mut c.distance)
-                                            .range(0.001..=1e6)
-                                            .suffix(" mm"),
-                                    );
-                                }
-                                extra(ui, c)
-                            })
-                            .inner;
+                        if c.minimal {
+                            ui.label("found at each rebuild").on_hover_text(
+                                "The least setback the geometry kernel builds the corner with",
+                            );
+                        } else {
+                            ui.add(
+                                super::valuefield::ExprValue::new(&mut c.distance)
+                                    .range(0.001..=1e6)
+                                    .suffix(" mm"),
+                            );
+                        }
                         ui.end_row();
-                        r
                     }
-                };
+                }
+                plabel(ui, "");
+                let removed = ui.horizontal(|ui| extra(ui, c)).inner;
+                ui.end_row();
                 if removed {
                     setback_gone = Some(k);
                 }
@@ -4715,15 +4713,19 @@ Adaptive: {ADAPTIVE_SKETCH_TIP}"
             if matches!(b.kind, BlendKind::Fillet { .. }) {
                 plabel(ui, "Type");
                 ui.label(match b.fillet_type {
-                    crate::part::FilletType::Constant if !b.sets.is_empty() => {
-                        format!("Constant, {} sets", b.sets.len() + 1)
-                    }
-                    crate::part::FilletType::Constant if !b.setbacks.is_empty() => {
-                        if b.setbacks.len() == 1 {
-                            "Constant, 1 corner set back".into()
-                        } else {
-                            format!("Constant, {} corners set back", b.setbacks.len())
+                    crate::part::FilletType::Constant
+                        if !b.sets.is_empty() || !b.setbacks.is_empty() =>
+                    {
+                        let mut t = "Constant".to_owned();
+                        if !b.sets.is_empty() {
+                            t += &format!(", {} sets", b.sets.len() + 1);
                         }
+                        match b.setbacks.len() {
+                            0 => {}
+                            1 => t += ", 1 corner set back",
+                            n => t += &format!(", {n} corners set back"),
+                        }
+                        t
                     }
                     crate::part::FilletType::Constant
                         if b.continuity == crate::part::FilletContinuity::Smooth =>
@@ -4808,15 +4810,18 @@ Adaptive: {ADAPTIVE_SKETCH_TIP}"
         psection(ui, &format!("blend_val_{k}"), "Size", |ui| {
             for field in crate::part::params::feature_field_names(&f) {
                 let label = match field {
-                    "radius" => "Radius",
-                    "distance" => "Distance",
-                    "distance2" => "Distance 2",
-                    "angle" => "Angle",
-                    "to_start" => "To Start",
-                    "partial_length" => "Chamfer length",
-                    other => other,
+                    "radius" => "Radius".to_owned(),
+                    "distance" => "Distance".to_owned(),
+                    "distance2" => "Distance 2".to_owned(),
+                    "angle" => "Angle".to_owned(),
+                    "to_start" => "To Start".to_owned(),
+                    "partial_length" => "Chamfer length".to_owned(),
+                    // Further sets' radii and corner setbacks, as in the command's panel.
+                    f if f.starts_with("radius") => format!("Radius {}", &f[6..]),
+                    f if f.starts_with("setback") => format!("Corner {}", &f[7..]),
+                    other => other.to_owned(),
                 };
-                field_row(ui, &mut fx, label, &f, field);
+                field_row(ui, &mut fx, &label, &f, field);
             }
         });
         let commits = std::mem::take(&mut fx.commits);
@@ -6450,27 +6455,6 @@ pub(super) fn field_row(
     plabel(ui, label);
     field_widget(ui, fx, label, f, field);
     ui.end_row();
-}
-
-/// [`field_row`] with more widgets after the field in the same row
-/// (`extra`'s result is returned).
-pub(super) fn field_row_with<R>(
-    ui: &mut egui::Ui,
-    fx: &mut Fields,
-    label: &str,
-    f: &Feature,
-    field: &'static str,
-    extra: impl FnOnce(&mut egui::Ui) -> R,
-) -> R {
-    plabel(ui, label);
-    let r = ui
-        .horizontal_wrapped(|ui| {
-            field_widget(ui, fx, label, f, field);
-            extra(ui)
-        })
-        .inner;
-    ui.end_row();
-    r
 }
 
 /// The expression field of [`field_row`] (no label, no row end).
