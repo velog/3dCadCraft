@@ -296,6 +296,17 @@ fn carrier_hits(a: &Segment2, b: &Segment2) -> Vec<P2> {
     }
 }
 
+/// What [`offset_loop`] reports when the offset turns a segment round or
+/// shrinks an arc past its centre.
+const COLLAPSES: &str = "taper too large: the profile collapses";
+
+/// True when offsetting `lp` by `delta` (as [`offset_loop`]) collapses it: a
+/// segment shrinks to nothing and turns round, or an arc past its centre.
+/// Other refusals (splines, a corner not found) are not collapses.
+pub fn offset_collapses(lp: &[ProfileSegment], delta: Real) -> bool {
+    matches!(offset_loop(lp, delta), Err(KernelError::Degenerate(m)) if m == COLLAPSES)
+}
+
 /// Offsets a closed loop to the right of its direction by `delta` (outward
 /// for counter-clockwise outer loops, into the hole for clockwise holes).
 /// Corners are re-intersected; smooth joins stay smooth.
@@ -303,7 +314,7 @@ pub fn offset_loop(lp: &[ProfileSegment], delta: Real) -> KernelResult<Vec<Profi
     if delta == 0.0 {
         return Ok(lp.to_vec());
     }
-    let too_much = KernelError::Degenerate("taper too large: the profile collapses");
+    let too_much = KernelError::Degenerate(COLLAPSES);
     // Offset carriers.
     let mut moved: Vec<Segment2> = Vec::with_capacity(lp.len());
     for s in lp {
@@ -880,6 +891,10 @@ mod tests {
                 .extrude_profile(&Plane::xy(), &rect(10.0, 10.0), &[], &collapse, "X")
                 .is_err()
         );
+        // The same test on its own (the exact extrusion asks it first).
+        assert!(offset_collapses(&rect(10.0, 10.0), -6.0));
+        assert!(!offset_collapses(&rect(10.0, 10.0), -4.9));
+        assert!(!offset_collapses(&rect(10.0, 10.0), 6.0));
     }
 
     #[test]
