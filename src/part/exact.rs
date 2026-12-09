@@ -304,6 +304,16 @@ fn extrude_pieces(
         if overlap != 0.0 && taper != 0.0 {
             return Err(Kernel("no overlap for a tapered extrusion".into()));
         }
+        // A taper whose far section shrinks past a point (an arc past its centre,
+        // a side turned round) is refused here: the kernel may build such a
+        // body, which crosses itself at the collapse (FreeCAD recipe 68).
+        if taper != 0.0
+            && std::iter::once(&piece.outer)
+                .chain(piece.holes.iter())
+                .any(|l| crate::kernel::offset_collapses(l, last.inset))
+        {
+            return Err(User("taper too large: the profile collapses".into()));
+        }
         let back = overlap * (last.offset - first.offset).signum();
         let mut tool = exact::extrude(
             plane,
