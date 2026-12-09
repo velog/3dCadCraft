@@ -1556,6 +1556,20 @@ pub fn fillet_each(
     Ok(blend_result(s, body, prefix, "Round"))
 }
 
+/// Curvature-continuous (G2) fillet of the edges nearest `points`, one
+/// radius: each section a G2 blend curve between the contact lines of the
+/// circular round of that radius (Inventor's Smooth (G2) continuity).
+pub fn fillet_g2(
+    s: &ExactSolid,
+    points: &[Point3],
+    radius: Real,
+    prefix: &str,
+) -> Result<ExactSolid, String> {
+    let pts: Vec<sg::Vec3> = points.iter().map(v3).collect();
+    let body = guarded("fillet", || sk::fillet_g2(&s.body, &pts, radius))?;
+    Ok(blend_result(s, body, prefix, "Round"))
+}
+
 /// Variable-radius fillet of the straight edge nearest `at`: (position,
 /// radius) points from its end nearest `start`, straight or `smooth`
 /// between them.

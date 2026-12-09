@@ -1298,7 +1298,9 @@ pub(super) fn blend(
         return Err(User("no edges selected".into()));
     }
     if matches!(bl.kind, BlendKind::Fillet { .. })
-        && (bl.fillet_type != FilletType::Constant || !bl.sets.is_empty())
+        && (bl.fillet_type != FilletType::Constant
+            || !bl.sets.is_empty()
+            || bl.continuity != super::blend::FilletContinuity::Tangent)
     {
         return special_fillet(bl, body, cur);
     }
@@ -2921,6 +2923,24 @@ fn special_fillet(
             }
             out[i] = if chord {
                 exact::fillet_chord(&out[i], &pts[i], radii[i][0], &bl.id).map_err(cannot)?
+            } else if bl.continuity == super::blend::FilletContinuity::Smooth
+                && bl.fillet_type == FilletType::Constant
+            {
+                // One radius per kernel call: the sets one after another (a
+                // point in an edge's middle stays on it once the sets before
+                // have rounded other edges).
+                let mut s = out[i].clone();
+                let mut k = 0;
+                while k < pts[i].len() {
+                    let r = radii[i][k];
+                    let mut at = Vec::new();
+                    while k < pts[i].len() && radii[i][k] == r {
+                        at.push(pts[i][k]);
+                        k += 1;
+                    }
+                    s = exact::fillet_g2(&s, &at, r, &bl.id).map_err(cannot)?;
+                }
+                s
             } else {
                 exact::fillet_each(&out[i], &pts[i], &radii[i], &bl.id).map_err(cannot)?
             };

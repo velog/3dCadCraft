@@ -90,6 +90,23 @@ pub enum FilletType {
     FullRound,
 }
 
+/// Continuity of a constant fillet with its faces (Inventor's Continuity column,
+/// `docs/spec/2.4-fillet.md`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FilletContinuity {
+    /// Tangent (G1): a circular section (the default).
+    #[default]
+    Tangent,
+    /// Smooth (G2): a curvature-continuous section between the same contact
+    /// lines (kernel `fillet_g2`), no curvature jump where the round meets
+    /// its faces.
+    Smooth,
+}
+
+fn is_tangent(c: &FilletContinuity) -> bool {
+    *c == FilletContinuity::Tangent
+}
+
 /// Chamfer methods (Inventor's).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChamferMethod {
@@ -151,6 +168,9 @@ pub struct BlendFeature {
     /// Further constant-radius sets (Constant).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sets: Vec<FilletSet>,
+    /// Continuity of a Constant fillet, for every set (Inventor: per set).
+    #[serde(default, skip_serializing_if = "is_tangent")]
+    pub continuity: FilletContinuity,
     /// Variable-radius edges (Variable).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub variable: Vec<VariableRadius>,
@@ -187,6 +207,7 @@ impl BlendFeature {
             cone_corners: false,
             fillet_type: FilletType::Constant,
             sets: Vec::new(),
+            continuity: FilletContinuity::Tangent,
             variable: Vec::new(),
             smooth: false,
             full_round: None,
@@ -212,6 +233,7 @@ impl BlendFeature {
             cone_corners: false,
             fillet_type: FilletType::Constant,
             sets: Vec::new(),
+            continuity: FilletContinuity::Tangent,
             variable: Vec::new(),
             smooth: false,
             full_round: None,

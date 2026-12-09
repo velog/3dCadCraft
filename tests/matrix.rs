@@ -3176,10 +3176,7 @@ fn cases() -> Vec<Case> {
 /// Cases known to miss their budget, with the reason (as `tests/oracle/known_failures.txt`):
 /// their time is reported, not counted, and they are built once. One that comes within its
 /// budget fails the run: take it out of this list.
-const KNOWN_SLOW: &[(&str, &str)] = &[(
-    "variable radius 2..5 on a box edge",
-    "solidcore's do_filleting of a variable radius: 160 s in a debug build, 661 s in release (ROADMAP K12)",
-)];
+const KNOWN_SLOW: &[(&str, &str)] = &[];
 
 #[test]
 fn feature_matrix() {

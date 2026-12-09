@@ -77,6 +77,6 @@ differences in volume, faces and names.
 | Lenient B-rep conversion for sweeps / lofts | `to_brep_with` | fitted lines / circles missing an end on lofted faces |
 | Pre-checks before the kernel (`check_bend`, `check_folds`) | `exact/sweep.rs`, `exact/loft.rs` | the kernel accepts self-intersecting sweeps / lofts |
 | Exact first, faceted rebuild of the whole part on a kernel failure | `part/exact.rs` | the faceted CSG cannot work on a converted exact body |
-| Vendor patches | `vendor/solidcraft-kernel` (`vendor/README.md`) | speed of patterns of thousands, history of faceted Booleans |
+| Vendor patches | `vendor/solidcraft-kernel-solidcore` (`vendor/README.md`) | speed of patterns of thousands, history of faceted Booleans |
 | Loft between edges as our own ruled B-spline (`bridge_edges`, vendor) | `vendor/.../surfaces.rs` | truck lofts only planar sections; a fill of the loop missed its tolerance on curved trim edges. A new kernel's loft through edge sections (with G1 / G2 to the surfaces) replaces it |
 | Free edges of surface bodies recovered from the display mesh | `exact.rs` `add_solid` | our B-rep is rebuilt from the kernel's mesh; an edge of one face was taken for a seam |

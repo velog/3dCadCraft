@@ -1,0 +1,50 @@
+[package]
+include = ["**"]
+name = "solidcraft-kernel-solidcore"
+description = "solidcore's adapter to the SolidCraft kernel interface: solids, extrude/revolve/booleans/fillets, meshes, measures and STEP on solidcore (docs/design/kernel-layer.md, §12 step 10)"
+version = "0.58.3"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+solidcraft-kernel-services = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
+solidcore-record = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
+solidcore-ops = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
+solidcraft-smlib = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
+solidcore-tess = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
+solidcraft-geom = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
+# Profile-segment numbering and the shared plain maths (cad-values only).
+solidcraft-math = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
+solidcraft-kernel-api = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
+# Kernel-neutral maths: a path segment's turn about an axis, shared with the kernel interface's PathSpan.
+cad-geom = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
+solidcraft-profile = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
+solidcore-step = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.10"
+thiserror = "2"
+log = "0.4"
+spade = { version = "2.15", default-features = false, features = ["std"] }
+web-time = "1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rayon = "1.12"
+sysinfo = { version = "0.40.1", default-features = false, features = ["system"] }
+
+[dev-dependencies]
+solidcraft-kernel-probe = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
+solidcraft-feature-forms = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
+solidcraft-profile = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af", features = ["enabled"] }
+proptest = { version = "1", default-features = false, features = ["std"] }
+
+[features]
+# Solidcore's own profiler, written as JSON Lines through `write_kernel_profiles`.
+solidcore-profile = ["solidcraft-smlib/solidcore-profile"]
+# solidcore held as if it were another kernel, for measurement only.
+backend-loopback = []
+
+[lints.rust]
+unsafe_code = "forbid"
+# SolidCraft's Open CASCADE backend: never built here (vendor/README.md).
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("backend-occt"))'] }

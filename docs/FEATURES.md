@@ -792,7 +792,7 @@ and opened spline eggs (Steiner's formula), revolved eggs of any angle, sphere s
 surface lofts, a tube swept along a spline (Pappus). **Specification:** [spec/2.14-thicken-offset.md](spec/2.14-thicken-offset.md)
 
 - **Thicken/Offset:** turns a surface into a body with a thickness.
-- **Delete Face:** removes a face and closes the hole (healing imported models). 🟡 implemented 2026-10-27
+- **Delete Face:** removes a face and closes the hole (healing imported models). 🟡 implemented 2026-10-27; Heal across curved neighbours (grooves, cross holes, chains of rounds) and a blind hole picked by its wall since kernel update 5 (2026-12-08)
   (format revision 34, `BodyOp::DeleteFace`): Individual Faces with Heal (planar neighbours extend: a fillet,
   chamfer, hole, pocket or boss comes off) or without (the body opens into a surface body), Lump or Void (a
   whole shell; a void fills with material); waiting for a visual check. **Specification:**

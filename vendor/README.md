@@ -15,6 +15,45 @@ through `part::inventor` (spec 7.7a §6a), behind the core's feature `inventor` 
 Nothing else differs from the commit. To update: copy the folders again from a newer commit and
 spell out the inherited fields the same way.
 
+## SolidCraft `f0aff3c` (branch `kernel-update5`, not on main)
+
+The pin moved from `2bddc67` to `f0aff3c08c` (SolidCraft main, 2026-12-08), together with solidcore:
+upstream split solidcore into crates (`solidcore-kernel`, `-blend`, `-sweep`, `-offset`, `-deform`,
+`-numerics`, the facade `solidcore` re-exporting them) and moved the feature maths (cell grids,
+dogbones, finger joints, tab and slot, teeth, weld symbols) out of solidcore into SolidCraft's
+feature crates. The old vendored kernel used those modules, so the solidcore move needs the
+SolidCraft move. SolidCraft split its kernel the same way: `solidcraft-kernel` is now a router (from
+the pin, unchanged) over `solidcraft-kernel-solidcore`, the adapter that holds the code our old
+`vendor/solidcraft-kernel` changed. So:
+
+- `vendor/solidcraft-kernel` is gone; `vendor/solidcraft-kernel-solidcore` is upstream's
+  `crates/kernel-solidcore` at the pin with every row of the `2bddc67` section below re-applied
+  (`Cargo.toml` spells out the workspace inheritance, without the Open CASCADE dependency and its
+  example; `package_inputs.rs` reads `embedded/`). Changes made in the port:
+  - `smlib_sweeps.rs`: upstream now joins the pieces of one drawn curve itself (#17014, its
+    `loft_joined` with end conditions and `solidcore_ops::sweep::loft_runs`). Our `loft_joined`
+    became `loft_merged` (pieces' `joins_previous` and Merge Tangent Faces' `extra`, then
+    `same_weights_across`), used by `build::loft_smooth` and `build::loft_matched_merged`; the
+    plain `loft` keeps `same_weights_across`. `joined` takes upstream's `join_profile_pieces` and
+    then our `simple_knots`.
+  - `offset_backend.rs`: upstream's `thicken_closed` replaces our closed sheet through `shell`; the
+    symmetric fallback (two halves joined) stays. `face_points` is upstream's (SMLib's inner point of
+    each face, #21721) instead of our largest triangle's centroid, also for `offset_by_thicken`.
+  - `bridge.rs`: `ChainLine::stations` returns upstream's `Station`s; `bridge_edges.rs` reads `.p`.
+  - `blend.rs`: `fillet_fits` / `chamfer_fits` beside upstream's new `fillet_two_distances`.
+  - `SurfaceEval` moved from `solidcraft_geom::brep::eval` to `solidcraft_kernel_services` (ours:
+    `kernel::exact::face_eval`, which now depends on `solidcraft-kernel-services`).
+- the `[patch]` maps every solidcore crate of the subtree (also `solidcore-kernel`, `-blend`,
+  `-sweep`, `-offset`, `-deform`, `-numerics`, the `cad-*` crates) to our fork's branch
+  `solidcore-update5` (upstream solidcore main `7307102`, 2026-12-08, 634 commits past `6859c70` that
+  touch sources) by its local path until the branch is pushed. All 12 of our fork's fixes stay
+  (upstream has none of them); two needed a merge by hand (`point_3d_classify_at` now takes a
+  `BrepEdit`; the snapshot's `geometry_owner_keys` / `set_attributes` are `pub` across crates), the
+  tangent-end rib cut is merged with upstream's #25641 (weakly contracting pieces cut further) and
+  its test data moved to `crates/solidcore-blend/tests/data`; a new commit reads the ellipse's
+  `circle` flag through `marked_circle()` (private to `solidcore-kernel` since the offset became a
+  crate of its own).
+
 ## SolidCraft `2bddc67` (branch `kernel-update4`, not on main)
 
 The pin moved from `c7dcab1` to `2bddc670f` (2026-12-01). SolidCraft now carries solidcore as a

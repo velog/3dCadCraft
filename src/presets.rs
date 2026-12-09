@@ -273,7 +273,13 @@ impl PresetData for RevolveFeature {
 }
 
 impl PresetData for BlendFeature {
-    const KEYS: &'static [&'static str] = &["kind", "fillet_type", "smooth", "cone_corners"];
+    const KEYS: &'static [&'static str] = &[
+        "kind",
+        "fillet_type",
+        "smooth",
+        "cone_corners",
+        "continuity",
+    ];
 
     /// The radii of further edge sets and the partial chamfer belong to
     /// their inputs.

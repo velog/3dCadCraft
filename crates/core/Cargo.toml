@@ -30,15 +30,16 @@ slotmap = { version = "1.1", features = ["serde"] }
 
 # Exact B-rep kernel: SolidCraft's kernel crate (MIT OR Apache-2.0, built on
 # truck, Apache-2.0), pinned to a reviewed commit. See ATTRIBUTION.md.
-solidcraft-kernel = { git = "https://github.com/tangency-labs/solidcraft", rev = "2bddc670feb7f63c67f446e939d0ddbc536ede90" }
-solidcraft-geom = { git = "https://github.com/tangency-labs/solidcraft", rev = "2bddc670feb7f63c67f446e939d0ddbc536ede90" }
-solidcore-record = { git = "https://github.com/tangency-labs/solidcraft", rev = "2bddc670feb7f63c67f446e939d0ddbc536ede90" }
+solidcraft-kernel = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
+solidcraft-geom = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
+solidcore-record = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
+solidcraft-kernel-services = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
 # Sheet metal (5.6): SolidCraft's sheet body model (flat pattern, bends, flanges),
 # reached only through `kernel::exact::sheet_metal`. See ATTRIBUTION.md.
-solidcraft-doc = { git = "https://github.com/tangency-labs/solidcraft", rev = "2bddc670feb7f63c67f446e939d0ddbc536ede90" }
+solidcraft-doc = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
 # Dynamic Simulation (7.2): SolidCraft's multibody dynamics crate, copied from its main
 # (vendor/README.md), reached only through `assembly::dynamics`. See ATTRIBUTION.md.
-solidcraft-dynamics = { git = "https://github.com/tangency-labs/solidcraft", rev = "2bddc670feb7f63c67f446e939d0ddbc536ede90" }
+solidcraft-dynamics = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
 
 # Inventor files (spec 7.7a §6a): MitCad's pure-Rust readers (MIT), copied unchanged into
 # vendor/mitcad (vendor/README.md, ATTRIBUTION.md), reached only through `part::inventor`.
