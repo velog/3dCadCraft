@@ -2131,13 +2131,14 @@ Adaptive: {ADAPTIVE_SKETCH_TIP}"
             }
             let editing = self.extrude.as_ref().is_some_and(|d| d.edit.is_some());
             if !editing
-                && ui
+                && (ui
                     .add_enabled(
                         ready,
                         egui::Button::new("Apply").min_size(egui::vec2(60.0, 22.0)),
                     )
                     .on_hover_text("Create the feature and start the command again")
                     .clicked()
+                    || super::keys::panel_apply(ui, ready))
             {
                 self.apply_and_continue();
             }
@@ -3540,6 +3541,7 @@ Adaptive: {ADAPTIVE_SKETCH_TIP}"
                 )
                 .on_hover_text("Create it and go on with new edges")
                 .clicked()
+                || super::keys::panel_apply(ui, ok)
             {
                 self.commit_blend(true);
             }
@@ -3737,13 +3739,14 @@ Adaptive: {ADAPTIVE_SKETCH_TIP}"
                 self.commit_shell(false);
             }
             if d.edit.is_none()
-                && ui
+                && (ui
                     .add_enabled(
                         ok,
                         egui::Button::new("Apply").min_size(egui::vec2(60.0, 22.0)),
                     )
                     .on_hover_text("Create it and start a new shell with the same settings")
                     .clicked()
+                    || super::keys::panel_apply(ui, ok))
             {
                 self.commit_shell(true);
             }
@@ -4126,13 +4129,14 @@ Adaptive: {ADAPTIVE_SKETCH_TIP}"
                 self.commit_draft(false);
             }
             if d.edit.is_none()
-                && ui
+                && (ui
                     .add_enabled(
                         ok,
                         egui::Button::new("Apply").min_size(egui::vec2(60.0, 22.0)),
                     )
                     .on_hover_text("Create it and go on with new faces")
                     .clicked()
+                    || super::keys::panel_apply(ui, ok))
             {
                 self.commit_draft(true);
             }
@@ -4496,13 +4500,14 @@ Adaptive: {ADAPTIVE_SKETCH_TIP}"
                 self.commit_pattern(false);
             }
             if d.edit.is_none()
-                && ui
+                && (ui
                     .add_enabled(
                         ok,
                         egui::Button::new("Apply").min_size(egui::vec2(60.0, 22.0)),
                     )
                     .on_hover_text("Create it and go on with new features")
                     .clicked()
+                    || super::keys::panel_apply(ui, ok))
             {
                 self.commit_pattern(true);
             }

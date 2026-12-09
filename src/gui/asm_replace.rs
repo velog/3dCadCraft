@@ -6,6 +6,7 @@
 
 use super::CadCraftApp;
 use super::part_planned::PartDialog;
+use crate::assembly::copy::{CopyOptions, CopyStatus};
 use crate::document::DocRef;
 
 /// The panel's rows (`asm_planned::pages`).
@@ -102,8 +103,7 @@ impl CadCraftApp {
 }
 
 /// The panel's choices shared by Copy and Mirror.
-fn copy_options(d: &PartDialog, status: usize) -> Option<crate::assembly::copy::CopyOptions> {
-    use crate::assembly::copy::{CopyOptions, CopyStatus};
+fn copy_options(d: &PartDialog, status: usize) -> Option<CopyOptions> {
     let status = match status {
         0 => CopyStatus::New,
         1 => CopyStatus::Reuse,
@@ -118,6 +118,7 @@ fn copy_options(d: &PartDialog, status: usize) -> Option<crate::assembly::copy::
     };
     Some(CopyOptions {
         status,
+        each: Default::default(),
         prefix: text("Prefix", "Prefix text"),
         suffix: text("Suffix", "Suffix text"),
         relationships: d.check(0, "Copy Relationships") || d.check(0, "Mirror Relationships"),
@@ -128,6 +129,15 @@ fn copy_options(d: &PartDialog, status: usize) -> Option<crate::assembly::copy::
 impl CadCraftApp {
     /// The occurrences picked in the panel's Components selector.
     fn picked_components(&self, d: &PartDialog) -> Vec<u32> {
+        self.picked_with_status(d)
+            .into_iter()
+            .map(|x| x.0)
+            .collect()
+    }
+
+    /// The occurrences picked in the Components selector with the status each takes
+    /// (`PartDialog::component_status_of`: 0 new copy, 1 Reuse, 2 Exclude).
+    fn picked_with_status(&self, d: &PartDialog) -> Vec<(u32, usize)> {
         let Some(a) = self.assembly() else {
             return Vec::new();
         };
@@ -136,24 +146,49 @@ impl CadCraftApp {
             .filter(|w| !w.ends_with(super::asm_pattern::MEMBER_TAG))
             .filter_map(|w| {
                 let name = w.split(" · ").next().unwrap_or(w);
-                a.occurrences.iter().find(|o| o.name == name).map(|o| o.id)
+                a.occurrences
+                    .iter()
+                    .find(|o| o.name == name)
+                    .map(|o| (o.id, d.component_status_of(w)))
             })
             .collect()
     }
 
+    /// The components Copy / Mirror makes something of and the options with each one's
+    /// status (spec 0.21 P12); `None` when every component is excluded.
+    fn copy_choice(&self, d: &PartDialog) -> Option<(Vec<u32>, CopyOptions)> {
+        let picked = self.picked_with_status(d);
+        let all = d.index(0, "Status of all");
+        let mut o = copy_options(d, all.min(1))?;
+        let mut ids = Vec::new();
+        for (id, s) in picked {
+            match s {
+                0 => o.each.insert(id, CopyStatus::New),
+                1 => o.each.insert(id, CopyStatus::Reuse),
+                _ => continue,
+            };
+            ids.push(id);
+        }
+        (!ids.is_empty()).then_some((ids, o))
+    }
+
     /// Copy Components' OK. Returns whether the panel can close.
     pub(super) fn copy_ok(&mut self, d: &PartDialog) -> bool {
-        let ids = self.picked_components(d);
-        let Some(o) = copy_options(d, d.index(0, "Status of all")) else {
-            self.file_status = Some(Ok("Copy: every component is excluded".into()));
-            return true;
-        };
         let members = self.pattern_members(d);
         if !members.is_empty() {
+            let ids = self.picked_components(d);
+            let Some(o) = copy_options(d, d.index(0, "Status of all")) else {
+                self.file_status = Some(Ok("Copy: every component is excluded".into()));
+                return true;
+            };
             return self.copy_members_run("Copy", &ids, move |p, doc| {
                 crate::assembly::copy::copy_components(p, doc, &members, &o)
             });
         }
+        let Some((ids, o)) = self.copy_choice(d) else {
+            self.file_status = Some(Ok("Copy: every component is excluded".into()));
+            return true;
+        };
         self.copy_run("Copy", d, move |p, asm| {
             crate::assembly::copy::copy_components(p, asm, &ids, &o)
         })
@@ -198,7 +233,6 @@ impl CadCraftApp {
 
     /// Mirror Components' OK. Returns whether the panel can close.
     pub(super) fn mirror_ok(&mut self, d: &PartDialog) -> bool {
-        let ids = self.picked_components(d);
         let plane = match self.mirror_plane(d) {
             Ok(p) => p,
             Err(e) => {
@@ -206,12 +240,13 @@ impl CadCraftApp {
                 return false;
             }
         };
-        let Some(o) = copy_options(d, d.index(0, "Status of all")) else {
-            self.file_status = Some(Ok("Mirror: every component is excluded".into()));
-            return true;
-        };
         let members = self.pattern_members(d);
         if !members.is_empty() {
+            let ids = self.picked_components(d);
+            let Some(o) = copy_options(d, d.index(0, "Status of all")) else {
+                self.file_status = Some(Ok("Mirror: every component is excluded".into()));
+                return true;
+            };
             // The plane in the frame assembly's coordinates.
             let inv = self.frame_place().inverse();
             let plane = crate::assembly::copy::MirrorPlane {
@@ -222,6 +257,10 @@ impl CadCraftApp {
                 crate::assembly::copy::mirror_components(p, doc, &members, plane, &o)
             });
         }
+        let Some((ids, o)) = self.copy_choice(d) else {
+            self.file_status = Some(Ok("Mirror: every component is excluded".into()));
+            return true;
+        };
         self.copy_run("Mirror", d, move |p, asm| {
             crate::assembly::copy::mirror_components(p, asm, &ids, plane, &o)
         })

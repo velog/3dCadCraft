@@ -3162,7 +3162,7 @@ impl CadCraftApp {
     fn asm_cursor_hint(&self) -> Option<String> {
         if self.asm.tool.is_none() && self.cons.draft.is_none() && self.measure.open {
             if self.measure.loop_mode {
-                return Some("Measure Loop: click an edge of a component".into());
+                return Some("Measure Loop: click a face or an edge of a component".into());
             }
             return Some(match self.measure.asm_picks.len() {
                 1 => "Measure: click a second point, face or edge".into(),

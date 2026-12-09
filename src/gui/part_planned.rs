@@ -2012,6 +2012,10 @@ pub(super) struct PartDialog {
     pub note_for: Option<&'static str>,
     /// Direct Edit: its triad's drag (`gui/direct_edit.rs`).
     pub direct: super::direct_edit::Triad,
+    /// Copy / Mirror Components: the status of single components (by their pick's label)
+    /// where it differs from Status of all, and the Status of all they were set against
+    /// (a new Status of all sets every component again, as in Inventor).
+    pub comp_status: (usize, HashMap<String, usize>),
 }
 
 /// Insert Frame's list of picked lines (`PartDialog::skel`, spec 6.1 §3.1a).
@@ -2228,6 +2232,7 @@ impl PartDialog {
             start_view: None,
             note_for: None,
             direct: Default::default(),
+            comp_status: Default::default(),
         }
     }
 
@@ -2726,25 +2731,56 @@ impl PartDialog {
         }
     }
 
+    /// The status component `label` takes in Copy / Mirror Components (0 new copy, 1 Reuse,
+    /// 2 Exclude): its own, else Status of all.
+    pub(super) fn component_status_of(&self, label: &str) -> usize {
+        let all = self.index(0, "Status of all");
+        match &self.comp_status {
+            (at, each) if *at == all => each.get(label).copied().unwrap_or(all),
+            _ => all,
+        }
+    }
+
     /// Copy / Mirror Components: the picked components, one row each: the part's icon and
-    /// name, the status it takes (the Status of all: an icon and its word) and an x.
+    /// name, the status it takes (an icon and its word: a click turns it to the next one,
+    /// Inventor's status icon per component) and an x.
     fn components_status_ui(&mut self, ui: &mut egui::Ui) {
         let list = self.picks.get("components").cloned().unwrap_or_default();
-        let (icon, word) = component_status(self.kind, self.index(0, "Status of all"));
+        let all = self.index(0, "Status of all");
+        if self.comp_status.0 != all {
+            // A new Status of all sets every component.
+            self.comp_status = (all, HashMap::new());
+        }
         let t = super::theme::tokens();
         let mut drop = None;
+        let mut turn = None;
         for (i, w) in list.iter().enumerate() {
+            let status = self.component_status_of(w);
+            let (icon, word) = component_status(self.kind, status);
             plabel(ui, "");
             ui.horizontal(|ui| {
                 super::panels::tree_icon(ui, Icon::Part);
                 ui.label(RichText::new(w.split(" · ").next().unwrap_or(w)).small());
                 ui.add_space(6.0);
                 let color = if icon.is_some() { t.text } else { t.text_weak };
-                if let Some(icon) = icon {
-                    super::panels::tree_icon(ui, icon);
+                let r = ui
+                    .scope(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        if let Some(icon) = icon {
+                            super::panels::tree_icon(ui, icon);
+                        }
+                        ui.label(RichText::new(word).small().color(color));
+                    })
+                    .response;
+                let r = ui
+                    .interact(r.rect, ui.id().with(("comp_status", i)), egui::Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(format!(
+                        "{word}: click for the next status of this component (Status of all sets them all)"
+                    ));
+                if r.clicked() {
+                    turn = Some((w.clone(), (status + 1) % 3));
                 }
-                ui.label(RichText::new(word).small().color(color))
-                    .on_hover_text("The status of this component (Status of all)");
                 if super::theme::glyph(ui, super::theme::Glyph::Close)
                     .on_hover_text("Remove")
                     .clicked()
@@ -2753,6 +2789,13 @@ impl PartDialog {
                 }
             });
             ui.end_row();
+        }
+        if let Some((w, s)) = turn {
+            if s == all {
+                self.comp_status.1.remove(&w);
+            } else {
+                self.comp_status.1.insert(w, s);
+            }
         }
         if let Some(i) = drop {
             if let Some(l) = self.picks.get_mut("components") {
@@ -3126,7 +3169,7 @@ impl PartDialog {
                 ui.add_enabled(false, egui::Button::new("Apply"))
                     .on_disabled_hover_text(&tip);
             } else if self.takes_apply()
-                && ui
+                && (ui
                     .button("Apply")
                     .on_hover_text(if super::direct_edit::is_direct(self) {
                         "Makes this edit and keeps the panel open for the next"
@@ -3134,6 +3177,7 @@ impl PartDialog {
                         "Makes the members and keeps the panel open"
                     })
                     .clicked()
+                    || super::keys::panel_apply(ui, true))
             {
                 self.apply = true;
             }
@@ -3296,7 +3340,19 @@ impl PartDialog {
                 };
                 let icon = self.pick_icon(key);
                 selector_row_with(ui, s, flow.active == Some(i), &text, icon, ev);
-                ui.end_row();
+                // Copy / Mirror Components: the list follows its selector at once
+                // (`selector_row_with` ends the row itself).
+                let comp_list = key == "components"
+                    && matches!(
+                        self.kind,
+                        Planned::Asm(
+                            super::asm_planned::AsmPlanned::Copy
+                                | super::asm_planned::AsmPlanned::Mirror
+                        )
+                    );
+                if !comp_list {
+                    ui.end_row();
+                }
                 // Insert Frame: the picked lines as a list (spec 6.1 §3.1a).
                 if key == "edges"
                     && self.kind == Planned::Asm(super::asm_planned::AsmPlanned::InsertFrame)
@@ -3306,15 +3362,7 @@ impl PartDialog {
                 }
                 // Copy / Mirror Components: each picked component with the status
                 // it takes (spec 0.21 P12, Inventor 2027.2's status icons).
-                if key == "components"
-                    && matches!(
-                        self.kind,
-                        Planned::Asm(
-                            super::asm_planned::AsmPlanned::Copy
-                                | super::asm_planned::AsmPlanned::Mirror
-                        )
-                    )
-                {
+                if comp_list {
                     self.components_status_ui(ui);
                 }
                 // Pattern at Placements: each pick of Places with its x (spec 3.7a).

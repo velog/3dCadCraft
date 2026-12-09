@@ -1263,10 +1263,11 @@ fn buttons(
             out = Some(Button::Ok);
         }
         if new
-            && ui
+            && (ui
                 .add_enabled(ok, egui::Button::new("Apply").min_size(size))
                 .on_hover_text("Create it and start a new one with the same settings")
                 .clicked()
+                || super::keys::panel_apply(ui, ok))
         {
             out = Some(Button::Apply);
         }

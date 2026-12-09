@@ -1,8 +1,11 @@
-//! The mini-toolbar of an open command (spec 0.21 V7, Inventor's mini-toolbar): OK, Next and
-//! Cancel in a small bar in the view beside the command's last click, so a command can be
-//! finished without going to its panel. Its buttons are the panel's keys (Ctrl+Enter, Esc,
-//! `steps::step_next`), so every panel answers them as it answers the keyboard and the
-//! right-click menu (rule 21). Application Options › Display › Mini-toolbar turns it off;
+//! The mini-toolbar of an open command (spec 0.21 V7, Inventor's mini-toolbar): the command's
+//! main value, OK, Apply, Next and Cancel in a small bar in the view beside the command's last
+//! click, so a command can be finished without going to its panel. Its buttons are the panel's
+//! keys (Ctrl+Enter, Esc, `steps::step_next`), so every panel answers them as it answers the
+//! keyboard and the right-click menu (rule 21); Apply is shown when the panel draws one
+//! (`keys::panel_apply`). The value is the panel's first number (`cursor_value::fields`): its
+//! box is a `value_field` whose commit goes to the panel's own field, like the value next to
+//! the cursor (rule 13). Application Options › Display › Mini-toolbar turns it off;
 //! a drag on its grip moves it, a double click puts it back beside the last click.
 
 use eframe::egui;
@@ -56,6 +59,8 @@ impl CadCraftApp {
                 command,
                 ..Default::default()
             };
+            // An Apply asked of the command before must not reach the next one.
+            super::keys::forget_apply(ctx);
         }
         let Some(command) = command else {
             return;
@@ -85,7 +90,12 @@ impl CadCraftApp {
         let ready = self.step_flow().is_none_or(|f| f.ready());
         let steps = self.step_flow().is_some();
         let self_next = self.step_can_next(ctx);
-        let (mut ok, mut next, mut cancel) = (false, false, false);
+        let apply_offer = super::keys::apply_offered(ctx);
+        // The command's main value: the panel's first number.
+        let value = super::cursor_value::fields(ctx).into_iter().next();
+        let table = super::valuefield::frame_table(ctx);
+        let mut commit = None;
+        let (mut ok, mut apply, mut next, mut cancel) = (false, false, false, false);
         let mut drag = egui::Vec2::ZERO;
         let mut dock = false;
         egui::Area::new(id)
@@ -108,6 +118,23 @@ impl CadCraftApp {
                             drag = grip.drag_delta();
                         }
                         dock = grip.double_clicked();
+                        if let Some(f) = &value {
+                            ui.label(egui::RichText::new(&f.label).small())
+                                .on_hover_text(format!(
+                                    "{}: the command's value (the panel's field)",
+                                    f.label
+                                ));
+                            let spec = super::valuefield::FieldSpec {
+                                id: f.id.with("mini_bar"),
+                                value: f.value,
+                                unit: f.unit,
+                                name: f.name.as_deref(),
+                                expr: f.expr.as_deref(),
+                                table: &table,
+                                quantity: None,
+                            };
+                            commit = super::valuefield::value_field(ui, &spec);
+                        }
                         let b = |ui: &mut egui::Ui, icon, tip: &str, on: bool| {
                             ribbon::icon_button(ui, icon, "", ribbon::Size::Mini, on, false, false)
                                 .on_hover_text(tip)
@@ -115,6 +142,14 @@ impl CadCraftApp {
                                 .clicked()
                         };
                         ok = b(ui, Icon::MenuOk, "OK (Ctrl+Enter)", ready);
+                        if let Some(on) = apply_offer {
+                            apply = b(
+                                ui,
+                                Icon::MenuApply,
+                                "Apply: make it and keep the command open",
+                                on,
+                            );
+                        }
                         if steps {
                             next = b(ui, Icon::StepNext, "Next: the next input of the command", self_next);
                         }
@@ -131,6 +166,12 @@ impl CadCraftApp {
         if ok {
             self.inject_keys
                 .push((egui::Key::Enter, egui::Modifiers::COMMAND));
+        }
+        if let (Some(f), Some(text)) = (&value, commit) {
+            super::cursor_value::forward(ctx, f.id, text);
+        }
+        if apply {
+            super::keys::request_apply(ctx);
         }
         if cancel {
             self.inject_keys

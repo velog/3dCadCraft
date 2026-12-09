@@ -417,47 +417,89 @@ pub(super) fn select_other_chip(
     n: usize,
     label: &str,
 ) -> (i32, bool) {
-    let pos = egui::pos2(
-        (at.x + 14.0).min(rect.right() - 260.0),
-        (at.y - 40.0).max(rect.top() + 4.0),
-    );
+    let id = egui::Id::new("select_other");
+    let size = ctx
+        .memory(|m| m.area_rect(id))
+        .map_or(egui::vec2(260.0, 30.0), |r| r.size());
     let mut step = 0i32;
     let mut accept = false;
-    egui::Area::new(egui::Id::new("select_other"))
-        .fixed_pos(pos)
-        .order(egui::Order::Foreground)
-        .show(ctx, |ui| {
-            egui::Frame::popup(ui.style())
-                .inner_margin(3.0)
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        if theme::glyph(ui, theme::Glyph::Left)
-                            .on_hover_text("Previous (Left)")
-                            .clicked()
-                        {
-                            step = -1;
-                        }
-                        if theme::glyph(ui, theme::Glyph::Right)
-                            .on_hover_text("Next (Right)")
-                            .clicked()
-                        {
-                            step = 1;
-                        }
-                        if ui
-                            .selectable_label(true, format!("{} / {n}  {label}", index + 1))
-                            .on_hover_text("Click to select it")
-                            .clicked()
-                        {
-                            accept = true;
-                        }
+    if let Some(pos) = chip_place(rect, at, size, &floating_windows(ctx)) {
+        egui::Area::new(id)
+            .fixed_pos(pos)
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style())
+                    .inner_margin(3.0)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            if theme::glyph(ui, theme::Glyph::Left)
+                                .on_hover_text("Previous (Left)")
+                                .clicked()
+                            {
+                                step = -1;
+                            }
+                            if theme::glyph(ui, theme::Glyph::Right)
+                                .on_hover_text("Next (Right)")
+                                .clicked()
+                            {
+                                step = 1;
+                            }
+                            if ui
+                                .selectable_label(true, format!("{} / {n}  {label}", index + 1))
+                                .on_hover_text("Click to select it")
+                                .clicked()
+                            {
+                                accept = true;
+                            }
+                        });
                     });
-                });
-        });
+            });
+    }
     let keys = select_other_keys(ctx);
     if keys != 0 {
         step = keys;
     }
     (step, accept)
+}
+
+/// The rectangles of the floating windows (egui `Window`s, `Order::Middle`) on show.
+pub(super) fn floating_windows(ctx: &egui::Context) -> Vec<egui::Rect> {
+    ctx.memory(|m| {
+        m.areas()
+            .visible_layer_ids()
+            .into_iter()
+            .filter(|l| l.order == egui::Order::Middle)
+            .filter_map(|l| m.area_rect(l.id))
+            .collect()
+    })
+}
+
+/// Where the Select Other chip of `size` stands for a rest at `at` in the view `rect`: above
+/// and right of the cursor, else on another side of it that keeps clear of the floating
+/// windows `windows` (resting just beside Application Options, the chip lay over its rows);
+/// `None` when no side is clear: the chip is not drawn (its keys still step).
+pub(super) fn chip_place(
+    rect: egui::Rect,
+    at: egui::Pos2,
+    size: egui::Vec2,
+    windows: &[egui::Rect],
+) -> Option<egui::Pos2> {
+    let fit = |x: f32, y: f32| {
+        egui::pos2(
+            x.clamp(rect.left(), (rect.right() - size.x).max(rect.left())),
+            y.clamp(rect.top() + 4.0, (rect.bottom() - size.y).max(rect.top())),
+        )
+    };
+    let tries = [
+        fit((at.x + 14.0).min(rect.right() - 260.0), at.y - 40.0),
+        fit(at.x - 14.0 - size.x, at.y - 40.0),
+        fit(at.x + 14.0, at.y + 24.0),
+        fit(at.x - 14.0 - size.x, at.y + 24.0),
+    ];
+    tries.iter().copied().find(|p| {
+        let r = egui::Rect::from_min_size(*p, size);
+        !windows.iter().any(|w| w.intersects(r))
+    })
 }
 
 /// Whether a floating window (an egui `Window`, `Order::Middle`) lies under the latest pointer:
@@ -9833,6 +9875,34 @@ fn slow_frame_ms() -> f32 {
             .and_then(|v| v.parse().ok())
             .unwrap_or(250.0)
     })
+}
+
+#[cfg(test)]
+mod chip_tests {
+    use eframe::egui::{Rect, pos2, vec2};
+
+    /// The Select Other chip keeps off a floating window beside the cursor (spec 0.21 bug 1):
+    /// right of the cursor by default, on its left when a window stands there.
+    #[test]
+    fn the_chip_keeps_clear_of_a_window() {
+        let view = Rect::from_min_max(pos2(250.0, 187.0), pos2(1100.0, 875.0));
+        let size = vec2(260.0, 30.0);
+        let at = pos2(451.0, 521.0);
+        let free = super::chip_place(view, at, size, &[]);
+        assert_eq!(free, Some(pos2(465.0, 481.0)));
+        // A window just right of the cursor: the chip goes to its left.
+        let at = pos2(700.0, 521.0);
+        let window = Rect::from_min_max(pos2(730.0, 190.0), pos2(1090.0, 610.0));
+        let p = super::chip_place(view, at, size, &[window]);
+        let p = p.unwrap_or_else(|| panic!("no place"));
+        assert!(!window.intersects(Rect::from_min_size(p, size)), "{p:?}");
+        assert!(p.x + size.x <= at.x);
+        // No room on any side: no chip over the window.
+        let at = pos2(451.0, 521.0);
+        let window = Rect::from_min_max(pos2(480.0, 190.0), pos2(973.0, 610.0));
+        let wide = Rect::from_min_max(pos2(250.0, 550.0), pos2(973.0, 875.0));
+        assert_eq!(super::chip_place(view, at, size, &[window, wide]), None);
+    }
 }
 
 #[cfg(test)]

@@ -818,13 +818,14 @@ impl CadCraftApp {
                 commit(self, false);
             }
             if !editing
-                && ui
+                && (ui
                     .add_enabled(
                         ok,
                         egui::Button::new("Apply").min_size(egui::vec2(60.0, 22.0)),
                     )
                     .on_hover_text("Create it and keep the command open")
                     .clicked()
+                    || super::keys::panel_apply(ui, ok))
             {
                 commit(self, true);
             }

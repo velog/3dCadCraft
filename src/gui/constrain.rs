@@ -2031,7 +2031,10 @@ impl CadCraftApp {
             if ok.clicked() || super::keys::panel_ok_key(ui, ready) {
                 action = Some(true);
             }
-            if d.edit.is_none() && ui.add_enabled(ready, egui::Button::new("Apply")).clicked() {
+            if d.edit.is_none()
+                && (ui.add_enabled(ready, egui::Button::new("Apply")).clicked()
+                    || super::keys::panel_apply(ui, ready))
+            {
                 action = Some(false);
             }
             if ui.button("Cancel").clicked() {

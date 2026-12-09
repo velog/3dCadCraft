@@ -124,6 +124,45 @@ pub(super) fn panel_ok_key(ui: &egui::Ui, ready: bool) -> bool {
     panel_answer(take_panel_key(ui), ready) == Some(PanelAnswer::Ok)
 }
 
+fn apply_offer_id() -> egui::Id {
+    egui::Id::new("cadcraft_panel_apply_offer")
+}
+
+fn apply_request_id() -> egui::Id {
+    egui::Id::new("cadcraft_panel_apply_request")
+}
+
+/// The open panel's Apply (enabled when `ready`), called where its Apply button is drawn: it
+/// tells the mini-toolbar that the command has an Apply (spec 0.21 V7), and is true when the
+/// mini-toolbar's Apply was pressed (the request is taken, one panel answers it).
+pub(super) fn panel_apply(ui: &egui::Ui, ready: bool) -> bool {
+    let frame = ui.ctx().cumulative_frame_nr();
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(apply_offer_id(), (frame, ready)));
+    let asked = ui
+        .ctx()
+        .data_mut(|d| d.remove_temp::<bool>(apply_request_id()))
+        .unwrap_or(false);
+    asked && ready
+}
+
+/// Whether the open panel drew an Apply this frame or the last one, and whether it is enabled.
+pub(super) fn apply_offered(ctx: &egui::Context) -> Option<bool> {
+    let frame = ctx.cumulative_frame_nr();
+    let offer = ctx.data(|d| d.get_temp::<(u64, bool)>(apply_offer_id()));
+    offer.and_then(|(at, ready)| (at + 1 >= frame).then_some(ready))
+}
+
+/// Drops an Apply the mini-toolbar asked of a command that is no longer open.
+pub(super) fn forget_apply(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove_temp::<bool>(apply_request_id()));
+}
+
+/// The mini-toolbar's Apply: the panel takes it the next time it draws its Apply.
+pub(super) fn request_apply(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(apply_request_id(), true));
+}
+
 /// Esc pressed while a menu or drop-down is open belongs to that menu only (spec 0.21 A12): the
 /// key is taken out of this frame's input, so no open command ends with it, and the caller closes
 /// the popups. True when it was taken.

@@ -1484,13 +1484,14 @@ impl CadCraftApp {
                 }
             }
             if apply
-                && ui
+                && (ui
                     .add_enabled(
                         ok,
                         egui::Button::new("Apply").min_size(egui::vec2(60.0, 22.0)),
                     )
                     .on_hover_text("Create it and start a new one with the same settings (+)")
                     .clicked()
+                    || super::keys::panel_apply(ui, ok))
                 || (apply && ok && plus)
             {
                 match cmd {
