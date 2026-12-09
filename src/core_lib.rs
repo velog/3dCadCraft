@@ -36,6 +36,7 @@ pub mod command;
 pub mod components;
 pub mod design;
 pub mod diagnostics;
+pub mod doctor;
 pub mod document;
 pub mod drawing;
 pub mod kernel;

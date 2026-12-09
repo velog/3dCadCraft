@@ -100,7 +100,7 @@ fn explain(kind: ProblemKind) -> &'static str {
 }
 
 /// A small picture of a problem kind for its row (16 x 16, drawn in `color`).
-fn paint_kind(painter: &egui::Painter, r: Rect, kind: ProblemKind, color: egui::Color32) {
+pub(super) fn paint_kind(painter: &egui::Painter, r: Rect, kind: ProblemKind, color: egui::Color32) {
     let s = Stroke::new(1.4, color);
     let at = |x: f32, y: f32| {
         Pos2::new(

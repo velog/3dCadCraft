@@ -255,12 +255,22 @@ fn text_distance(prims: &[Prim], q: [f64; 2]) -> f64 {
     }
 }
 
+/// The kind of an annotation as a word (`Dimension`, `CenterMark`): its serde tag.
+pub(super) fn kind_word(k: &AnnotationKind) -> String {
+    serde_json::to_value(k)
+        .ok()
+        .and_then(|v| v.get("kind").and_then(|t| t.as_str()).map(str::to_owned))
+        .unwrap_or_else(|| "Annotation".to_owned())
+}
+
 /// A resolved annotation of this frame (for painting and picking).
 pub(super) struct ShownAnn {
     id: u32,
     prims: Vec<Prim>,
     /// Where an orphaned annotation is marked.
     orphan: Option<[f64; 2]>,
+    /// Why it is orphaned (the Design Doctor's row).
+    pub why: Option<String>,
     /// A table takes clicks anywhere inside its outline.
     area: Option<([f64; 2], [f64; 2])>,
     /// The measured value (dimensions).
@@ -623,6 +633,7 @@ impl CadCraftApp {
                         value: s.value,
                         prims: s.prims,
                         orphan: None,
+                        why: None,
                     },
                     Err(why) => {
                         // Mark it where it would be: the dimension's text, else
@@ -643,6 +654,10 @@ impl CadCraftApp {
                             area: None,
                             value: None,
                             prims: Vec::new(),
+                            why: match &why {
+                                Orphan::Missing(e) => Some(format!("{} lost its edge {e}", kind_word(&a.kind))),
+                                Orphan::NoView | Orphan::Broken => None,
+                            },
                             orphan: match why {
                                 Orphan::NoView | Orphan::Broken => None,
                                 Orphan::Missing(_) => at,

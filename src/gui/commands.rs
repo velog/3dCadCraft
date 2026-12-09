@@ -172,6 +172,8 @@ pub enum AppCmd {
     InsertDxf,
     /// Sketch Doctor: diagnose and repair the open sketch (spec 1.9a).
     SketchDoctor,
+    /// Design Doctor: every problem of the active document (spec 0.22).
+    DesignDoctor,
     /// Help (F1): the spec of what the user is doing.
     Help,
     /// Help → Save Diagnostics.
@@ -1623,6 +1625,13 @@ pub static COMMANDS: &[Command] = &[
         .at(&[T_UPDATE])
         .tip("Recompute every feature of the part from scratch (also clears the build cache)")
         .spec("0-ui.md"),
+    c("tools.design_doctor", "Design Doctor", "Доктор на модела", Icon::DesignDoctor)
+        .alias(&["DD"])
+        .run(Action::App(AppCmd::DesignDoctor))
+        .at(&[T_UPDATE])
+        .env(Envs::DOCUMENTS)
+        .tip("Every problem of the active part, assembly or drawing in one list: sick sketches and features, Sketch Doctor's findings in every sketch, sick relationships, patterns, orphaned annotations; select, edit or treat each, or Fix All Safe")
+        .spec("0.22-design-doctor.md"),
     c("tools.rules", "Rules", "Правила", Icon::Rules)
         .inv("iLogic")
         .at(&[T_AUTO])

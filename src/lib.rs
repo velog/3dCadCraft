@@ -30,7 +30,8 @@
 )]
 
 pub use cadcraft3d_core::{
-    analysis, api, assembly, command, components, design, diagnostics, document, drawing, kernel,
+    analysis, api, assembly, command, components, design, diagnostics, doctor, document, drawing,
+    kernel,
     materials, part, presets, sheet_rules, sketch,
 };
 

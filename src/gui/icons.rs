@@ -279,6 +279,8 @@ pub enum Icon {
     InsertDxf,
     /// Sketch Doctor: an outline with a gap and a medical cross.
     SketchDoctor,
+    /// Design Doctor: a part with a medical cross (spec 0.22).
+    DesignDoctor,
     /// Export 3MF: a printed part on its build plate, out of the file.
     Export3mf,
     Drawing,
@@ -2599,6 +2601,14 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, k: &Palette) {
             p.circle(9.0, 14.5, 0.9, hot);
             p.line(&[(12.0, 1.5), (12.0, 8.5)], acc);
             p.line(&[(8.5, 5.0), (15.5, 5.0)], acc);
+        }
+        DesignDoctor => {
+            // A block seen at an angle, one edge red (a problem), and a cross over it.
+            p.line(&[(1.5, 8.0), (6.0, 5.5), (10.5, 8.0), (10.5, 14.0), (6.0, 15.5), (1.5, 14.0), (1.5, 8.0)], ink);
+            p.line(&[(1.5, 8.0), (6.0, 10.0), (10.5, 8.0)], ink);
+            p.line(&[(6.0, 10.0), (6.0, 15.5)], hot);
+            p.line(&[(12.5, 1.0), (12.5, 7.0)], acc);
+            p.line(&[(9.5, 4.0), (15.5, 4.0)], acc);
         }
         Export3mf => {
             // A part standing on the build plate, layer lines on it, the arrow out.

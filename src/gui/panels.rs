@@ -5349,6 +5349,7 @@ Adaptive: {ADAPTIVE_SKETCH_TIP}"
                 ui.label(format!("Mouse: {}", self.mouse.label()));
                 ui.separator();
                 self.ai_indicator(ui);
+                self.doctor_marker(ui);
                 if let Some(note) = self.filter_override_note() {
                     ui.separator();
                     ui.label(RichText::new(note).color(super::theme::tokens().warning));
