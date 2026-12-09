@@ -76,6 +76,8 @@ pub(super) enum Entry {
     ExportFace,
     /// Recognize Features of the imported bodies (spec 7.7b).
     RecognizeFeatures,
+    /// Find Errors of the selected bodies (Repair Bodies, spec 7.7d).
+    FindErrors,
     /// Visibility of the selected bodies (of the bodies of selected faces); Alt+V.
     Visibility,
     Planned(Pp),
@@ -116,6 +118,7 @@ impl Entry {
             Entry::LookAt => "Look At",
             Entry::ExportFace => "Export Face As...",
             Entry::RecognizeFeatures => "Recognize Features",
+            Entry::FindErrors => "Find Errors",
             Entry::Visibility => "Visibility (Alt+V)",
             Entry::Planned(p) => p.title(),
             Entry::Separator => "",
@@ -256,6 +259,8 @@ pub(super) fn entries(kind: SelKind, one: bool) -> Vec<Entry> {
             E::Planned(Pp::MakePart),
             E::Separator,
             E::RecognizeFeatures,
+            E::Planned(Pp::RepairBodies),
+            E::FindErrors,
         ],
         SelKind::SurfaceBody => vec![
             E::Planned(Pp::Stitch),
@@ -263,6 +268,9 @@ pub(super) fn entries(kind: SelKind, one: bool) -> Vec<Entry> {
             E::Thicken,
             E::Planned(Pp::TrimSurface),
             E::Split,
+            E::Separator,
+            E::Planned(Pp::RepairBodies),
+            E::FindErrors,
         ],
         SelKind::Sketch => vec![
             E::EditSketch,
@@ -578,6 +586,7 @@ impl CadCraftApp {
             E::Slot => self.apply(Action::Slot),
             E::ExportFace => self.export_face_start(),
             E::RecognizeFeatures => self.recognize_start(),
+            E::FindErrors => self.repair_start(true),
             E::Shell => self.apply(Action::Shell),
             E::FaceDraft => {
                 self.apply(Action::Draft);

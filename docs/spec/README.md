@@ -143,5 +143,6 @@ One file per feature or mechanism. Each file describes **exactly what** the feat
 | [7.7a-import.md](7.7a-import.md) | Import: STEP (AnyCAD Convert / Reference Model) |
 | [7.7b-feature-recognition.md](7.7b-feature-recognition.md) | Feature recognition of imported bodies: holes and hole patterns (stage 1), fillets, pockets, the base, relationships |
 | [7.7c-assembly-recognition.md](7.7c-assembly-recognition.md) | Recognize Relationships: relationships between the parts of an imported assembly |
+| [7.7d-repair-bodies.md](7.7d-repair-bodies.md) | Repair Bodies: Find Errors (gaps, openings, face orientation...), Heal Errors, Stitch and the other repair tools of imported bodies |
 
 Test matrix of the main features: [TESTING.md](TESTING.md).

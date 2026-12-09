@@ -386,10 +386,10 @@ button each that drops the panel down, then the others from the right (Inventor'
 
 Sketch **Text** (**T**): click its place, then the panel (font, size, stretch, rotation); double-click a text or use Edit Text in the view's menu; its letters are profiles for Extrude, Emboss and the others.
 
-Aliases: Emboss **RLF**, Derive **DER**, Import **IMP** (File → Open of a STEP / STL / OBJ asks Import Options first: Reference / Convert, Solids / Surfaces, Assembly / Multi-body part, a mesh's units; Enter = OK, Esc = Cancel), Simplify **SIM** (3D Model › Simplification), Recognize Features **RG** (3D Model › Create, next to Import; also the Import feature's and a body's right-click menu: the holes of an imported body as Hole / Pattern features, spec 7.7b), Decal **DCL**, Mark **MK**, Unwrap **UNW**,
+Aliases: Emboss **RLF**, Derive **DER**, Import **IMP** (File → Open of a STEP / STL / OBJ asks Import Options first: Reference / Convert, Solids / Surfaces, Assembly / Multi-body part, a mesh's units; Enter = OK, Esc = Cancel), Simplify **SIM** (3D Model › Simplification), Recognize Features **RG** (3D Model › Create, next to Import; also the Import feature's and a body's right-click menu: the holes of an imported body as Hole / Pattern features, spec 7.7b), Repair Bodies **RB** and Find Errors **FER** (3D Model › Surface; also a body's and the Import's right-click menu: the repair environment's commands as tabs, errors listed and lit in the view, spec 7.7d), Decal **DCL**, Mark **MK**, Unwrap **UNW**,
 Thicken/Offset **TO**, Delete Face **DF**, Direct **DE**, Copy Object **CPO**, Move Bodies **MB**, Bend Part **BP**,
 Sketch Driven Pattern **SDP**, Stitch **STI**, Sculpt **SCU**, Patch **PAT**, Trim **TRS**, Extend **XS**, Ruled
-Surface **RUS**, Replace Face **RF**, Repair Bodies **RB**, Fit Mesh Face **FMF**, Grill **GRL**, Boss **BOS**, Rest
+Surface **RUS**, Replace Face **RF**, Fit Mesh Face **FMF**, Grill **GRL**, Boss **BOS**, Rest
 **RST**, Snap Fit **SNF**, Rule Fillet **RUF**, Lip **LIP**, Freeform Box / Plane / Cylinder / Sphere / Torus /
 Quadball / Face / Convert **FFB FFP FFY FFS FFT FFQ FFF FFC**, Zebra **ZEB**, Draft Analysis **DFA**, Curvature
 **CUR**, Surface Analysis **SAN**, Section Analysis **SEA**, Extract Feature Template **XFT**, Create Part Family **CPF**, Connection **CNN**, Insert Feature Template **IFT**, Insert Object **INO**, Make Part **MKP**, Make Components **MKC**, Assembly Features **AF**, Author Frame Profile **AFP**, Customize **TCS**, Studio

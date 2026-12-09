@@ -308,6 +308,7 @@ impl CadCraftApp {
             self.draw_planned_edges(painter, rect, &chain, None, green);
         }
         self.draw_planned_edges(painter, rect, &[], under.as_ref(), green);
+        self.draw_repair_marks(painter, rect);
     }
 
     /// The nearest curve to each click, never one of `keep_off`.

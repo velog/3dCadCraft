@@ -1032,6 +1032,7 @@ fn tab_panels(tab: Tab, st: &State) -> Vec<PanelDef> {
                     c("part.ruled_surface").mini(),
                     c("part.replace_face").mini(),
                     c("part.repair_bodies").mini(),
+                    c("part.find_errors").mini(),
                     c("part.fit_mesh_face").mini(),
                 ],
             ),

@@ -61,6 +61,8 @@ enum BrowserCmd {
     BreakImportLink(usize),
     /// Recognize Features of an imported body (spec 7.7b).
     RecognizeFeatures,
+    /// Repair Bodies of the import with this id; `true`: on Find Errors at once (spec 7.7d).
+    RepairImport(String, bool),
     /// Convert to Slot of the Hole feature at `k` (one way).
     ConvertToSlot(usize),
     /// Break Link of a derived feature (spec 3.10 §3.5).
@@ -668,6 +670,21 @@ impl CadCraftApp {
             BrowserCmd::Suppress(k, on) => self.set_suppressed(k, on),
             BrowserCmd::BreakImportLink(k) => self.break_import_link(k),
             BrowserCmd::RecognizeFeatures => self.recognize_start(),
+            BrowserCmd::RepairImport(id, find) => {
+                // The import's bodies are the selection the panel starts with (rule 17).
+                let bodies: Vec<super::select::SelItem> =
+                    crate::part::repair::candidates(self.part())
+                        .into_iter()
+                        .filter(|n| {
+                            n == &id
+                                || n.strip_prefix(id.as_str())
+                                    .is_some_and(|r| r.starts_with('#'))
+                        })
+                        .map(super::select::SelItem::Body)
+                        .collect();
+                self.sel = bodies;
+                self.repair_start(find);
+            }
             BrowserCmd::ConvertToSlot(k) => self.convert_to_slot(k),
             BrowserCmd::BreakDeriveLink(k) => self.break_derive_link(k),
             BrowserCmd::BreakContext(i) => {
@@ -1157,6 +1174,19 @@ impl CadCraftApp {
         {
             cmds.push(BrowserCmd::RecognizeFeatures);
             ui.close();
+        }
+        if let Feature::BodyOp(b) = f
+            && let crate::part::BodyOp::Import(o) = &b.op
+            && !o.is_mesh()
+        {
+            if ui.button("Repair Bodies").clicked() {
+                cmds.push(BrowserCmd::RepairImport(b.id.clone(), false));
+                ui.close();
+            }
+            if ui.button("Find Errors").clicked() {
+                cmds.push(BrowserCmd::RepairImport(b.id.clone(), true));
+                ui.close();
+            }
         }
         if let Feature::BodyOp(b) = f
             && let crate::part::BodyOp::Import(o) = &b.op
