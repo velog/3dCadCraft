@@ -1986,10 +1986,11 @@ impl CadCraftApp {
                 self.sm_commit(false);
             }
             if d.edit.is_none()
-                && ui
+                && (ui
                     .add_enabled(ready, egui::Button::new("Apply").min_size(size))
                     .on_hover_text("Create it and start the same command again")
                     .clicked()
+                    || super::keys::panel_apply(ui, ready))
             {
                 self.sm_commit(true);
             }

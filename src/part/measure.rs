@@ -258,6 +258,41 @@ pub fn loop_length(body: &BRep, e: EdgeId, face: Option<&str>) -> Option<(Real, 
     Some((len, edges))
 }
 
+/// Measure Loop of a face (Inventor's Loop with a face picked): every boundary loop of face
+/// `face` (by name: all its kernel pieces), its outline and its holes, with their edges.
+/// An edge two pieces of the face share (a seam of a cylinder split by the kernel) is no
+/// boundary and is left out.
+pub fn face_loops_length(body: &BRep, face: &str) -> Option<(Real, Vec<EdgeId>)> {
+    let mut count: Vec<(EdgeId, usize)> = Vec::new();
+    for (_, f) in body
+        .faces()
+        .filter(|(_, f)| f.name.as_deref() == Some(face))
+    {
+        for c in std::iter::once(&f.outer)
+            .chain(&f.inner)
+            .flat_map(|l| &l.coedges)
+        {
+            match count.iter_mut().find(|(e, _)| *e == c.edge) {
+                Some((_, n)) => *n += 1,
+                None => count.push((c.edge, 1)),
+            }
+        }
+    }
+    let edges: Vec<EdgeId> = count
+        .into_iter()
+        .filter(|(_, n)| *n == 1)
+        .map(|(e, _)| e)
+        .collect();
+    if edges.is_empty() {
+        return None;
+    }
+    let len = edges
+        .iter()
+        .map(|x| piece_length(body, *x))
+        .sum::<Option<Real>>()?;
+    Some((len, edges))
+}
+
 /// Two parallel planar faces: the plane-to-plane distance (exact).
 fn exact_distance(a: &Item, b: &Item, ta: &Placed, tb: &Placed) -> Option<(Real, Point3, Point3)> {
     let ((body_a, Target::Face(na), ma), (body_b, Target::Face(nb), mb)) = (ta, tb) else {
@@ -805,6 +840,14 @@ mod tests {
                 })
                 .and_then(|(_, f)| f.name.clone())
                 .unwrap();
+            // Loop of the whole side face: both rims, the seams left out (spec 0.21 M2).
+            let (len, _) = face_loops_length(b, &side).unwrap();
+            let rims = 2.0 * std::f64::consts::TAU * r;
+            assert!(close(len, rims, 1e-6 * rims), "{len} vs {rims}");
+            // The box top: its outline and the post's foot.
+            let (len, _) = face_loops_length(b, "Box1:Top").unwrap();
+            let want = 140.0 + std::f64::consts::TAU * r;
+            assert!(close(len, want, 1e-6 * want), "{len} vs {want}");
             let m = measure(b, &[Target::Face(side.clone())]).unwrap();
             assert!(close(m.items[0].radius.unwrap(), r, 1e-9));
             let side_area = m.items[0].area.unwrap();

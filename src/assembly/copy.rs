@@ -16,7 +16,7 @@ use crate::kernel::{Point3, Real, Transform3, Vector3};
 use crate::part::{PatternFeature, PatternKind, PlaneRef};
 
 /// What becomes of the chosen components.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CopyStatus {
     /// A new part document (Copy: a copy, Mirror: mirrored).
     New,
@@ -30,6 +30,9 @@ pub enum CopyStatus {
 pub struct CopyOptions {
     /// New parts or the same ones reused.
     pub status: CopyStatus,
+    /// The status of single occurrences where it differs from `status` (Inventor's status
+    /// icon per component in the list, spec 0.21 P12).
+    pub each: HashMap<u32, CopyStatus>,
     /// New document names: `prefix + name + suffix` (made unique).
     pub prefix: String,
     /// See `prefix`.
@@ -101,11 +104,13 @@ fn run(
         Some(m) => Some(reflection(m)?),
         None => None,
     };
-    // One new document per component (several occurrences share it).
-    let mut docs: HashMap<DocRef, (DocRef, String)> = HashMap::new();
+    let status_of = |id: u32| o.each.get(&id).copied().unwrap_or(o.status);
+    // One new document per component and status (several occurrences share it).
+    let mut docs: HashMap<(DocRef, CopyStatus), (DocRef, String)> = HashMap::new();
     let mut out = CopyResult::default();
     for s in &sources {
-        if docs.contains_key(&s.component) {
+        let status = status_of(s.id);
+        if docs.contains_key(&(s.component, status)) {
             continue;
         }
         let name = p
@@ -118,7 +123,7 @@ fn run(
                     s.name
                 )
             })?;
-        let target = match o.status {
+        let target = match status {
             CopyStatus::Reuse => (s.component, name),
             CopyStatus::New => {
                 let Some(DocumentData::Part(part)) =
@@ -141,12 +146,13 @@ fn run(
                 (DocRef::local(id), new_name)
             }
         };
-        docs.insert(s.component, target);
+        docs.insert((s.component, status), target);
     }
     let a = assembly_mut(&mut p, asm)?;
     let mut map: HashMap<u32, u32> = HashMap::new();
     for s in &sources {
-        let (r, base) = docs[&s.component].clone();
+        let status = status_of(s.id);
+        let (r, base) = docs[&(s.component, status)].clone();
         let t = match reflect {
             Some((sm, shift)) => mirrored_place(&s.transform, &sm, &shift),
             None => s.transform,
@@ -154,7 +160,7 @@ fn run(
         let id = a.place(r, &base, t, o.ground);
         if let Some(n) = a.find_mut(id) {
             n.looks.appearance = s.looks.appearance.clone();
-            if o.status == CopyStatus::Reuse || mirror.is_none() {
+            if status == CopyStatus::Reuse || mirror.is_none() {
                 // Same features and faces: their overrides still apply.
                 n.looks.features = s.looks.features.clone();
                 n.looks.faces = s.looks.faces.clone();
@@ -256,6 +262,7 @@ mod tests {
     fn opts(status: CopyStatus) -> CopyOptions {
         CopyOptions {
             status,
+            each: HashMap::new(),
             prefix: String::new(),
             suffix: "_CPY".into(),
             relationships: true,
@@ -288,6 +295,19 @@ mod tests {
         let a = assembly(&p, aid).unwrap();
         assert_eq!(a.find(3).unwrap().component, DocRef::local(pid));
         assert_eq!(a.find(3).unwrap().name, "Block:3");
+    }
+
+    /// A status per component (spec 0.21 P12): one occurrence reused, the other copied.
+    #[test]
+    fn each_component_takes_its_own_status() {
+        let (mut p, pid, aid) = project();
+        let mut o = opts(CopyStatus::New);
+        o.each.insert(2, CopyStatus::Reuse);
+        let r = copy_components(&mut p, aid, &[1, 2], &o).unwrap();
+        assert_eq!(r.documents.len(), 1);
+        let a = assembly(&p, aid).unwrap();
+        assert_eq!(a.find(3).unwrap().component, DocRef::local(r.documents[0]));
+        assert_eq!(a.find(4).unwrap().component, DocRef::local(pid));
     }
 
     #[test]

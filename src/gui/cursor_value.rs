@@ -321,7 +321,7 @@ fn editor_id(panel: egui::Id) -> egui::Id {
 }
 
 /// A value for panel field `id`: it takes it as if typed there.
-fn forward(ctx: &egui::Context, id: egui::Id, text: String) {
+pub(super) fn forward(ctx: &egui::Context, id: egui::Id, text: String) {
     ctx.data_mut(|d| d.insert_temp(super::measure_pick::result_id(id), text));
 }
 
