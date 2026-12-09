@@ -287,6 +287,12 @@ changed (rebuilds body, re-resolves every sketch) → `scene_dirty = true`.
 - **Names that follow the kernel** (`exact::is_renamable`): a blend's corner patches and a sheet's rims and
   bends are found by the reference's point when their old name is gone; any other missing name stays a
   missing reference. Do not widen the list: a deleted face must surface as health (rule 8).
+- **A taper that collapses the profile is refused before the kernel** (`kernel::offset_collapses` in
+  `part/exact.rs::extrude_pieces`): since the solidcore pin the kernel builds a circle tapered past its apex (a body
+  crossing itself), where it used to refuse and the faceted rebuild said "taper too large" (FreeCAD recipe 68).
+- **`to_brep`'s circle fit** (`circle_through`) takes its tolerance from the samples' extent, not the radius: an S-shaped
+  spline edge whose middle sample lies on its chord gave a circle of radius 1e15 that "fitted" everything, and every
+  split by an open spline failed "edge start vertex is not on its curve".
 - **A Cut flush with a face after the nudge** left a skin a hair off the face, with the same volume: only the
   area shows it (oracle 23, 39). `coplanar::tool_past_flush_faces` sweeps the tool past the face first.
 - **Reference tests** (`tests/oracle/`, from SolidCraft): never edit `expected.json` to match
