@@ -881,6 +881,7 @@ impl Saver {
 /// Floating windows that Escape closes when the pointer is over them.
 const ESCAPE_CLOSES: &[&str] = &[
     "options",
+    "design_doctor",
     "ai_connector",
     "color_schemes",
     "parameters",
@@ -1319,6 +1320,7 @@ impl CadCraftApp {
             "measure" => self.measure.open = false,
             "recognize" => self.recognize.open = false,
             "documents" => self.docs.window = false,
+            "design_doctor" => self.design_doctor.open = false,
             other => self.mat.close_window(other),
         }
     }

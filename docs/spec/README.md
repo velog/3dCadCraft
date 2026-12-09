@@ -50,6 +50,7 @@ One file per feature or mechanism. Each file describes **exactly what** the feat
 | [0.18-themes-colours.md](0.18-themes-colours.md) | Themes and colour management: UI Theme, In-canvas Color Scheme, the Colors tab |
 | [0.19-long-operations.md](0.19-long-operations.md) | Long operations: progress in the status bar, fast path for many through cuts, work off the main thread |
 | [0.20-large-models.md](0.20-large-models.md) | Large models: levels of detail, instancing, Undo with shared snapshots / deltas, parallel regeneration, OK in the background, hover and pick at scale (plan, all ⬜) |
+| [0.22-design-doctor.md](0.22-design-doctor.md) | Design Doctor: every problem of the active part, assembly or drawing in one window, with cause, Select / Edit / treatments, Fix All Safe and a status-bar marker |
 | [0.21-ui-modernisation.md](0.21-ui-modernisation.md) | Interface modernisation: what Inventor changed in its UI and workflow 2023–2027, our state per row, the audit of our commands ranked by impact |
 | [0.10-physical.md](0.10-physical.md) | Physical Properties: mass, volume, area, centre of gravity, inertia |
 | [0.7-api-mcp.md](0.7-api-mcp.md) | API for agents: the MCP server over stdio, tools, batches, progress / cancel, security |

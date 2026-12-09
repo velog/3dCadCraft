@@ -57,6 +57,7 @@ mod cursor_value;
 mod delete_face;
 mod demos;
 mod derive;
+mod design_doctor;
 mod design_projects;
 mod diag;
 mod direct_edit;
@@ -1335,6 +1336,8 @@ struct CadCraftApp {
     dxf_draft: Option<insert_dxf::DxfDraft>,
     /// The open Sketch Doctor panel (spec 1.9a).
     doctor: Option<sketch_doctor::DoctorUi>,
+    /// The Design Doctor window (spec 0.22).
+    design_doctor: design_doctor::DesignDoctorUi,
     /// A profile command's error offers Sketch Doctor on this sketch (while that message shows).
     doctor_offer: Option<(usize, String)>,
     /// The last text's options (the next one starts with them).
@@ -1761,6 +1764,7 @@ impl CadCraftApp {
             text_draft: None,
             dxf_draft: None,
             doctor: None,
+            design_doctor: Default::default(),
             doctor_offer: None,
             last_text: None,
             arc_drag: None,
@@ -5284,6 +5288,7 @@ impl CadCraftApp {
             AppCmd::ExportFace => self.export_face_start(),
             AppCmd::InsertDxf => self.insert_dxf_start(),
             AppCmd::SketchDoctor => self.sketch_doctor_start(),
+            AppCmd::DesignDoctor => self.design_doctor_start(),
             AppCmd::Help => self.open_help(),
             AppCmd::SaveDiagnostics => self.open_dialog(files::DialogPurpose::Diagnostics),
             AppCmd::OpenLogsFolder => self.open_logs_folder(),
@@ -9806,6 +9811,7 @@ impl eframe::App for CadCraftApp {
             self.pattern_preview_poll();
         }
         self.offset_window(&ctx);
+        self.design_doctor_window(&ctx);
         self.keymap_frame(&ctx);
         self.customize_window(&ctx);
         self.dimension_windows(&ctx);

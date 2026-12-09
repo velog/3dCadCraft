@@ -347,6 +347,8 @@ pub(super) struct DrwUi {
     running: HashSet<LinesKey>,
     /// Selected annotation.
     pub sel_ann: Option<u32>,
+    /// This frame's orphaned annotations of the active sheet (id, why) for the Design Doctor.
+    pub orphans: Vec<(u32, String)>,
     /// Annotation under the pointer.
     pub hover_ann: Option<u32>,
     /// Dragged annotation and the last pointer point (sheet mm).
@@ -1460,6 +1462,10 @@ impl CadCraftApp {
             self.drw.tables = Arc::new(self.bom_tables(&d, d.active_sheet));
         }
         let anns = self.shown_annotations(&views);
+        self.drw.orphans = anns
+            .iter()
+            .filter_map(|a| a.why.clone().map(|w| (a.id(), w)))
+            .collect();
         self.bend_table_sync(&views);
         self.drw.dim_values = anns
             .iter()

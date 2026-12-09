@@ -174,7 +174,7 @@ finds every command by its alias too):
   TA Tangent, SY Symmetric, ECS Edit Coordinate System, CT Construction, CE Centerline, NO Normal, CPT Center
   Point, CSE Constraint Settings, ESK Finish Sketch, QDR / QDS / QDT / QDL / QDV the demos.
 - Inspect / Tools / Manage: PPR Physical Properties, IVS Validate Solid, AO Application Options, TDS Document Settings, MAT Material,
-  APP Appearance, ADJ Adjust, APC Clear, PRM Parameters, RBA Rebuild All, STE Styles Editor, UST Update
+  APP Appearance, ADJ Adjust, APC Clear, PRM Parameters, RBA Rebuild All, DD Design Doctor, STE Styles Editor, UST Update
   Styles, PUR Purge Styles, AIC AI Connector (Tools › Automation; also the status bar's `AI`).
 - Manage › Documents / Storage (spec 0.6b; part, assembly and drawing, not in a sketch): DM Documents,
   NP / NA / ND / NPN New Part / Assembly / Drawing / Presentation in This File (a part takes sheet metal
@@ -224,6 +224,7 @@ Works for Line, Center Point Circle, Two Point / Two Point Center Rectangle, Poi
 | **Right click → Next / Back** in a command | the next / previous input, then its values next to the cursor (rule 21) |
 | Extrude/Revolve: dragging from empty space | picking profiles with a rectangle |
 | **Rebuild** (the top bar) / Tools → Update → Rebuild All | all features again, without the cache |
+| Tools → Update → **Design Doctor** (`DD`), or the red `n problems` in the status bar | the window of every problem of the active document: click a row = its cause and treatments, Select lights it, double-click opens it (Edit), Fix All Safe (spec 0.22) |
 | File → **Export** → STL / STEP / GLB | file dialog with the suggested name `<name>.stl` / `.step` / `.glb` |
 | **Export Face As...** (right-click menu of selected planar faces, File menu, `FXF`) | the faces' outline as `.dxf` or `.svg` (by the extension typed), suggested name `<name>-face.dxf` |
 | Fillet/Chamfer: **Select** Edge / Loop / Feature / Solid | Loop and Feature: click on a face; Solid: All Edges / All Fillets / All Rounds |
