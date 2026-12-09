@@ -686,12 +686,9 @@ impl AsmPlanned {
             Mirror => &[
                 Page(
                     "Status",
+                    // Inventor 2027.2's grouping: the selections and Create Mirror
+                    // Pattern on top, then the Mirror and the Reuse options (spec 0.21 P12).
                     &[
-                        Radio(
-                            "Operation",
-                            &["Create mirror pattern", "Create flat structure"],
-                            0,
-                        ),
                         Sel(
                             "components",
                             "Components",
@@ -704,13 +701,15 @@ impl AsmPlanned {
                             "select a work plane, a planar face or an origin plane",
                             PLANE,
                         ),
+                        Check("Create Mirror Pattern", false),
+                        Head("Mirror"),
                         Radio("Status of all", STATUS, 0),
-                        Button("Copy List of Unsuitable Components"),
                         Check("Mirror Relationships", false),
                         Check("Ground New Components", false),
                         Check("Link Sheet Metal Styles", false),
-                        Head("More"),
+                        Head("Reuse"),
                         Check("Reuse Standard Content and Factory Parts", true),
+                        Button("Copy List of Unsuitable Components"),
                         Check("Preview Components", true),
                     ],
                 ),

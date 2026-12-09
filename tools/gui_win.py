@@ -80,6 +80,7 @@ for name, args, res in [
     ('GetWindowThreadProcessId', [H, ctypes.POINTER(W.DWORD)], W.DWORD),
     ('SetCursorPos', [ctypes.c_int, ctypes.c_int], W.BOOL),
     ('VkKeyScanW', [W.WCHAR], ctypes.c_short), ('MapVirtualKeyW', [W.UINT, W.UINT], W.UINT),
+    ('MonitorFromWindow', [H, W.DWORD], H), ('GetMonitorInfoW', [H, ctypes.c_void_p], W.BOOL),
 ]:
     f = getattr(user32, name)
     f.argtypes, f.restype = args, res
@@ -283,6 +284,32 @@ def write_png(path, w, hgt, bgra, crop=None, scale=1):
         f.write(png)
 
 
+class MONITORINFO(ctypes.Structure):
+    _fields_ = [('cbSize', W.DWORD), ('rcMonitor', W.RECT), ('rcWork', W.RECT), ('dwFlags', W.DWORD)]
+
+
+def keep_in_work_area(h):
+    """Move the window so that it lies inside its monitor's work area (the screen without the
+    taskbar): a window whose bottom went under the taskbar took clicks on panel OK buttons to
+    the taskbar while `shot` (PrintWindow) still showed them. A window larger than the work
+    area keeps its top left corner inside it and a warning is printed."""
+    mon = user32.MonitorFromWindow(h, 2)  # MONITOR_DEFAULTTONEAREST
+    info = MONITORINFO()
+    info.cbSize = ctypes.sizeof(MONITORINFO)
+    if not mon or not user32.GetMonitorInfoW(mon, ctypes.byref(info)):
+        return
+    work, wr = info.rcWork, W.RECT()
+    user32.GetWindowRect(h, ctypes.byref(wr))
+    w, hgt = wr.right - wr.left, wr.bottom - wr.top
+    x = max(work.left, min(wr.left, work.right - w))
+    y = max(work.top, min(wr.top, work.bottom - hgt))
+    if (x, y) != (wr.left, wr.top):
+        user32.SetWindowPos(h, None, x, y, 0, 0, 0x1 | 0x4)  # NOSIZE | NOZORDER
+    if w > work.right - work.left or hgt > work.bottom - work.top:
+        print(f'warning: window {w}x{hgt} is larger than the work area '
+              f'{work.right - work.left}x{work.bottom - work.top}', file=sys.stderr)
+
+
 def launch(args):
     size, envs, rest, profile, beside = (1400, 900), {}, [], PROFILE, False
     while args:
@@ -337,7 +364,10 @@ def launch(args):
     h = found[0]
     if size:
         resize(h, *size)
+    keep_in_work_area(h)
     time.sleep(2)
+    # The app may place itself after its first frames (a remembered position): check again.
+    keep_in_work_area(h)
     print(h)
 
 
@@ -459,6 +489,7 @@ def run(h, args, move, press, release, held):
             if user32.IsZoomed(h):
                 user32.ShowWindow(h, 9)
             user32.SetWindowPos(h, None, int(args.pop(0)), int(args.pop(0)), 0, 0, 0x1 | 0x4)
+            keep_in_work_area(h)
             time.sleep(0.3)
         elif c == 'info':
             wr = W.RECT()

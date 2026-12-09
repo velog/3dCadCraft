@@ -1751,6 +1751,18 @@ impl Planned {
                 "Apply Appearance to Part",
                 None,
             ) => Some("Comes later (spec 6.1 §3.5): the part is the source's"),
+            (
+                Planned::Asm(super::asm_planned::AsmPlanned::Mirror),
+                "Create Mirror Pattern",
+                None,
+            ) => Some(
+                "Comes later: Mirror makes the mirrored components on their own, without an associative Mirror node (spec 3.0 §3.8a)",
+            ),
+            (
+                Planned::Asm(super::asm_planned::AsmPlanned::Mirror),
+                "Link Sheet Metal Styles",
+                None,
+            ) => Some("Comes later (spec 3.0 §3.8a)"),
             (Planned::Asm(super::asm_planned::AsmPlanned::EndCap), "Appearance", None) => {
                 Some("Comes later: the plate takes its material's appearance (spec 6.1 §3.2)")
             }
@@ -2714,6 +2726,44 @@ impl PartDialog {
         }
     }
 
+    /// Copy / Mirror Components: the picked components, one row each: the part's icon and
+    /// name, the status it takes (the Status of all: an icon and its word) and an x.
+    fn components_status_ui(&mut self, ui: &mut egui::Ui) {
+        let list = self.picks.get("components").cloned().unwrap_or_default();
+        let (icon, word) = component_status(self.kind, self.index(0, "Status of all"));
+        let t = super::theme::tokens();
+        let mut drop = None;
+        for (i, w) in list.iter().enumerate() {
+            plabel(ui, "");
+            ui.horizontal(|ui| {
+                super::panels::tree_icon(ui, Icon::Part);
+                ui.label(RichText::new(w.split(" · ").next().unwrap_or(w)).small());
+                ui.add_space(6.0);
+                let color = if icon.is_some() { t.text } else { t.text_weak };
+                if let Some(icon) = icon {
+                    super::panels::tree_icon(ui, icon);
+                }
+                ui.label(RichText::new(word).small().color(color))
+                    .on_hover_text("The status of this component (Status of all)");
+                if super::theme::glyph(ui, super::theme::Glyph::Close)
+                    .on_hover_text("Remove")
+                    .clicked()
+                {
+                    drop = Some(i);
+                }
+            });
+            ui.end_row();
+        }
+        if let Some(i) = drop {
+            if let Some(l) = self.picks.get_mut("components") {
+                l.remove(i);
+            }
+            if let Some(r) = self.refs.get_mut("components").filter(|r| i < r.len()) {
+                r.remove(i);
+            }
+        }
+    }
+
     /// The colour of selector `key`: its dot in the panel and its picks in the view.
     pub(super) fn sel_color(&self, key: &str) -> egui::Color32 {
         let c = selector_defs(self.kind)
@@ -3253,6 +3303,19 @@ impl PartDialog {
                     && self.members.list.is_empty()
                 {
                     super::frame_list::skeleton_list_ui(ui, self);
+                }
+                // Copy / Mirror Components: each picked component with the status
+                // it takes (spec 0.21 P12, Inventor 2027.2's status icons).
+                if key == "components"
+                    && matches!(
+                        self.kind,
+                        Planned::Asm(
+                            super::asm_planned::AsmPlanned::Copy
+                                | super::asm_planned::AsmPlanned::Mirror
+                        )
+                    )
+                {
+                    self.components_status_ui(ui);
                 }
                 // Pattern at Placements: each pick of Places with its x (spec 3.7a).
                 if key == "places"
@@ -4061,6 +4124,18 @@ impl CadCraftApp {
     }
 }
 
+/// The status icon and word of Copy / Mirror Components' Status of all (`status` = its
+/// index: new copy, Reuse, Exclude); Exclude has no icon (spec 0.21 P12).
+pub(super) fn component_status(kind: Planned, status: usize) -> (Option<Icon>, &'static str) {
+    let mirror = kind == Planned::Asm(super::asm_planned::AsmPlanned::Mirror);
+    match (status, mirror) {
+        (0, true) => (Some(Icon::AsmMirror), "Mirror"),
+        (0, false) => (Some(Icon::AsmCopy), "Copy"),
+        (1, _) => (Some(Icon::ChangeReuse), "Reuse"),
+        _ => (None, "Exclude"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4186,5 +4261,25 @@ mod tests {
         assert!(!takes(BODIES, &SelItem::Face("Box1:Top".into())));
         assert!(takes(SKETCH, &SelItem::Sketch(0)));
         assert!(!takes(EDGES, &SelItem::Sketch(0)));
+    }
+
+    /// Mirror Components (Inventor 2027.2): the selections and Create Mirror Pattern on
+    /// top, then the Mirror and Reuse groups; each component shows the status it takes.
+    #[test]
+    fn mirror_components_groups_its_options() {
+        use super::super::asm_planned::AsmPlanned;
+        let kind = Planned::Asm(AsmPlanned::Mirror);
+        let d = PartDialog::new(kind);
+        assert_eq!(d.index(0, "Status of all"), 0);
+        assert!(kind.option_off("Create Mirror Pattern", None).is_some());
+        assert_eq!(component_status(kind, 0).1, "Mirror");
+        assert_eq!(
+            component_status(Planned::Asm(AsmPlanned::Copy), 0).1,
+            "Copy"
+        );
+        assert_eq!(component_status(kind, 1).1, "Reuse");
+        assert_eq!(component_status(kind, 2), (None, "Exclude"));
+        let defs = selector_defs(kind);
+        assert_eq!(defs.first().map(|s| s.0), Some("components"));
     }
 }

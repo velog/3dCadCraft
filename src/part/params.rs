@@ -47,6 +47,11 @@ pub struct UserParam {
     /// part builds alone and old builds read a plain value).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<ParamLink>,
+    /// The group the parameter is listed under in the Parameters window (spec 0.21 R2,
+    /// Inventor 2026's user parameter groups); empty = no group. Display only: names stay
+    /// unique across groups and equations never see the group.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub group: String,
 }
 
 /// Reads a linked parameter's source: its value (internal units) and unit.
@@ -1423,6 +1428,40 @@ impl PartDocument {
         Ok(())
     }
 
+    /// Puts user parameter `name` into `group` (empty: out of any group). Refuses a name
+    /// that is no user parameter; the group's name is trimmed.
+    pub fn set_user_group(&mut self, name: &str, group: &str) -> Result<(), PartError> {
+        let u = self
+            .user_params
+            .iter_mut()
+            .find(|u| u.name == name)
+            .ok_or_else(|| PartError::Feature(format!("{name} is no user parameter")))?;
+        u.group = group.trim().to_owned();
+        Ok(())
+    }
+
+    /// Renames a group of user parameters (empty `to`: ungroups them). Returns how many
+    /// parameters moved.
+    pub fn rename_user_group(&mut self, from: &str, to: &str) -> usize {
+        let mut n = 0;
+        for u in self.user_params.iter_mut().filter(|u| u.group == from) {
+            u.group = to.trim().to_owned();
+            n += 1;
+        }
+        n
+    }
+
+    /// The groups of user parameters in the order they first appear.
+    pub fn user_groups(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for u in &self.user_params {
+            if !u.group.is_empty() && !out.contains(&u.group) {
+                out.push(u.group.clone());
+            }
+        }
+        out
+    }
+
     /// Adds a user parameter (Add Numeric) and returns its name.
     pub fn add_user_parameter(&mut self, unit: Unit) -> String {
         let rows = self.parameter_table();
@@ -1442,6 +1481,7 @@ impl PartDocument {
             values: Vec::new(),
             text: String::new(),
             link: None,
+            group: String::new(),
         });
         name
     }
@@ -1481,6 +1521,7 @@ impl PartDocument {
             values: Vec::new(),
             text: String::new(),
             link: Some(link),
+            group: String::new(),
         });
         if let Err(e) = self.set_parameter_expr(&new, &format_value(value, unit)) {
             *self = before;
@@ -2718,5 +2759,28 @@ mod suppress_if_tests {
         assert_eq!(part.check_condition(&format!("{n} < 2")), Ok(true));
         assert!(part.check_condition("12 mm").is_err());
         assert_eq!(part.suppress_if_state(99), None);
+    }
+
+    /// Groups of user parameters (spec 0.21 R2): a parameter moves into a group and out,
+    /// a group is renamed or dissolved, the group survives a save and an ungrouped
+    /// parameter writes no `group` key (old files and old builds see nothing new).
+    #[test]
+    fn user_parameters_keep_their_group() {
+        let mut part = PartDocument::default();
+        let a = part.add_user_parameter(Unit::Mm);
+        let b = part.add_user_parameter(Unit::Mm);
+        part.set_user_group(&a, " Sizes ").unwrap();
+        assert!(part.set_user_group("nope", "Sizes").is_err());
+        assert_eq!(part.user_groups(), vec!["Sizes".to_owned()]);
+        let json = serde_json::to_string(&part.user_params).unwrap();
+        assert_eq!(json.matches("\"group\"").count(), 1);
+        let back: Vec<UserParam> = serde_json::from_str(&json).unwrap();
+        assert_eq!(back[0].group, "Sizes");
+        assert!(back[1].group.is_empty());
+        part.set_user_group(&b, "Sizes").unwrap();
+        assert_eq!(part.rename_user_group("Sizes", "Main"), 2);
+        assert_eq!(part.user_groups(), vec!["Main".to_owned()]);
+        assert_eq!(part.rename_user_group("Main", ""), 2);
+        assert!(part.user_groups().is_empty());
     }
 }

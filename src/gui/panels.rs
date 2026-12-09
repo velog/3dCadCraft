@@ -3126,6 +3126,44 @@ Adaptive: {ADAPTIVE_SKETCH_TIP}"
             }
             let ft = d.def.fillet_type;
             if ft != FilletType::FullRound {
+                // Spec 0.21 P10: the select modes also as a palette beside the panel.
+                {
+                    use super::icons::Icon;
+                    use super::palette::Item;
+                    const MODES: [(EdgeMode, Icon, &str); 4] = [
+                        (
+                            EdgeMode::Edge,
+                            Icon::FilletEdge,
+                            "Edge: click edges one by one",
+                        ),
+                        (
+                            EdgeMode::Loop,
+                            Icon::SelLoop,
+                            "Loop: click a face, its loop nearest the click",
+                        ),
+                        (
+                            EdgeMode::Feature,
+                            Icon::Extrude,
+                            "Feature: click a face, the edges where its feature meets the others",
+                        ),
+                        (
+                            EdgeMode::Solid,
+                            Icon::Box,
+                            "Solid: all edges, all fillets or all rounds",
+                        ),
+                    ];
+                    let items: Vec<Item> = MODES
+                        .iter()
+                        .map(|(m, icon, tip)| Item {
+                            icon: *icon,
+                            tip,
+                            on: d.mode == *m,
+                        })
+                        .collect();
+                    if let Some(k) = super::palette::show(ui, "blend_mode", "Select", &items) {
+                        d.mode = MODES[k].0;
+                    }
+                }
                 plabel(ui, "Select");
                 egui::ComboBox::from_id_salt("blend_mode")
                     .selected_text(match d.mode {
@@ -5940,6 +5978,10 @@ Adaptive: {ADAPTIVE_SKETCH_TIP}"
                     }
                 });
                 ui.checkbox(&mut self.show_labels, "Show constraint labels");
+                ui.checkbox(&mut self.mini_toolbar, "Mini-toolbar")
+                    .on_hover_text(
+                        "OK, Next and Cancel of the open command in a small bar in the view, beside the last click",
+                    );
                 if ui
                     .checkbox(&mut self.thread_texture, "Thread texture")
                     .on_hover_text(
@@ -6981,6 +7023,10 @@ impl CadCraftApp {
             Key(String, bool),
             Precision(String, Option<u8>),
             Values(usize, Vec<String>),
+            /// Spec 0.21 R2: (parameter, group; empty = out of its group).
+            Group(String, String),
+            /// (old group, new name; empty = dissolve it).
+            RenameGroup(String, String),
         }
         use super::valuefield::ParamDrag;
         let mut edits: Vec<Edit> = Vec::new();
@@ -7048,7 +7094,38 @@ impl CadCraftApp {
             .iter()
             .map(|u| u.link.as_ref().map(|l| self.param_link_source(l)))
             .collect();
-        let rows: Vec<_> = rows.iter().filter(|r| shown(r)).cloned().collect();
+        let mut rows: Vec<_> = rows.iter().filter(|r| shown(r)).cloned().collect();
+        // Spec 0.21 R2: user parameters listed by group (ungrouped first, then the groups
+        // in the order they first appear), each group under a header that folds.
+        let user_group: Vec<String> = self
+            .part()
+            .user_params
+            .iter()
+            .map(|u| u.group.clone())
+            .collect();
+        let groups = self.part().user_groups();
+        let group_of = |r: &crate::part::params::ParamRow| match r.owner {
+            ParamOwner::User(i) => user_group.get(i).cloned().unwrap_or_default(),
+            _ => String::new(),
+        };
+        let group_rank = |g: &str| groups.iter().position(|x| x == g).map_or(0, |k| k + 1);
+        {
+            let at: Vec<usize> = (0..rows.len())
+                .filter(|&k| matches!(rows[k].owner, ParamOwner::User(_)))
+                .collect();
+            let mut users: Vec<_> = at.iter().map(|&k| rows[k].clone()).collect();
+            users.sort_by_key(|r| group_rank(&group_of(r)));
+            for (k, r) in at.into_iter().zip(users) {
+                rows[k] = r;
+            }
+        }
+        let folded_id = egui::Id::new("param_groups_folded");
+        let mut folded: std::collections::BTreeSet<String> =
+            ctx.data(|d| d.get_temp(folded_id)).unwrap_or_default();
+        // The group-name prompt under the table: (parameter or "" + old group, text).
+        // A text field inside a context menu lost its clicks, so names are typed here.
+        let prompt_id = egui::Id::new("param_group_prompt");
+        let mut prompt: Option<(String, String, String)> = ctx.data(|d| d.get_temp(prompt_id));
         let mut cols = self.param_cols;
         let mut font = self.param_font;
         let mut search_text = self.param_search.clone();
@@ -7206,7 +7283,9 @@ impl CadCraftApp {
                         .filter(|p| p.0 != target)
                         .map(|p| p.0.clone())
                 };
-                let table_h = (ui.available_height() - 64.0).max(80.0);
+                // The group prompt's row is below the table too: leave room for it, or the window grows every frame.
+                let below = 64.0 + if prompt.is_some() { ui.spacing().interact_size.y + ui.spacing().item_spacing.y } else { 0.0 };
+                let table_h = (ui.available_height() - below).max(80.0);
                 egui::ScrollArea::both()
                     .id_salt("params_scroll")
                     .auto_shrink([false, false])
@@ -7255,6 +7334,7 @@ impl CadCraftApp {
                             }
                             ui.end_row();
                             let mut section = "";
+                            let mut group: Option<String> = None;
                             for r in &rows {
                                 let this = if matches!(r.owner, ParamOwner::User(_)) {
                                     "User Parameters"
@@ -7265,8 +7345,47 @@ impl CadCraftApp {
                                 };
                                 if this != section {
                                     section = this;
+                                    group = None;
                                     ui.label(RichText::new(this).strong().color(super::theme::tokens().link));
                                     ui.end_row();
+                                }
+                                // A group's header: a click folds it, its menu renames
+                                // or dissolves it.
+                                let g = group_of(r);
+                                if matches!(r.owner, ParamOwner::User(_)) && group.as_deref() != Some(g.as_str()) {
+                                    group = Some(g.clone());
+                                    if !g.is_empty() {
+                                        let n = rows.iter().filter(|q| matches!(q.owner, ParamOwner::User(_)) && group_of(q) == g).count();
+                                        let shut = folded.contains(&g);
+                                        let head = ui
+                                            .horizontal(|ui| {
+                                                super::theme::glyph(ui, if shut { super::theme::Glyph::Right } else { super::theme::Glyph::Down });
+                                                ui.add(egui::Label::new(RichText::new(format!("{g} ({n})")).strong()).sense(egui::Sense::click()))
+                                            })
+                                            .inner
+                                            .on_hover_text("A group of user parameters: click to fold, right-click to rename or dissolve it");
+                                        if head.clicked() {
+                                            if shut {
+                                                folded.remove(&g);
+                                            } else {
+                                                folded.insert(g.clone());
+                                            }
+                                        }
+                                        head.context_menu(|ui| {
+                                            if ui.button("Rename Group...").clicked() {
+                                                prompt = Some((String::new(), g.clone(), g.clone()));
+                                                ui.close();
+                                            }
+                                            if ui.button("Dissolve Group").clicked() {
+                                                edits.push(Edit::RenameGroup(g.clone(), String::new()));
+                                                ui.close();
+                                            }
+                                        });
+                                        ui.end_row();
+                                    }
+                                }
+                                if matches!(r.owner, ParamOwner::User(_)) && !g.is_empty() && folded.contains(&g) {
+                                    continue;
                                 }
                                 let (renamed, name_resp) = ui
                                     .horizontal(|ui| {
@@ -7331,6 +7450,26 @@ impl CadCraftApp {
                                             }
                                         }
                                     });
+                                    if matches!(r.owner, ParamOwner::User(_)) {
+                                        // Spec 0.21 R2: groups of user parameters.
+                                        let g = group_of(r);
+                                        ui.menu_button("Move to Group", |ui| {
+                                            for name in groups.iter().filter(|x| **x != g) {
+                                                if ui.button(name).clicked() {
+                                                    edits.push(Edit::Group(r.name.clone(), name.clone()));
+                                                    ui.close();
+                                                }
+                                            }
+                                            if ui.button("New Group...").clicked() {
+                                                prompt = Some((r.name.clone(), String::new(), String::new()));
+                                                ui.close();
+                                            }
+                                        });
+                                        if !g.is_empty() && ui.button("Remove from Group").clicked() {
+                                            edits.push(Edit::Group(r.name.clone(), String::new()));
+                                            ui.close();
+                                        }
+                                    }
                                     if let ParamOwner::User(i) = r.owner {
                                         let list = user_values.get(i).cloned().unwrap_or_default();
                                         if ui.button("Edit Multi-Value List...").clicked() {
@@ -7490,6 +7629,43 @@ impl CadCraftApp {
                         });
                 });
                 ui.separator();
+                // Spec 0.21 R2: the name of a new group, or a group's new name.
+                let mut prompt_done = false;
+                if let Some((param, old, text)) = prompt.as_mut() {
+                    ui.horizontal(|ui| {
+                        ui.label(if param.is_empty() {
+                            format!("Rename group {old} to")
+                        } else {
+                            format!("New group for {param}")
+                        });
+                        let te = ui.add(egui::TextEdit::singleline(text).desired_width(160.0).hint_text("group name"));
+                        let fid = egui::Id::new("param_group_prompt_focus");
+                        if !ui.data(|d| d.get_temp::<bool>(fid).unwrap_or(false)) {
+                            // The old name selected: typing replaces it.
+                            super::valuefield::focus_all(ui.ctx(), &te, text);
+                            ui.data_mut(|d| d.insert_temp(fid, true));
+                        }
+                        let enter = te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        let ok = ui.add_enabled(!text.trim().is_empty(), egui::Button::new("OK")).clicked();
+                        if (enter || ok) && !text.trim().is_empty() {
+                            edits.push(if param.is_empty() {
+                                Edit::RenameGroup(old.clone(), text.clone())
+                            } else {
+                                Edit::Group(param.clone(), text.clone())
+                            });
+                            prompt_done = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            prompt_done = true;
+                        }
+                        if prompt_done {
+                            ui.data_mut(|d| d.remove::<bool>(fid));
+                        }
+                    });
+                }
+                if prompt_done {
+                    prompt = None;
+                }
                 ui.horizontal(|ui| {
                     if ui.button("Add Numeric").clicked() {
                         edits.push(Edit::Add);
@@ -7563,6 +7739,15 @@ impl CadCraftApp {
             }
         }
         self.param_values_edit = values_edit;
+        ctx.data_mut(|d| {
+            d.insert_temp(folded_id, folded);
+            match prompt {
+                Some(p) => {
+                    d.insert_temp(prompt_id, p);
+                }
+                None => d.remove::<(String, String, String)>(prompt_id),
+            }
+        });
         self.param_cols = cols;
         self.param_font = font;
         self.param_search = search_text;
@@ -7680,6 +7865,11 @@ impl CadCraftApp {
                     Ok(())
                 }
                 Edit::Values(i, list) => part.set_user_values(i, list),
+                Edit::Group(n, g) => part.set_user_group(&n, &g),
+                Edit::RenameGroup(a, b) => {
+                    part.rename_user_group(&a, &b);
+                    Ok(())
+                }
                 Edit::Purge => {
                     part.purge_unused_parameters();
                     Ok(())

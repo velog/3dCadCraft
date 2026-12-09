@@ -1533,7 +1533,7 @@ impl CadCraftApp {
     ) -> bool {
         use crate::command::depth;
         let now = ctx.input(|i| i.time);
-        let popup = egui::Popup::is_any_open(ctx);
+        let popup = egui::Popup::is_any_open(ctx) || super::window_under_pointer(ctx);
         if popup || joint || self.view_moving {
             self.cons.other = None;
             return false;

@@ -149,6 +149,9 @@ By default they are **as in Inventor**. Your own keys: **Tools → Customize →
 | **RTA** | View › Rotate at Angle in a part or an assembly (also the view's right-click menu): Horizontal / Vertical / Normal screen axis, increment, − / + (spec 0.21 V3) | ✅ |
 | **Alt** (held, dragging a drawing view) | moves only that view: its aligned children stay, its own alignment is left; a drag without Alt aligns it again (spec 0.21 W1) | ✅ |
 | right button (drawing commands) | Projected / Section / Detail / Auxiliary View, General Dimension, Centerline, Hole and Thread Note, Leader Text, Balloon: **Next**, **Back**, then Done (or Restart) and Cancel; the right click no longer ends them at once (rule 21, spec 0.21 A12) | ✅ |
+| Mini-toolbar | while a command is open: OK, Next, Cancel in a small bar beside the last click in the view (else bottom middle); drag its grip, double-click puts it back; Application Options › Display › Mini-toolbar turns it off (spec 0.21 V7) | 🟡 |
+| Tool palette | Fillet's Edge / Loop / Feature / Solid and Measure's Measure / Loop and filter (Any / Faces / Edges / Points) in a palette beside the panel; drag its grip into the view, double-click docks it (spec 0.21 P10, M2) | ✅ |
+| Parameters › name menu | *Move to Group* (a group or New Group...), *Remove from Group*; a group row folds, its menu has Rename Group... / Dissolve Group (spec 0.21 R2) | ✅ |
 | Tab menu | a document tab's right-click menu: Close, Close Other, Close Tabs to the Right, Close All (each changed file asks to be saved; Cancel stops), Open File Location, Copy Full Path (spec 0.21 D1) | ✅ |
 | Ribbon button menu | *Add to Quick Access Toolbar* / *Remove from Quick Access Toolbar*: the user's commands follow Rebuild All on the toolbar, kept in `settings.json` (spec 0.21 V6) | ✅ |
 | **Ctrl+O / Ctrl+N** | Open / New (empty part; both ask about unsaved changes) | ✅ |

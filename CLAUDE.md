@@ -601,8 +601,9 @@ screenshot and measure first (crop + `-scale 300%` to locate small dots).
   `theme::scene_rgb`; changing a scheme needs `scene_dirty`. A see-through colour must be valid premultiplied (r, g, b <= a).
 - **Pictures of the view are gamma data** (`theme::read_picture`, `ViewportRenderer::set_picture`): the shader returns them without `to_gamma`, and samples with `textureSampleLevel` (a plain sample is not allowed after a `discard` branch's non-uniform flow). Hover on the view through `theme::hover_edge()` (nothing with Prehighlight off), a pick that stays lit through `canvas().hover_edge`.
 - **A command panel's OK row goes through `theme::panel_footer`**: it stays on the bottom edge while the panel scrolls.
-- **`gui_win.py launch --beside` can leave the window's bottom under the taskbar** (outer y 182 on a 1032 px work area): clicks on
-  OK / Cancel went to the taskbar while `shot` (PrintWindow) still showed the buttons. Check `info` and `place X Y` first.
+- **`gui_win.py launch --beside` could leave the window's bottom under the taskbar** (outer y 182 on a 1032 px work area): clicks on
+  OK / Cancel went to the taskbar while `shot` (PrintWindow) still showed the buttons. `launch` and `place` now move the window
+  into the monitor's work area (`keep_in_work_area`; a window larger than it gets a warning on stderr).
 - **`gui_win.py`'s input is global, even with an explicit HWND**: it focuses the window, then sends keys and clicks to
   whatever is in front. Another session's window that came forward in between gets them (a scripted `r` opened Revolve there).
 - **Drag start:** egui reports a drag only after a few pixels of travel — pick the
@@ -1651,6 +1652,13 @@ screenshot and measure first (crop + `-scale 300%` to locate small dots).
   egui temp data (`label_width`) and `UiSettings::props_label_width`. New property grids use
   `min_col_width(label_width(ctx))` and `plabel`.
 
+- **A floating window over the view is not the view for Select Other** (`gui::window_under_pointer`): the strip (an
+  `Order::Foreground` area) is the topmost layer at the cursor, so `layer_id_at` alone kept it open over Application
+  Options; any visible `Order::Middle` area under the pointer closes it and stops it opening (parts, Constrain, 3D sketch).
+- **Command palettes and the mini-toolbar** (spec 0.21 P10 / V7): `gui/palette.rs` draws a command's selection helpers as
+  a column docked beside its panel (drag the grip into the view, double-click to dock; Fillet's select modes),
+  `gui/mini_bar.rs` OK / Next / Cancel of the open command beside its last click in the view — its buttons are the
+  panel's keys (`inject_keys`), so a new panel needs nothing for it; Application Options › Display › Mini-toolbar.
 - **A moving view picks nothing** (`gui/mod.rs::view_moving`, Inventor's behaviour): during a navigation drag, a View Cube
   drag / turn and 0.2 s after a wheel step the viewport's `pointer` is `None` for every hover and pick (the wheel's zoom and
   the cube keep `nav_pointer`). A new navigation gesture sets `nav_dragging`; a new hover reads `pointer`, never
