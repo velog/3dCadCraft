@@ -426,6 +426,8 @@ pub enum Icon {
     ReplaceFace,
     /// Repair Bodies (a wrench on a block).
     RepairBodies,
+    /// Find Errors (a magnifier over a block with an error mark, spec 7.7d).
+    FindErrors,
     /// Fit Mesh Face (a plane fitted to a mesh).
     FitMeshFace,
     /// Grill (vent slots in a frame).
@@ -3187,6 +3189,13 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, k: &Palette) {
             p.block([1.5, 8.0, 7.0, 5.5, 3.0], ink, tint(ink, 40));
             p.line(&[(9.0, 13.0), (13.0, 6.0)], acc);
             p.circle(13.8, 4.0, 1.8, acc);
+        }
+        FindErrors => {
+            p.block([1.5, 8.0, 7.0, 5.5, 3.0], ink, tint(ink, 40));
+            p.circle(11.0, 5.5, 3.2, acc);
+            p.line(&[(13.3, 7.8), (15.3, 9.8)], acc);
+            p.line(&[(11.0, 4.0), (11.0, 5.8)], warn);
+            p.disc(11.0, 7.1, 0.5, warn);
         }
         FitMeshFace => {
             p.line(&[(2.0, 12.0), (6.0, 6.0), (10.0, 11.0), (14.0, 5.0)], ink);
