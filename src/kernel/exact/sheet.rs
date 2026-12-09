@@ -285,9 +285,28 @@ pub fn closest_on_triangle(p: &Point3, a: &Point3, b: &Point3, c: &Point3) -> Po
 fn ahead_of(body: &sk::Body, side: &SheetSide) -> Result<bool, String> {
     let tol = (body.size() * 1e-2).max(1e-3);
     let edges = guarded("edges", || body.edges(tol))?;
+    // Every edge of a part can lie on the sheet (the core a revolved cylinder cuts out of a
+    // box: its rims are on the cylinder, their sign is noise), so each face's largest
+    // triangle's centre is asked too.
+    let mesh = guarded("tessellate", || body.tessellate(tol))?;
+    let mut largest: Vec<Option<(Real, Point3)>> = vec![None; body.face_count()];
+    for (t, &f) in mesh.triangles.iter().zip(&mesh.tri_face) {
+        let Some([a, b, c]) = mesh.tri(t) else {
+            continue;
+        };
+        let (a, b, c) = (p3(a), p3(b), p3(c));
+        let area = (b - a).cross(&(c - a)).norm();
+        if let Some(slot) = largest.get_mut(f as usize)
+            && slot.is_none_or(|(x, _)| area > x)
+        {
+            *slot = Some((area, Point3::from((a.coords + b.coords + c.coords) / 3.0)));
+        }
+    }
     Ok(edges
         .iter()
-        .map(|e| side.signed(&p3(e.mid)))
+        .map(|e| p3(e.mid))
+        .chain(largest.into_iter().flatten().map(|(_, p)| p))
+        .map(|p| side.signed(&p))
         .max_by(|x, y| x.abs().total_cmp(&y.abs()))
         .is_some_and(|d| d > 0.0))
 }
