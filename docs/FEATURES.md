@@ -634,7 +634,7 @@ Lines, splines and helices directly in space, plus intersection of surfaces and 
 
 ## 2.4 Fillet — 🟡 · XL
 
-**Specification:** [spec/2.4-fillet.md](spec/2.4-fillet.md). Done: constant radius on straight edges between planar faces (convex and concave) and on circular edges of cylinders, several edges in one feature, preview, OK/Apply, editing the radius with an expression; **several sets with different radii**, **Variable** (start/end/intermediate points, Smooth), **Chord** (constant width), **Full Round** (by a middle face between parallel sides); selection **Edge / Loop / Feature / Solid** (All Edges / All Fillets / All Rounds).
+**Specification:** [spec/2.4-fillet.md](spec/2.4-fillet.md). Done: constant radius on straight edges between planar faces (convex and concave) and on circular edges of cylinders, several edges in one feature, preview, OK/Apply, editing the radius with an expression; **several sets with different radii**, **Variable** (start/end/intermediate points, Smooth), **Chord** (constant width), **Full Round** (by a middle face between parallel sides); selection **Edge / Loop / Feature / Solid** (All Edges / All Fillets / All Rounds); **Corner Setback** (Vertices, a distance per corner as a parameter, Minimal; in any constant set), Continuity Smooth (G2).
 
 **What it does.** Rounds edges with a radius. It is the most used operation after Extrude and **technically the hardest**.
 

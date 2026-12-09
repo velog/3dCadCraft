@@ -6811,9 +6811,27 @@ impl CadCraftApp {
         // --- model selection: faces light up under the cursor, a click
         // selects one (and its feature) and shows the suggestions ---
         // --- Fillet / Chamfer command: picks edges ---
-        let faces_mode = self.blend_draft.as_ref().is_some_and(|d| d.picks_faces());
+        let corners_mode = self.blend_draft.as_ref().is_some_and(|d| d.corners);
+        let faces_mode =
+            !corners_mode && self.blend_draft.as_ref().is_some_and(|d| d.picks_faces());
+        // The Setback tab's Vertex selector: model vertices.
+        let corner_hover = match (corners_mode, pointer, on_cube) {
+            (true, Some(p), None) => match self.vertex_under(p, rect) {
+                Some(crate::part::PointRef::Vertex(name)) => Some(name),
+                _ => None,
+            },
+            _ => None,
+        };
+        if response.clicked_by(PointerButton::Primary)
+            && let Some(name) = corner_hover.as_deref()
+        {
+            let body = self.part().body.clone();
+            if let Some(d) = self.blend_draft.as_mut() {
+                d.pick_corner(&body, name);
+            }
+        }
         let blend_hover = match (&self.blend_draft, pointer, on_cube) {
-            (Some(_), Some(p), None) if !faces_mode => self.edge_under(p, rect),
+            (Some(_), Some(p), None) if !faces_mode && !corners_mode => self.edge_under(p, rect),
             _ => None,
         };
         // Loop / Feature / Full Round pick faces.
@@ -6853,6 +6871,7 @@ impl CadCraftApp {
         // point) ---
         let face_cmd = self.shell_draft.is_some()
             || self.thicken_draft.is_some()
+            || self.delete_draft.is_some()
             || self.hole_draft.is_some()
             || self.thread_draft.is_some()
             || self.draft_draft.as_ref().is_some_and(|d| d.picks_faces());
@@ -8314,6 +8333,7 @@ impl CadCraftApp {
             blend_hover,
             blend_face_hover.as_ref().map(|(n, _)| n.as_str()),
         );
+        self.draw_blend_corners(&painter, rect, corner_hover.as_deref());
         if picking {
             let hovered_origin = match &plane_hover {
                 Some(PlaneRef::Origin(p)) => Some(*p),
@@ -8424,6 +8444,19 @@ impl CadCraftApp {
             } else if let Some(d) = &self.hole_draft {
                 let body = &self.part().body;
                 Some(d.face.iter().filter_map(|n| body.find_face(n)).collect())
+            } else if let Some(d) = &self.delete_draft {
+                // Delete Face: the picked faces tinted in the selector's colour,
+                // the one under the cursor lit (rule 23), never the result's edges.
+                let body = &self.part().body;
+                Some(
+                    d.def
+                        .faces
+                        .iter()
+                        .filter_map(|r| {
+                            crate::part::shell::face_near(body, &r.face, Point3::from(r.hint))
+                        })
+                        .collect(),
+                )
             } else if let Some(d) = &self.thicken_draft {
                 // Thicken: its faces stay lit, the one under the cursor too.
                 let body = &self.part().body;
@@ -8577,8 +8610,6 @@ impl CadCraftApp {
                 Some(self.draft_preview())
             } else if self.thicken_draft.is_some() {
                 Some(self.thicken_preview())
-            } else if self.delete_draft.is_some() {
-                Some(self.delete_face_preview())
             } else if self.move_draft.is_some() {
                 Some(self.move_bodies_preview())
             } else if body_cmd {

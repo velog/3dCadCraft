@@ -1570,6 +1570,55 @@ pub fn fillet_g2(
     Ok(blend_result(s, body, prefix, "Round"))
 }
 
+/// Constant-radius fillet of the edges nearest `points` whose corners at
+/// `setbacks` (a point at each corner's vertex and its distance) are set
+/// back: the rounds run whole up to sections that far along each edge and a
+/// patch fills the corner (Inventor's Corner Setback). `smooth`: the
+/// sections are curvature-continuous (G2) and so are the corner patches.
+pub fn fillet_setback(
+    s: &ExactSolid,
+    points: &[Point3],
+    radius: Real,
+    setbacks: &[(Point3, Real)],
+    smooth: bool,
+    prefix: &str,
+) -> Result<ExactSolid, String> {
+    let pts: Vec<sg::Vec3> = points.iter().map(v3).collect();
+    let sb: Vec<(sg::Vec3, f64)> = setbacks.iter().map(|(p, d)| (v3(p), *d)).collect();
+    let body = guarded("fillet", || {
+        if smooth {
+            sk::fillet_g2_with_g2_corners(&s.body, &pts, radius, &sb)
+        } else {
+            sk::fillet_setback(&s.body, &pts, radius, &sb)
+        }
+    })?;
+    Ok(blend_result(s, body, prefix, "Round"))
+}
+
+/// The least setback the corner at the vertex nearest `at` takes with
+/// rounds of `radius` on all its edges (where their contact lines meet), or
+/// `None` where the kernel names none (not a corner of three edges).
+pub fn fillet_least_setback(
+    s: &ExactSolid,
+    at: Point3,
+    radius: Real,
+) -> Result<Option<Real>, String> {
+    guarded("fillet setback", || {
+        sk::fillet_least_setback(&s.body, v3(&at), radius)
+    })
+}
+
+/// The smallest setback a refusal of [`fillet_setback`] names ("the
+/// smallest setback that builds is 3.2 mm"), if it names one.
+pub fn setback_named_in(error: &str) -> Option<Real> {
+    let rest = &error[error.find(sk::SETBACK_AT_LEAST)? + sk::SETBACK_AT_LEAST.len()..];
+    let num: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    num.parse().ok()
+}
+
 /// Variable-radius fillet of the straight edge nearest `at`: (position,
 /// radius) points from its end nearest `start`, straight or `smooth`
 /// between them.

@@ -203,8 +203,8 @@ command or an environment of its own.
 | Feature | What upstream added | Our gap | Size | State |
 |---|---|---|---|---|
 | Delete Face › Heal (spec 2.14) | `delete_faces` heals across curved neighbours: a turned part's ring groove, sphere and plane extensions, chains of rounds, a flat face between curved ones extended by solidcore; `delete_faces_grown` adds faces the pick leaves enclosed (a blind hole's floor with its wall) | we documented "planar neighbours only" | S | done (`delete_faces_grown`, `tests/delete_face_curved.rs`) |
-| Fillet › Continuity Smooth (G2) (spec 2.4) | `fillet_g2` (older, unused by us), corner variants `fillet_g2_corners` / `_with_g2_corners` | Continuity ⬜ | M | done for Tangent / Smooth, one choice per feature; Inverted ⬜ |
-| Fillet › Corner Setback (spec 2.4) | `fillet_setback` (a setback per vertex), `fillet_least_setback` (Minimal), setback refusals that name where the contact lines meet | Setback ⬜ | M | to do: a vertex selector and a setback table in the panel |
+| Fillet › Continuity Smooth (G2) (spec 2.4) | `fillet_g2` (older, unused by us), corner variants `fillet_g2_corners` / `_with_g2_corners` | Continuity ⬜ | M | done for Tangent / Smooth, one choice per feature; Inverted ⬜: no inverted blend in the kernel (`fillet_g2_corners` is a G2 corner patch, used with Setback) |
+| Fillet › Corner Setback (spec 2.4) | `fillet_setback` (a setback per vertex), `fillet_least_setback` (Minimal), setback refusals that name where the contact lines meet | Setback ⬜ | M | done: the panel's Setback row (Vertices, distance, Minimal), `BlendFeature::setbacks`, `fillet_setback` / `fillet_g2_with_g2_corners` / `fillet_least_setback` (`tests/fillet_setback.rs`) |
 | Fillet two distances (conic) | `fillet_two_distances` (a tangent conic with a setback on each face, Flip) | Creo / SolidWorks option, not Inventor's | M | not planned (spec 2.4 lists Conic under other systems) |
 | Chamfer › vertex chamfer (spec 2.5) | `chamfer_vertices` (three distances along a corner's straight edges) | SolidWorks option ⬜ | M | to do, low priority |
 | Chamfer of a hole's rim after a modelled thread | the entry chamfer trims the thread (#12993) | our threads are cut last (`finish_threads`), the chamfer before them | M | to check |
@@ -222,7 +222,7 @@ command or an environment of its own.
 
 | Test | Result on update 5 |
 |---|---|
-| `fillet_tangent_rim::blends_reaching_the_floors_cusp_match_inventor` | refused before the kernel: "the fillet is larger than the faces beside its edges allow" (our vendored `fillet_fits` check; upstream removed such adapter checks, #28317) — try without it |
+| `fillet_tangent_rim::blends_reaching_the_floors_cusp_match_inventor` | refused: "the fillet is larger than the faces beside its edges allow"; tried without our vendored `fillet_fits` check (2026-12-08): SMLib itself refuses the same way (`NoRoom`), so the check stays |
 | `fillet_tangent_rim::a_fillet_of_the_rounds_floor_arc_rolls_on…` | builds, volume 108123.35 against Inventor's 108131.98 (which faces roll on) |
 | `freecad_cases` r64 | a 5 mm chamfer on 4 mm walls is still accepted |
 | `surface_tools` sculpt dome | "the surfaces do not close a volume" |

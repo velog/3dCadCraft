@@ -38,7 +38,12 @@ pub(super) struct BlendDraft {
     /// The edge under the cursor and what a click on it would take (its
     /// tangent chain with Automatic Edge Chain), lit before the click.
     pub hover: Option<(EdgeId, bool, Vec<EdgeRef>)>,
+    /// The Setback tab's Vertex selector is active: clicks pick corners.
+    pub corners: bool,
 }
+
+/// The status-bar prompt while the Setback row's Vertices toggle is on.
+pub(super) const CORNER_PROMPT: &str = "Fillet: click corners where three or more rounded edges meet (a second click removes one); turn Vertices off to pick edges again";
 
 impl BlendDraft {
     pub(super) fn fillet() -> Self {
@@ -49,6 +54,7 @@ impl BlendDraft {
             set: 0,
             mode: EdgeMode::Edge,
             hover: None,
+            corners: false,
         }
     }
 
@@ -60,6 +66,7 @@ impl BlendDraft {
             set: 0,
             mode: EdgeMode::Edge,
             hover: None,
+            corners: false,
         }
     }
 
@@ -72,6 +79,7 @@ impl BlendDraft {
             set: 0,
             mode: EdgeMode::Edge,
             hover: None,
+            corners: false,
         }
     }
 
@@ -81,6 +89,44 @@ impl BlendDraft {
             Some(k) => &mut self.def.sets[k].edges,
             None => &mut self.def.edges,
         }
+    }
+
+    /// Setback tab: model vertex `name` becomes a set-back corner (with
+    /// the default setback, 1.5 × the radius), or with a second pick stops
+    /// being one.
+    pub(super) fn pick_corner(&mut self, body: &crate::kernel::BRep, name: &str) {
+        let Some(v) = body.find_vertex(name) else {
+            return;
+        };
+        let Some(p) = body.vertex(v).map(|x| x.point) else {
+            return;
+        };
+        let tol = 1e-6 * (1.0 + p.coords.amax());
+        if let Some(k) = self
+            .def
+            .setbacks
+            .iter()
+            .position(|c| (Point3::from(c.at) - p).norm() <= tol)
+        {
+            self.def.remove_setback(k);
+            return;
+        }
+        let Some(mut c) = crate::part::CornerSetback::of_vertex(body, v, 1.0) else {
+            return;
+        };
+        // The default is 1.5 × the radius of the set whose edges meet at the
+        // corner (an edge between two of its faces), else the first set's.
+        let first = match self.def.kind {
+            crate::part::BlendKind::Fillet { radius } => radius,
+            _ => 1.0,
+        };
+        let at_corner = |e: &crate::part::EdgeRef| e.faces.iter().all(|f| c.faces.contains(f));
+        let radius = std::iter::once((self.def.edges.as_slice(), first))
+            .chain(self.def.sets.iter().map(|s| (s.edges.as_slice(), s.radius)))
+            .find(|(edges, _)| edges.iter().any(at_corner))
+            .map_or(first, |(_, r)| r);
+        c.distance = 1.5 * radius;
+        self.def.setbacks.push(c);
     }
 
     /// Whether faces (not edges) are picked: Loop, Feature, Full Round.
@@ -493,6 +539,45 @@ impl CadCraftApp {
                     .collect();
                 painter.add(Shape::line(pts, stroke));
             }
+        }
+    }
+
+    /// The Setback tab's corners: each picked vertex marked in the
+    /// selector's colour with its number, the vertex under the cursor lit
+    /// (rule 23).
+    pub(super) fn draw_blend_corners(
+        &self,
+        painter: &egui::Painter,
+        rect: Rect,
+        hover: Option<&str>,
+    ) {
+        let Some(d) = &self.blend_draft else { return };
+        let sel = crate::gui::theme::canvas().selected_edge;
+        for (k, c) in d.def.setbacks.iter().enumerate() {
+            if let Some(s) = self.camera.project(&Point3::from(c.at), rect) {
+                painter.circle_filled(s, 5.0, sel);
+                painter.circle_stroke(s, 7.0, Stroke::new(1.5, sel));
+                // The corner's number on a label beside the dot, as in the
+                // panel's Corner rows.
+                let scheme = crate::gui::theme::canvas();
+                let galley = painter.layout_no_wrap(
+                    format!("{}", k + 1),
+                    egui::FontId::proportional(13.0),
+                    scheme.label_text,
+                );
+                let at = s + egui::vec2(10.0, -10.0 - galley.size().y);
+                let r = egui::Rect::from_min_size(at, galley.size()).expand2(egui::vec2(4.0, 2.0));
+                painter.rect_filled(r, 3.0, scheme.label_fill);
+                painter.rect_stroke(r, 3.0, Stroke::new(1.0, sel), egui::StrokeKind::Inside);
+                painter.galley(at, galley, scheme.label_text);
+            }
+        }
+        if let Some(p) = hover
+            .and_then(|n| self.part().body.find_vertex(n))
+            .and_then(|v| self.part().body.vertex(v).map(|x| x.point))
+            && let Some(s) = self.camera.project(&p, rect)
+        {
+            painter.circle_filled(s, 5.0, crate::gui::theme::hover_edge());
         }
     }
 

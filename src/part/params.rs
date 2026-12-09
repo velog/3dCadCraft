@@ -356,6 +356,7 @@ fn feature_fields(f: &Feature) -> Vec<(&'static str, Unit)> {
                 super::FilletType::FullRound | super::FilletType::Variable => Vec::new(),
                 _ => std::iter::once("radius")
                     .chain(SET_RADII.iter().copied().take(b.sets.len()))
+                    .chain(setback_fields(b))
                     .map(|n| (n, Unit::Mm))
                     .collect(),
             },
@@ -438,6 +439,70 @@ fn set_index(field: &str) -> Option<usize> {
     SET_RADII.iter().position(|&n| n == field)
 }
 
+/// Parameter fields of a Constant fillet's corner setbacks (corner k →
+/// `setback<k+1>`); corners past the last name keep plain values.
+pub const SETBACKS: [&str; 16] = [
+    "setback1",
+    "setback2",
+    "setback3",
+    "setback4",
+    "setback5",
+    "setback6",
+    "setback7",
+    "setback8",
+    "setback9",
+    "setback10",
+    "setback11",
+    "setback12",
+    "setback13",
+    "setback14",
+    "setback15",
+    "setback16",
+];
+
+/// The corner a `setback<k>` field belongs to.
+fn setback_index(field: &str) -> Option<usize> {
+    SETBACKS.iter().position(|&n| n == field)
+}
+
+impl super::BlendFeature {
+    /// Removes corner setback `k`; the parameters (names, equations) of the
+    /// corners after it move down with them.
+    pub fn remove_setback(&mut self, k: usize) {
+        if k >= self.setbacks.len() {
+            return;
+        }
+        self.setbacks.remove(k);
+        if let Some(n) = SETBACKS.get(k) {
+            self.params.0.remove(*n);
+        }
+        for j in k + 1..SETBACKS.len() {
+            if let Some(p) = self.params.0.remove(SETBACKS[j]) {
+                self.params.0.insert(SETBACKS[j - 1].to_owned(), p);
+            }
+        }
+    }
+
+    /// Removes every corner setback and their parameters.
+    pub fn clear_setbacks(&mut self) {
+        self.setbacks.clear();
+        for n in SETBACKS {
+            self.params.0.remove(n);
+        }
+    }
+}
+
+/// The setback fields of a fillet: one per corner with a distance (a
+/// Minimal corner's distance is found by the kernel, so it is none).
+fn setback_fields(b: &super::BlendFeature) -> impl Iterator<Item = &'static str> + '_ {
+    let constant = b.fillet_type == super::FilletType::Constant;
+    SETBACKS
+        .iter()
+        .zip(&b.setbacks)
+        .filter(move |(_, c)| constant && !c.minimal)
+        .map(|(n, _)| *n)
+}
+
 /// Names of a feature's numeric fields that are parameters.
 pub fn feature_field_names(f: &Feature) -> Vec<&'static str> {
     feature_fields(f).into_iter().map(|(n, _)| n).collect()
@@ -469,6 +534,9 @@ pub fn feature_value(f: &Feature, field: &str) -> Option<Real> {
             (super::BlendKind::Fillet { .. }, f) if set_index(f).is_some() => {
                 set_index(f).and_then(|k| b.sets.get(k)).map(|s| s.radius)
             }
+            (super::BlendKind::Fillet { .. }, f) if setback_index(f).is_some() => setback_index(f)
+                .and_then(|k| b.setbacks.get(k))
+                .map(|c| c.distance),
             (super::BlendKind::Chamfer { distance, .. }, "distance") => Some(*distance),
             (super::BlendKind::Chamfer { distance2, .. }, "distance2") => Some(*distance2),
             (super::BlendKind::Chamfer { angle, .. }, "angle") => Some(*angle),
@@ -566,6 +634,11 @@ fn set_feature_value(f: &mut Feature, field: &str, v: Real) {
             (super::BlendKind::Fillet { .. }, f) if set_index(f).is_some() => {
                 if let Some(s) = set_index(f).and_then(|k| b.sets.get_mut(k)) {
                     s.radius = v;
+                }
+            }
+            (super::BlendKind::Fillet { .. }, f) if setback_index(f).is_some() => {
+                if let Some(c) = setback_index(f).and_then(|k| b.setbacks.get_mut(k)) {
+                    c.distance = v;
                 }
             }
             (super::BlendKind::Chamfer { distance, .. }, "distance") => *distance = v,

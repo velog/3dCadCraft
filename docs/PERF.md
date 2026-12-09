@@ -323,6 +323,16 @@ numbers run `cargo test --no-default-features --test perf -- --test-threads=1 --
 
 ## Open
 
+- G2 fillet of a cylinder's rim (2026-12-08, kernel update 5; rule 20): a Ø20 × 50 shaft's top rim, r 2, Smooth (G2)
+  — the owner's case took 9.7 s in the debug app. Measured in the test profile (dependencies at opt-level 3, so the
+  kernel runs optimised; the machine busy with another build for the first minutes): the circular (G1) round 64 ms
+  on a revolved shaft, 104 ms on one healed by Delete Face (ring groove); the G2 round 60 s and 72 s for the whole
+  `add_blend`, of which the kernel's `fillet_g2` call alone (SMLib's G2 blend + its closed-solid check) was 26 s and
+  38 s and our `blend_result` 0.1 ms. The rest (~34 s) lies after the step, most likely the display mesh / B-rep
+  conversion of the G2 face (not yet confirmed: the probe build was stopped by the night run's lock). The G2 rounds
+  of straight edges stay fast (4 box edges within the 1500 ms row). Not fixed: the time is in SMLib's G2 blend of a
+  circular edge (vendor `blend_smlib::fillet_g2`), to profile there next (the timing patch is kept outside the repo).
+
 - Sheet metal solids (2026-10-28): `named_solid` and the flat pattern grow faster than the number of panels —
   4 flanges 61 ms in all, 16 (a Flange with 3 further bends on 4 edges) ~0.19 s for the solid and ~0.3 s for
   the flat. Not measured inside the vendored `solidcraft-doc` yet.

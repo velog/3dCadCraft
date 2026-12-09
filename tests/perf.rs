@@ -6199,6 +6199,30 @@ fn kernel_update5_rows(rows: &mut Rows<'_>) {
             assert!(c.feature_health.is_empty(), "{:?}", c.feature_health);
         }),
     ));
+    // Fillet r 4 of a box's three edges at one corner, the corner set back 8 mm.
+    let corner = vec![
+        f("Top", "Right", [80.0, 30.0, 20.0]),
+        f("Top", "Back", [40.0, 60.0, 20.0]),
+        f("Right", "Back", [80.0, 60.0, 10.0]),
+    ];
+    let at = bx
+        .body
+        .vertices()
+        .map(|(v, x)| ((x.point - Point3::new(80.0, 60.0, 20.0)).norm(), v))
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, v)| v)
+        .unwrap();
+    let setback = cadcraft3d::part::CornerSetback::of_vertex(&bx.body, at, 8.0).unwrap();
+    rows.push((
+        "fillet with a corner setback at a box corner (add_blend)",
+        1500.0,
+        timed(&bx, &|c| {
+            let mut b = BlendFeature::fillet(corner.clone(), 4.0);
+            b.setbacks = vec![setback.clone()];
+            c.add_blend(b).unwrap();
+            assert!(c.feature_health.is_empty(), "{:?}", c.feature_health);
+        }),
+    ));
     // A shaft r 10 x 50 with a ring groove to r 8 (z 20..25).
     let mut shaft = PartDocument::default();
     let i = shaft

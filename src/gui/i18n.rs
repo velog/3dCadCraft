@@ -65,6 +65,10 @@ pub fn tr(s: &str) -> Cow<'_, str> {
 /// English → Bulgarian. Command names (before the colon) stay English.
 const TABLE: &[(&str, &str)] = &[
     (
+        "Fillet: click corners where three or more rounded edges meet (a second click removes one); turn Vertices off to pick edges again",
+        "Fillet: щракнете ъгли, в които се срещат три или повече закръглени ръба (второ щракване премахва ъгъла); изключете Vertices, за да избирате отново ръбове",
+    ),
+    (
         "Recognize Features: the part has no imported body (3D Model › Import)",
         "Recognize Features: частта няма импортирано тяло (3D Model › Import)",
     ),
