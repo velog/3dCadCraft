@@ -2,8 +2,9 @@
 //! The panel's tabs are Inventor's repair environment's commands; Find Errors lists each body's
 //! state and its errors (icon + text per row, rule 23), a row under the pointer or clicked lights
 //! its edges and faces in the view with a marker at its place; Heal Errors' Analyze counts the
-//! gaps its tolerance closes; Stitch (and Heal's OK) adds a Stitch feature through the surface
-//! commands' OK (`surface_commit`: on a copy, one Undo step, nothing changes on failure).
+//! gaps its tolerance closes; Stitch (and Heal's OK), Unstitch, Extend Faces and Boundary Patch
+//! add their feature through the surface commands' OK (`surface_commit`: on a copy, one Undo
+//! step, nothing changes on failure); Transfer Surface to a body adds two features in one job.
 
 use eframe::egui::{self, RichText};
 
@@ -12,8 +13,8 @@ use super::icons::{self, Icon};
 use super::part_planned::{PartDialog, PartPlanned, Planned};
 use super::select::SelItem;
 use crate::kernel::Real;
-use crate::part::BodyOp;
 use crate::part::repair::{self, BodyReport, ErrorKind, Health};
+use crate::part::{BodyOp, FaceRef};
 
 /// The Note row the result list takes the place of.
 pub(super) const RESULTS: &str = "The errors found are listed here";
@@ -54,14 +55,35 @@ fn tab_name(d: &PartDialog) -> &'static str {
 /// Why OK is off on the tab on show (`None`: it runs).
 pub(super) fn ok_off(d: &PartDialog) -> Option<&'static str> {
     match tab_name(d) {
-        "Bodies" | "Find Errors" | "Heal Errors" | "Stitch" => None,
+        "Bodies" | "Find Errors" | "Heal Errors" | "Stitch" | "Unstitch" | "Transfer Surface"
+        | "Extend Faces" | "Boundary Patch" => None,
+        "Reverse Normal" => Some(
+            "Comes later: turning faces needs a feature of its own, a file format revision (spec 7.7d §3.5)",
+        ),
+        "Edit Regions" => {
+            Some("Comes later: regions of a face need Split Face by its own loops (spec 7.7d §3.5)")
+        }
+        "Extract Loop" => Some(
+            "Comes later: untrimming a loop into wires needs the kernel's untrim (spec 7.7d §3.5)",
+        ),
+        "Boundary Trim" => {
+            Some("Comes later: a boundary of cutting edges needs Trim by edges (spec 7.7d §3.5)")
+        }
         _ => Some("Interface only: this repair tool comes later (spec 7.7d §3.5)"),
     }
 }
 
 /// Whether OK on the tab on show builds a feature (else it closes the panel: Finish).
 pub(super) fn builds(d: &PartDialog) -> bool {
-    matches!(tab_name(d), "Heal Errors" | "Stitch")
+    matches!(
+        tab_name(d),
+        "Heal Errors"
+            | "Stitch"
+            | "Unstitch"
+            | "Transfer Surface"
+            | "Extend Faces"
+            | "Boundary Patch"
+    )
 }
 
 /// The finding to light: the one under the pointer, else the one clicked.
@@ -115,12 +137,15 @@ pub(super) fn results_ui(d: &mut PartDialog, ui: &mut egui::Ui) {
                     Icon::RepairBodies
                 };
                 icons::paint(ui.painter(), rect, icon, &pal);
+                // The browser's name for the body; its persistent name on hover.
                 let shown = d.repair.labels.get(&r.body).unwrap_or(&r.body);
-                ui.label(RichText::new(&r.body).strong())
-                    .on_hover_text(shown.as_str());
-                if !shown.contains(r.body.as_str()) {
-                    ui.label(RichText::new(shown.as_str()).weak());
-                }
+                let kind = if r.surface {
+                    "Surface body"
+                } else {
+                    "Solid body"
+                };
+                ui.add(egui::Label::new(RichText::new(shown.as_str()).strong()).wrap())
+                    .on_hover_text(format!("{kind} {}", r.body));
             });
             ui.add(
                 egui::Label::new(RichText::new(r.health.label()).color(health_color(r.health)))
@@ -215,9 +240,10 @@ impl CadCraftApp {
         }
         d.repair.labels = names
             .iter()
-            .map(|n| (n.clone(), self.item_label(&SelItem::Body(n.clone()))))
+            .map(|n| (n.clone(), self.part().body_display_name(n)))
             .collect();
         d.repair.reports = repair::find_errors(&self.part().body, &names);
+        repair::relabel(&mut d.repair.reports, |n| self.part().body_display_name(n));
         d.repair.key = Some(self.body_key());
         d.repair.lit = None;
         d.repair.hover = None;
@@ -291,7 +317,12 @@ impl CadCraftApp {
                 let tol = d
                     .num(tab(d, "Stitch"), "Fill Gaps Smaller Than")
                     .unwrap_or(0.00025);
-                let reports = repair::find_errors(&self.part().body, &names);
+                let mut reports = repair::find_errors(&self.part().body, &names);
+                repair::relabel(&mut reports, |n| self.part().body_display_name(n));
+                d.repair.labels = names
+                    .iter()
+                    .map(|n| (n.clone(), self.part().body_display_name(n)))
+                    .collect();
                 let (within, wider) = repair::gaps_within(&reports, tol);
                 let openings: usize = reports
                     .iter()
@@ -319,8 +350,113 @@ impl CadCraftApp {
         }
     }
 
-    /// The feature OK makes on the Stitch / Heal Errors tab.
+    /// The picked faces as [`FaceRef`]s (the point clicked on each).
+    fn repair_faces(&self, d: &PartDialog, key: &str) -> Result<Vec<FaceRef>, String> {
+        let mut out: Vec<FaceRef> = Vec::new();
+        for (item, at) in d.items_of(key) {
+            let SelItem::Face(f) = item else { continue };
+            let hint = at
+                .or_else(|| self.item_point(item).map(|q| [q.x, q.y, q.z]))
+                .ok_or_else(|| format!("no point on face {f}"))?;
+            out.push(FaceRef {
+                face: f.clone(),
+                hint,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Boundary Patch's edges: the picked ones with the rest of their loop, else the opening
+    /// lit in the Find Errors list (its loop of free edges).
+    fn repair_patch_edges(&self, d: &PartDialog) -> Vec<crate::part::surface_op::SurfEdge> {
+        let picks = d.items_of("patch");
+        if !picks.is_empty() {
+            let mut e = self.surf_edges_chained(picks);
+            e.dedup();
+            return e;
+        }
+        let Some((ri, fi)) = d.repair.lit else {
+            return Vec::new();
+        };
+        if !self.repair_fresh(d) {
+            return Vec::new();
+        }
+        let Some(f) = d.repair.reports.get(ri).and_then(|r| r.findings.get(fi)) else {
+            return Vec::new();
+        };
+        if f.kind != ErrorKind::Opening {
+            return Vec::new();
+        }
+        let picks: Vec<(SelItem, Option<[f64; 3]>)> =
+            f.edges.iter().map(|&e| (SelItem::Edge(e), None)).collect();
+        self.surf_edges(&picks)
+    }
+
+    /// OK on a tab that builds: Transfer Surface to a body is two features (the faces moved
+    /// out, then stitched to the target) in one job; the others go through the surface
+    /// commands' OK. Returns whether the panel closes now.
+    pub(super) fn repair_ok(&mut self, d: &PartDialog) -> bool {
+        if tab_name(d) != "Transfer Surface" {
+            return self.surface_ok(d);
+        }
+        let title = "Repair Bodies";
+        let faces = match self.repair_faces(d, "transfer") {
+            Ok(f) => f,
+            Err(e) => {
+                self.file_status = Some(Err(format!("{title}: {e}")));
+                return false;
+            }
+        };
+        let target = self.repair_bodies_of(d, "target").into_iter().next();
+        let keep = d.check(tab(d, "Transfer Surface"), "Maintain as surface");
+        let tol = d
+            .num(tab(d, "Stitch"), "Fill Gaps Smaller Than")
+            .unwrap_or(0.00025);
+        if faces.is_empty() {
+            self.file_status = Some(Err(format!("{title}: select the faces to transfer")));
+            return false;
+        }
+        self.part_job(
+            "Transfer Surface",
+            Some("Transfer Surface"),
+            move |part| {
+                repair::transfer(part, faces, target.as_deref(), keep, tol).map(|()| String::new())
+            },
+            move |app, r| match r {
+                Ok(_) => {
+                    app.file_status = None;
+                    app.scene_dirty = true;
+                    app.part_planned = None;
+                }
+                Err(e) => app.file_status = Some(Err(super::background::with_cmd(title, e))),
+            },
+        );
+        false
+    }
+
+    /// The feature OK makes on a tab that builds one (Stitch, Heal Errors, Unstitch, Extend
+    /// Faces, Boundary Patch).
     pub(super) fn repair_op(&self, d: &PartDialog) -> Result<BodyOp, String> {
+        match tab_name(d) {
+            "Unstitch" => {
+                return Ok(BodyOp::CopyObject(repair::unstitch_op(
+                    self.repair_faces(d, "unstitch")?,
+                )?));
+            }
+            "Extend Faces" => {
+                let edges = self.surf_edges(d.items_of("extend"));
+                let dist = d.num(tab(d, "Extend Faces"), "Extension").unwrap_or(1.0);
+                return Ok(BodyOp::Extend(repair::extend_op(edges, dist)?));
+            }
+            "Boundary Patch" => {
+                let stitch = d.check(tab(d, "Boundary Patch"), "Stitch to the body");
+                return Ok(BodyOp::Patch(repair::patch_op(
+                    self.repair_patch_edges(d),
+                    stitch,
+                )?));
+            }
+            _ => {}
+        }
         let (names, tol, keep) = if tab_name(d) == "Heal Errors" {
             (
                 self.repair_bodies_of(d, "bodies"),

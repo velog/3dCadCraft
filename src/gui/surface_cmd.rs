@@ -162,7 +162,7 @@ impl CadCraftApp {
     }
 
     /// Edges as [`SurfEdge`]s (a named face along each, the point picked).
-    fn surf_edges(&self, picks: Picks) -> Vec<SurfEdge> {
+    pub(super) fn surf_edges(&self, picks: Picks) -> Vec<SurfEdge> {
         let body = &self.part().body;
         picks
             .iter()
@@ -184,7 +184,7 @@ impl CadCraftApp {
     /// [`Self::surf_edges`] where each picked free edge (one face) brings the free edges joined to
     /// it end to end — the whole loop (a hole's rim in arcs from one click, even where the rim
     /// crosses several faces of the surface: Patch's Automatic Edge Chain).
-    fn surf_edges_chained(&self, picks: Picks) -> Vec<SurfEdge> {
+    pub(super) fn surf_edges_chained(&self, picks: Picks) -> Vec<SurfEdge> {
         let body = &self.part().body;
         let opts = crate::kernel::TessellationOptions::default();
         let mut out = self.surf_edges(picks);

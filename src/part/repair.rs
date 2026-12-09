@@ -9,8 +9,9 @@
 
 use std::collections::HashMap;
 
-use super::PartDocument;
-use super::surface_op::StitchOp;
+use super::copy_object::{CopyObjectOp, CopyOutput, CopySelect};
+use super::surface_op::{ExtendOp, PatchOp, StitchOp, SurfEdge};
+use super::{BodyOp, BodyOpFeature, FaceRef, PartDocument};
 use crate::kernel::{BRep, EdgeId, FaceId, Point3, Real, Sense, TessellationOptions, VertexId};
 
 /// Two free edges farther apart than this (mm) are no gap but an opening (as the Stitch panel's
@@ -137,6 +138,9 @@ pub struct Finding {
     pub size: Option<Real>,
     /// One line on it.
     pub text: String,
+    /// The other body of a gap (its persistent name), so the GUI can name it as the browser
+    /// does.
+    pub other: Option<String>,
 }
 
 /// Find Errors' result for one body.
@@ -276,6 +280,7 @@ pub fn find_errors(body: &BRep, names: &[String]) -> Vec<BodyReport> {
                     at: middle,
                     size: Some(length),
                     text: format!("Edge {length:.2e} mm long: its two vertices should be one"),
+                    other: None,
                 });
             }
             if fs.len() > 2 {
@@ -288,6 +293,7 @@ pub fn find_errors(body: &BRep, names: &[String]) -> Vec<BodyReport> {
                     at: middle,
                     size: None,
                     text: format!("Edge shared by {} faces", fs.len()),
+                    other: None,
                 });
             } else if fs.len() == 2 && senses.get(&e).is_some_and(|&(a, b)| a != 1 || b != 1) {
                 report.findings.push(Finding {
@@ -303,6 +309,7 @@ pub fn find_errors(body: &BRep, names: &[String]) -> Vec<BodyReport> {
                         names.first().map_or("a face", String::as_str),
                         names.get(1).map_or("its neighbour", String::as_str)
                     ),
+                    other: None,
                 });
             } else if fs.len() == 1 && !closed_seam(body, e, fs[0]) {
                 free_here.push(e);
@@ -371,6 +378,7 @@ pub fn find_errors(body: &BRep, names: &[String]) -> Vec<BodyReport> {
                         "{}: its surface gives nothing to draw within its boundary",
                         n.as_deref().unwrap_or("A face")
                     ),
+                    other: None,
                 });
             }
         }
@@ -393,6 +401,7 @@ pub fn find_errors(body: &BRep, names: &[String]) -> Vec<BodyReport> {
                         at: Point3::origin(),
                         size: None,
                         text: e.to_string(),
+                        other: None,
                     });
                 }
             }
@@ -422,7 +431,7 @@ pub fn find_errors(body: &BRep, names: &[String]) -> Vec<BodyReport> {
         match near[i] {
             Some((d, j)) => {
                 let b = &free[j];
-                let other = &reports[b.body].body;
+                let other = reports[b.body].body.clone();
                 let text = if d <= 1e-6 {
                     format!("Not stitched to {other}")
                 } else {
@@ -444,6 +453,7 @@ pub fn find_errors(body: &BRep, names: &[String]) -> Vec<BodyReport> {
                     at: a.middle,
                     size: Some(d),
                     text,
+                    other: Some(other.clone()),
                 });
             }
             None => opened.entry((a.body, a.group)).or_default().push(i),
@@ -482,6 +492,7 @@ pub fn find_errors(body: &BRep, names: &[String]) -> Vec<BodyReport> {
             at: free[members[0]].middle,
             size: Some(span),
             text: format!("Opening: {n} free edge(s), {span:.2} mm across"),
+            other: None,
         });
     }
     for r in &mut reports {
@@ -591,6 +602,124 @@ pub fn stitch_op(
     Ok(op)
 }
 
+/// The texts of a gap name the other body by `label` (the browser's name for it), not by its
+/// persistent name.
+pub fn relabel(reports: &mut [BodyReport], label: impl Fn(&str) -> String) {
+    for f in reports.iter_mut().flat_map(|r| r.findings.iter_mut()) {
+        let Some(o) = f.other.as_deref() else {
+            continue;
+        };
+        let shown = label(o);
+        if let Some(head) = f.text.strip_suffix(o) {
+            f.text = format!("{head}{shown}");
+        }
+    }
+}
+
+/// Unstitch: the faces `faces` taken out of their quilt or solid into surface bodies of their
+/// own (faces picked side by side stay together in one); the body keeps the rest, open where
+/// they were. It is Copy Object of the faces with Delete Original, so the part changes only
+/// through that feature.
+pub fn unstitch_op(faces: Vec<FaceRef>) -> Result<CopyObjectOp, String> {
+    if faces.is_empty() {
+        return Err("select the faces to take out of their body".into());
+    }
+    let op = CopyObjectOp {
+        select: CopySelect::Face,
+        faces,
+        bodies: Vec::new(),
+        output: CopyOutput::Surface,
+        delete_original: true,
+    };
+    op.validate()?;
+    Ok(op)
+}
+
+/// Transfer Surface: the faces `faces` moved out of their bodies into one new composite (a
+/// Copy Object with Delete Original), then, with a `target` surface body, stitched to it
+/// within `tol` (Maintain as Surface: `keep_surface`). Both features are added to `part`, which
+/// is left as it was when either fails (the caller works on a copy: one Undo step).
+pub fn transfer(
+    part: &mut PartDocument,
+    faces: Vec<FaceRef>,
+    target: Option<&str>,
+    keep_surface: bool,
+    tol: Real,
+) -> Result<(), String> {
+    if faces.is_empty() {
+        return Err("select the faces to transfer".into());
+    }
+    if let Some(t) = target
+        && !super::select::body_is_surface(&part.body, t)
+    {
+        return Err(format!(
+            "{} is a solid: faces are transferred to a surface body or a new composite",
+            part.body_display_name(t)
+        ));
+    }
+    let before = part.clone();
+    let copy = CopyObjectOp {
+        select: CopySelect::Face,
+        faces,
+        bodies: Vec::new(),
+        output: CopyOutput::Composite,
+        delete_original: true,
+    };
+    let result = (|| -> Result<(), String> {
+        let id = part
+            .add_body_op(BodyOpFeature::new(BodyOp::CopyObject(copy)))
+            .map_err(|e| e.to_string())?;
+        if let Some(t) = target {
+            let op = StitchOp {
+                surfaces: vec![t.to_owned(), id],
+                tolerance: tol,
+                keep_surface,
+            };
+            op.validate()?;
+            part.add_body_op(BodyOpFeature::new(BodyOp::Stitch(op)))
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        *part = before;
+    }
+    result
+}
+
+/// Boundary Patch of the repair: a patch in the loop of free edges `edges`; `stitch` (Stitch to
+/// the body) sews it to the surface the loop bounds, which becomes a solid when that closes it.
+pub fn patch_op(edges: Vec<SurfEdge>, stitch: bool) -> Result<PatchOp, String> {
+    if edges.is_empty() {
+        return Err("select the free edges round an opening".into());
+    }
+    let op = PatchOp {
+        edges,
+        sketch: None,
+        profile: None,
+        solid: stitch,
+        tangent: None,
+        smooth: false,
+        guides: Vec::new(),
+    };
+    op.validate()?;
+    Ok(op)
+}
+
+/// Extend Faces: the edges `edges` of a surface moved out by `distance` (mm) along it.
+pub fn extend_op(edges: Vec<SurfEdge>, distance: Real) -> Result<ExtendOp, String> {
+    if edges.is_empty() {
+        return Err("click the surface edges to extend".into());
+    }
+    let op = ExtendOp {
+        edges,
+        distance,
+        to: None,
+    };
+    op.validate()?;
+    Ok(op)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -643,6 +772,7 @@ mod tests {
             at: Point3::origin(),
             size: Some(d),
             text: String::new(),
+            other: None,
         };
         let r = vec![BodyReport {
             body: "A".into(),

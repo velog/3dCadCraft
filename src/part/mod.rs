@@ -2345,6 +2345,35 @@ impl PartDocument {
             .collect()
     }
 
+    /// The name the browser shows for body `id` (a persistent body name): the file's name for
+    /// an imported body that has one, `SolidN` for a solid, else its feature's display name with
+    /// the `#k` of a further body (`Import1#2`, `Stitch1`).
+    pub fn body_display_name(&self, id: &str) -> String {
+        if let Some(l) = self.file_label(id) {
+            return l.to_owned();
+        }
+        let open = self
+            .body
+            .solids()
+            .any(|(_, s)| s.open && s.name.as_deref() == Some(id));
+        if !open
+            && let Some((_, l)) = self
+                .bodies_before(usize::MAX)
+                .into_iter()
+                .find(|(n, _)| n == id)
+        {
+            return l;
+        }
+        let (base, k) = id.split_once('#').map_or((id, None), |(b, k)| (b, Some(k)));
+        match self.features.iter().find(|f| f.id() == base) {
+            Some(f) => match k {
+                Some(k) => format!("{}#{k}", f.name()),
+                None => f.name().to_owned(),
+            },
+            None => id.to_owned(),
+        }
+    }
+
     /// The body a feature that creates one makes (by its own id).
     fn body_of(f: &Feature) -> Option<String> {
         match f {
