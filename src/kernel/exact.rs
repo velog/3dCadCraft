@@ -4523,7 +4523,11 @@ fn circle_through(pts: &[Point3]) -> Option<Circle> {
         + (ac.norm_squared() * nrm.cross(&ab) + ab.norm_squared() * ac.cross(&nrm))
             / (2.0 * nrm.norm_squared());
     let r = (a - center).norm();
-    let tol = 1e-6 * r.max(1.0);
+    // Relative to the samples' own extent when that is smaller than the radius: three nearly
+    // collinear samples (an S-shaped spline edge whose middle sample lies on its chord) give a
+    // circle of radius 1e15, and a tolerance of 1e-6 of that took every sample as on it.
+    let extent = ab.norm().max(ac.norm()).max((c - b).norm());
+    let tol = 1e-6 * r.min(extent).max(1.0);
     let plane_n = nrm.normalize();
     if pts
         .iter()
@@ -5334,6 +5338,27 @@ fn name_edges_and_vertices(out: &mut BRep, solid: super::SolidId, profiles: &[Pr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An S-shaped edge whose middle sample lies on its chord is no circle (the split of a
+    /// box by an open spline failed "edge start vertex is not on its curve"); a real arc still is.
+    #[test]
+    fn an_s_curve_is_no_circle() {
+        let s: Vec<Point3> = (0..35)
+            .map(|k| {
+                let t = k as Real / 34.0 * 2.0 - 1.0;
+                Point3::new(30.0 * t, 10.0 * t * t * t + 1e-6 * t * t, 0.0)
+            })
+            .collect();
+        assert!(circle_through(&s).is_none());
+        assert!(matches!(curve_of(&s), Curve::BSpline(_)));
+        let arc: Vec<Point3> = (0..9)
+            .map(|k| {
+                let a = k as Real * 0.1;
+                Point3::new(5000.0 * a.cos(), 5000.0 * a.sin(), 2.0)
+            })
+            .collect();
+        assert!(circle_through(&arc).is_some_and(|c| (c.radius - 5000.0).abs() < 1e-6));
+    }
 
     /// One face round a whole cylinder with a seam (ROADMAP K8): bottom circle (two halves),
     /// seam up, top circle (two halves), seam down is one loop, whatever the order of its
