@@ -53,6 +53,12 @@ impl CadCraftApp {
         let s = self.open_state();
         let command = s.command.filter(|_| {
             self.mini_toolbar && !s.sketch_tool && !self.is_drawing() && !self.home.shown
+                // A generator's window has its own OK row and values: the
+                // bar beside the click covered the window's rows.
+                && !self
+                    .part_planned
+                    .as_ref()
+                    .is_some_and(super::gear_key::in_window)
         });
         if command != self.mini_bar.command {
             self.mini_bar = MiniBarState {

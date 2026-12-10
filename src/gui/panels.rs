@@ -6267,8 +6267,23 @@ fn label_width_id() -> egui::Id {
 
 /// The label column's width now (dragged by the user, see [`plabel`]).
 pub(super) fn label_width(ctx: &egui::Context) -> f32 {
-    ctx.data(|d| d.get_temp::<f32>(label_width_id()))
-        .unwrap_or(LABEL_W)
+    ctx.data(|d| {
+        d.get_temp::<f32>(egui::Id::new("label_width_override"))
+            .or_else(|| d.get_temp::<f32>(label_width_id()))
+    })
+    .unwrap_or(LABEL_W)
+}
+
+/// A label width for what is drawn until it is cleared (`None`), without
+/// touching the user's own width of Properties (a generator window's rows).
+pub(super) fn set_label_width_override(ctx: &egui::Context, w: Option<f32>) {
+    let id = egui::Id::new("label_width_override");
+    ctx.data_mut(|d| match w {
+        Some(w) => {
+            d.insert_temp(id, w);
+        }
+        None => d.remove::<f32>(id),
+    });
 }
 
 /// Sets the width from the saved layout (until the user drags it).

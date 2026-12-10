@@ -109,6 +109,8 @@ mod frame_select;
 mod frame_trace;
 mod freeform;
 mod gear_key;
+mod gear_picture;
+mod gear_window;
 mod hole;
 mod hole_dims;
 mod hole_panel;

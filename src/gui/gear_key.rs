@@ -122,19 +122,9 @@ pub(super) fn results_pane(d: &mut PartDialog, ui: &mut egui::Ui) {
         .id_salt("design_generator_results")
         .default_open(true)
         .show(ui, |ui| {
-            egui::Grid::new("design_generator_results_grid")
-                .num_columns(2)
-                .show(ui, |ui| {
-                    if is_spur(d) {
-                        gear_ui(d, ui);
-                    } else if is_key(d) {
-                        key_ui(d, ui);
-                    } else if is_bearing(d) {
-                        bearing_ui(d, ui);
-                    } else if is_spring(d) {
-                        spring_ui(d, ui);
-                    }
-                });
+            if let (Some(l), Some(g)) = (lines_of(d), super::explain::generator_of(d)) {
+                lines_body(ui, g, &l);
+            }
         });
     if let Some(g) = super::explain::generator_of(d) {
         ui.separator();
@@ -144,14 +134,25 @@ pub(super) fn results_pane(d: &mut PartDialog, ui: &mut egui::Ui) {
 
 /// The strip along the window's bottom (Inventor's Summary of Messages): the
 /// last error of an OK, else a hint.
-pub(super) fn messages_strip(ui: &mut egui::Ui, error: Option<&str>) {
+pub(super) fn messages_strip(
+    ui: &mut egui::Ui,
+    error: Option<&str>,
+    note: Option<&str>,
+    preview: Option<&str>,
+) {
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new("Messages").strong());
-        match error {
-            Some(e) => {
+        if let Some(p) = preview {
+            ui.label(RichText::new(p).weak());
+        }
+        match (error, note) {
+            (Some(e), _) => {
                 ui.colored_label(super::theme::tokens().error, e);
             }
-            None => {
+            (None, Some(n)) => {
+                ui.label(n);
+            }
+            (None, None) => {
                 ui.label(
                     RichText::new(
                         "The results follow the values as you type; hover a result for its formula",
@@ -192,6 +193,9 @@ pub(super) fn row_later(d: &PartDialog, label: &str) -> Option<&'static str> {
         Planned::Asm(AsmPlanned::CompressionSpring) => &["Type of Strength Calculation"],
         _ => &[],
     };
+    if let Some(why) = super::gear_window::rack_off(d, label) {
+        return Some(why);
+    }
     later
         .contains(&label)
         .then_some("Interface only: the logic comes later (spec 6.2-design-calculators §3.7)")
@@ -202,6 +206,7 @@ pub(super) fn row_later(d: &PartDialog, label: &str) -> Option<&'static str> {
 pub(super) fn guide_computes(d: &PartDialog, ti: usize, label: &str) -> bool {
     is_spur(d)
         && ti == 0
+        && !super::gear_window::is_rack(d)
         && match d.index(0, "Design Guide") {
             0 => label == "Module",
             1 => label.starts_with("Number of Teeth"),
@@ -229,6 +234,10 @@ pub(super) fn pair_of(d: &PartDialog) -> GearPair {
     // The Design Guide: which value follows from the others (the centre
     // distance is the input of Module, Number of Teeth and Total Unit
     // Correction; Center Distance follows from module and teeth).
+    if super::gear_window::is_rack(d) {
+        // Rack and pinion: the pinion's values as typed.
+        return p;
+    }
     let a = n("Center Distance", 60.0);
     let share = |p: &mut GearPair| {
         if let Ok(sum) = p.shift_sum_for(a) {
@@ -270,7 +279,11 @@ pub(super) struct Lines {
 }
 
 impl Lines {
-    fn row(&mut self, label: impl Into<String>, value: impl Into<String>) -> &mut ResultRow {
+    pub(super) fn row(
+        &mut self,
+        label: impl Into<String>,
+        value: impl Into<String>,
+    ) -> &mut ResultRow {
         self.rows.push(ResultRow::new(label, value));
         let k = self.rows.len() - 1;
         &mut self.rows[k]
@@ -298,6 +311,14 @@ fn draw_lines(ui: &mut egui::Ui, generator: &str, l: &Lines) {
     plabel(ui, "Results");
     ui.vertical(|ui| {
         fit(ui);
+        lines_body(ui, generator, l);
+    });
+    ui.end_row();
+}
+
+/// The lines themselves (the window's Results pane has no label column).
+fn lines_body(ui: &mut egui::Ui, generator: &str, l: &Lines) {
+    {
         wrap(ui);
         let tok = super::theme::tokens();
         let units = super::calc_records::units(ui.ctx());
@@ -322,8 +343,7 @@ fn draw_lines(ui: &mut egui::Ui, generator: &str, l: &Lines) {
         if !l.note.is_empty() {
             ui.label(RichText::new(l.note).weak());
         }
-    });
-    ui.end_row();
+    }
 }
 
 /// Spur Gears' Calculate row: geometry, loads, bending stress and life.
@@ -333,6 +353,9 @@ pub(super) fn gear_ui(d: &mut PartDialog, ui: &mut egui::Ui) {
 
 /// Spur Gears' results.
 fn gear_lines(d: &PartDialog) -> Lines {
+    if super::gear_window::is_rack(d) {
+        return super::gear_window::rack_lines(d);
+    }
     let mut l = Lines {
         note: "J from the tooth laid out by its rack (Lewis parabola, Dolan and Broghamer), \
                Kv of RP-1152 Fig. 25",
@@ -725,17 +748,13 @@ impl super::CadCraftApp {
     }
 
     fn gear_make(&mut self, d: &PartDialog) -> Result<(), String> {
-        let pair = pair_of(d);
-        let g = pair.geometry()?;
-        let mut parts = Vec::new();
-        for (k, &keys) in GEAR_KEYS.iter().enumerate() {
-            if d.index(0, if k == 0 { "Gear 1" } else { "Gear 2" }) != 0 {
-                continue;
-            }
-            let picked = d.refs.get(keys.0).is_some_and(|v| !v.is_empty());
-            let flip = d.check(0, if k == 0 { "Flip 1" } else { "Flip 2" });
-            let (mut place, radius) = self.axis_placement(d, keys.0, keys.1, flip)?;
-            let bore = radius.map_or(0.0, |r| 2.0 * r);
+        let layout = self.gear_layout(d)?;
+        if layout.items.is_empty() {
+            return Err("both gears are set to No Model or Feature".into());
+        }
+        let mut todo: Vec<Recipe> = Vec::new();
+        let mut rest = Vec::new();
+        for (k, place, bore, rack) in layout.items.clone() {
             let mut element = crate::design::Element {
                 command: GEAR_ID.into(),
                 index: k,
@@ -744,24 +763,14 @@ impl super::CadCraftApp {
             };
             element.extra.insert("bore".into(), bore);
             // The teeth are extruded on the worker (the builder runs the kernel).
-            let gg = g.clone();
-            let part: Recipe = Box::new(move || {
-                let mut part = gear_parts::gear_part(&pair, &gg, k, bore)?;
+            let l = layout.clone();
+            todo.push(Box::new(move || {
+                let mut part = super::gear_window::build_part(&l, k, bore, rack.as_ref())?;
                 part.element = Some(element);
                 regenerated(part)
-            });
-            if k == 1 && !picked {
-                // Beside gear 1 at the centre distance.
-                let (base, _) = self.axis_placement(d, "cyl1", "start1", d.check(0, "Flip 1"))?;
-                place = base
-                    * Transform3::new(Vector3::new(g.center_distance, 0.0, 0.0), Vector3::zeros());
-            }
-            parts.push((part, place, k));
+            }));
+            rest.push((place, k));
         }
-        if parts.is_empty() {
-            return Err("both gears are set to No Model or Feature".into());
-        }
-        let (todo, rest): (Vec<_>, Vec<_>) = parts.into_iter().map(|(p, t, k)| (p, (t, k))).unzip();
         self.generator_job(
             "Spur Gears",
             d,
@@ -778,45 +787,48 @@ impl super::CadCraftApp {
         Ok(())
     }
 
-    /// The rest of Spur Gears' OK once the gears are built: placed on their
-    /// axes, seated, the pair's motion link. One Undo step.
+    /// The rest of Spur Gears' OK once the gears are built: placed where the
+    /// layout put them (gear 2 turned to mesh), seated, the pair's motion
+    /// link (a rack: held by three planes, its slide linked to the pinion's
+    /// turn). One Undo step.
     fn gear_place(
         &mut self,
         d: &PartDialog,
-        mut parts: Vec<(PartDocument, Transform3, usize)>,
+        parts: Vec<(PartDocument, Transform3, usize)>,
     ) -> Result<String, String> {
-        let pair = pair_of(d);
-        let g = pair.geometry()?;
+        let layout = self.gear_layout(d)?;
+        let (pair, g) = (layout.pair, layout.geometry.clone());
+        let rack = super::gear_window::is_rack(d);
         let asm_id = self.part_id;
-        let mut warn = None;
-        if parts.len() == 2 {
-            // Gear 2 turned so a space faces gear 1's tooth.
-            parts[1].1 = elements::mesh_turn(&parts[0].1, &parts[1].1, pair.teeth);
-            let (c1, c2) = (parts[0].1 * Point3::origin(), parts[1].1 * Point3::origin());
-            let n = parts[0].1 * Vector3::z();
-            let v = c2 - c1;
-            let apart = (v - n * n.dot(&v)).norm();
-            if (apart - g.center_distance).abs() > 1e-3 {
-                warn = Some(format!(
-                    "the axes stand {apart:.3} mm apart, the gears need {:.3} mm",
-                    g.center_distance
-                ));
-            }
-        }
         let mut trial = self.project.clone();
         let mut occs = Vec::new();
         let mut mates = Vec::new();
+        let mut rack_slide = None;
         for (part, place, k) in parts {
-            let occ =
-                self.place_generated(&mut trial, part, &format!("Spur Gear {}", k + 1), place)?;
-            let keys = GEAR_KEYS[k];
-            let seat = seat_on(&mut trial, asm_id, d, occ, keys.0, keys.1, &place)?;
+            let name = if rack && k == 1 {
+                "Rack".to_owned()
+            } else {
+                format!("Spur Gear {}", k + 1)
+            };
+            let occ = self.place_generated(&mut trial, part, &name, place)?;
+            if rack && k == 1 {
+                rack_slide = Some(elements::rack_seat(&mut trial, asm_id, occ, &place)?);
+            } else {
+                let keys = super::gear_window::GEAR_KEYS[k];
+                let seat = seat_on(&mut trial, asm_id, d, occ, keys.0, keys.1, &place)?;
+                mates.push(seat.axis);
+            }
             occs.push(occ);
-            mates.push(seat.axis);
         }
         if let [m1, m2] = mates[..] {
             let mut a = asm_copy(&trial, asm_id)?;
             elements::gear_link(&trial, &mut a, m1, m2, pair.teeth)?;
+            put_asm(&mut trial, asm_id, a);
+        }
+        if let (Some(&m1), Some(slide)) = (mates.first(), rack_slide) {
+            let mut a = asm_copy(&trial, asm_id)?;
+            let r = g.pitch[0] / 2.0;
+            elements::rack_link(&trial, &mut a, m1, slide, r)?;
             put_asm(&mut trial, asm_id, a);
         }
         self.history.break_coalescing();
@@ -827,15 +839,23 @@ impl super::CadCraftApp {
         self.asm.sel = occs.clone();
         self.asm.sub.clear();
         self.scene_dirty = true;
-        let mut text = format!(
-            "Spur Gears: {} placed, centre distance {:.3} mm",
-            occs.len(),
-            g.center_distance
-        );
-        if occs.len() == 2 {
+        let mut text = if rack {
+            format!(
+                "Spur Gears: {} placed, rack and pinion, {:.3} mm of rack per turn",
+                occs.len(),
+                std::f64::consts::PI * g.pitch[0]
+            )
+        } else {
+            format!(
+                "Spur Gears: {} placed, centre distance {:.3} mm",
+                occs.len(),
+                g.center_distance
+            )
+        };
+        if occs.len() == 2 && !rack {
             text.push_str(&format!(", ratio {} : {}", pair.teeth[0], pair.teeth[1]));
         }
-        if let Some(w) = warn {
+        if let Some(w) = layout.warning {
             text.push_str(&format!(" (Warning: {w})"));
         }
         Ok(text)
@@ -847,12 +867,35 @@ impl super::CadCraftApp {
     /// turned to mesh, and the pair's motion link takes the new ratio. One
     /// Undo step.
     fn gear_rebuild(&mut self, d: &PartDialog) -> Result<(), String> {
-        let pair = pair_of(d);
-        let g = pair.geometry()?;
+        let (pair, g) = super::gear_window::calc_pair(d)?;
+        let rack = super::gear_window::is_rack(d);
         let mut todo = Vec::new();
         for &(_, doc) in &d.element_edit {
             let old = element_in(&self.project, doc).ok_or("the gear's part no longer exists")?;
             let k = old.index.min(1);
+            let was_rack = old
+                .values
+                .iter()
+                .any(|v| v.label == "Gear 2 Type" && v.index == Some(1));
+            if was_rack != rack {
+                return Err(
+                    "Gear 2 Type cannot change in Edit: delete the gears and generate them again"
+                        .into(),
+                );
+            }
+            if rack && k == 1 {
+                let s = super::gear_window::rack_shape(d, &pair_of(d));
+                let element = crate::design::Element {
+                    values: d.values(),
+                    ..old
+                };
+                todo.push(Box::new(move || {
+                    let mut part = gear_parts::rack_part(&s)?;
+                    part.element = Some(element);
+                    regenerated(part)
+                }) as Recipe);
+                continue;
+            }
             let bore = old.extra.get("bore").copied().unwrap_or(0.0);
             let hub = match (old.extra.get("hub_b"), old.extra.get("hub_t2")) {
                 (Some(&b), Some(&t)) => Some((b, t)),
@@ -876,8 +919,10 @@ impl super::CadCraftApp {
     /// The rest of Edit Spur Gears' OK once the gears are rebuilt (`parts`
     /// in the order of `d.element_edit`). One Undo step.
     fn gear_replace(&mut self, d: &PartDialog, parts: Vec<PartDocument>) -> Result<String, String> {
-        let pair = pair_of(d);
-        let g = pair.geometry()?;
+        let (pair, g) = super::gear_window::calc_pair(d)?;
+        if super::gear_window::is_rack(d) {
+            return self.rack_replace(d, parts, &pair);
+        }
         let asm_id = self.part_id;
         let mut trial = self.project.clone();
         let mut by_index: [Option<u32>; 2] = [None, None];
@@ -983,7 +1028,7 @@ impl super::CadCraftApp {
         d.element_edit.push((occ, doc));
         if kind == AsmPlanned::SpurGear
             && let Some(a) = self.assembly()
-            && let Some(m) = elements::axis_mate(a, occ)
+            && let Some(m) = elements::axis_mate(a, occ).or_else(|| elements::rack_slide(a, occ))
         {
             let other = a.motion.links.iter().find_map(|l| {
                 if l.driver == m {
@@ -1401,9 +1446,6 @@ pub(super) const GEAR_ID: &str = "design.spur_gear";
 pub(super) const KEY_ID: &str = "design.key";
 pub(super) const BEARING_ID: &str = "design.bearing";
 pub(super) const SPRING_ID: &str = "design.compression_spring";
-
-/// The Spur Gears panel's selectors of each gear: axis, start plane.
-const GEAR_KEYS: [(&str, &str); 2] = [("cyl1", "start1"), ("cyl2", "start2")];
 
 /// The stored input of part document `doc`, when a generator made it.
 fn element_in(p: &crate::document::Project, doc: DocumentId) -> Option<crate::design::Element> {

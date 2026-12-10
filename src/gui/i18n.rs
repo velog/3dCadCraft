@@ -553,6 +553,26 @@ const TABLE: &[(&str, &str)] = &[
     ),
     ("The pinion's teeth.", "Зъбите на малкото колело."),
     (
+        "What meshes with gear 1; another external gear, or a rack (a straight bar of teeth: rack and pinion turns the pinion's rotation into a straight motion, π·d1 of rack per turn).",
+        "Какво зацепва с колело 1: друго външно колело или зъбна рейка (права лента със зъби: рейка и зъбно колело превръщат въртенето в праволинейно движение, π·d1 рейка на оборот).",
+    ),
+    (
+        "The rack's length; it is made of whole pitches (π·m each), so the built length is the nearest n·π·m, each end in the middle of a tooth space.",
+        "Дължината на рейката; тя е от цели стъпки (π·m всяка), затова построената дължина е най-близкото n·π·m, всеки край в средата на междузъбие.",
+    ),
+    (
+        "The rack's overall height, from its back to the tips of its teeth (the teeth are 2.25·m deep).",
+        "Общата височина на рейката, от гърба до върховете на зъбите (зъбите са дълбоки 2,25·m).",
+    ),
+    (
+        "Drawn to scale; click a dimension to change it",
+        "В мащаб; щракнете размер, за да го промените",
+    ),
+    (
+        "Click to type the value",
+        "Щракнете, за да въведете стойността",
+    ),
+    (
         "The wheel's teeth; z2 / z1 is the ratio.",
         "Зъбите на голямото колело; z2 / z1 е предавателното число.",
     ),

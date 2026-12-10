@@ -121,6 +121,12 @@ impl CadCraftApp {
             && self.editing.is_none()
             && self.open_state().command_open()
             && !fields(ctx).is_empty()
+            // A generator's window holds its values beside the view: a box
+            // at the cursor covered its rows.
+            && !self
+                .part_planned
+                .as_ref()
+                .is_some_and(super::gear_key::in_window)
     }
 
     /// Opens the editor on field `k` at the cursor.
