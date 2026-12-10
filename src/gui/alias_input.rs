@@ -58,6 +58,56 @@ const ALIAS_WAIT: f64 = 0.6;
 /// The buffer is cleared after this long without a key (s).
 const ALIAS_CLEAR: f64 = 2.0;
 
+/// The letters a key typed for an alias this frame: the text of a letter
+/// key, or — when its text is not Latin (a Bulgarian layout gives `ц` on the
+/// C key) — the key's own Latin letter. Aliases are keys, as in Inventor,
+/// whatever the keyboard layout: `ц` used to open the alias list on
+/// "Physical Properties" (transliterated `ts`) instead of starting Circle.
+/// Bulgarian names are found by the command search (Alt+S).
+pub(super) fn alias_letters(events: &[egui::Event]) -> Option<String> {
+    let text = events.iter().find_map(|e| match e {
+        egui::Event::Text(t) if !t.is_empty() && t.chars().all(char::is_alphabetic) => {
+            Some(t.clone())
+        }
+        _ => None,
+    })?;
+    if text.is_ascii() {
+        return Some(text);
+    }
+    Some(key_letter(events).map_or(text, String::from))
+}
+
+/// The Latin letter of a letter key pressed this frame (egui names the key
+/// by its place when the layout's character is no key of its own).
+fn key_letter(events: &[egui::Event]) -> Option<char> {
+    events.iter().find_map(|e| match e {
+        egui::Event::Key {
+            key, pressed: true, ..
+        } => {
+            let mut n = key.name().chars();
+            match (n.next(), n.next()) {
+                (Some(c), None) if c.is_ascii_alphabetic() => Some(c.to_ascii_lowercase()),
+                _ => None,
+            }
+        }
+        _ => None,
+    })
+}
+
+/// Replaces a non-Latin letter typed by a letter key with the key's Latin
+/// letter (the alias field while its text is Latin).
+fn latin_text_events(events: &mut [egui::Event]) {
+    let Some(k) = key_letter(events) else { return };
+    for e in events.iter_mut() {
+        if let egui::Event::Text(t) = e
+            && !t.is_ascii()
+            && t.chars().all(char::is_alphabetic)
+        {
+            *t = k.to_string();
+        }
+    }
+}
+
 impl CadCraftApp {
     /// The command environment for aliases.
     pub(super) fn alias_env(&self) -> commands::Env {
@@ -101,19 +151,10 @@ impl CadCraftApp {
             }
         }
         let typed = super::keys::letter_alias(ctx.input(|i| i.modifiers))
-            .then(|| {
-                ctx.input(|i| {
-                    i.events.iter().find_map(|e| match e {
-                        egui::Event::Text(t)
-                            if !t.is_empty() && t.chars().all(|c| c.is_ascii_alphabetic()) =>
-                        {
-                            Some(t.to_ascii_uppercase())
-                        }
-                        _ => None,
-                    })
-                })
-            })
-            .flatten();
+            .then(|| ctx.input(|i| alias_letters(&i.events)))
+            .flatten()
+            .filter(|t| t.chars().all(|c| c.is_ascii_alphabetic()))
+            .map(|t| t.to_ascii_uppercase());
         if let Some(t) = typed {
             let cand = format!("{}{t}", self.alias_buf.text);
             let m = commands::alias_match_in(&cand, env, &self.keymap);
@@ -224,13 +265,9 @@ impl CadCraftApp {
         if !self.alias_input || self.alias.at.is_some() {
             return false;
         }
-        let first = ctx.input(|i| {
-            i.events.iter().find_map(|e| match e {
-                egui::Event::Text(t) if t.chars().all(|c| c.is_alphabetic()) => Some(t.clone()),
-                _ => None,
-            })
-        });
-        let Some(t) = first else { return false };
+        let Some(t) = ctx.input(|i| alias_letters(&i.events)) else {
+            return false;
+        };
         let env = self.alias_env();
         let only = commands::alias_candidates(&t, env, &self.keymap);
         // A letter nothing answers to is left to the built-in keys.
@@ -281,6 +318,11 @@ impl CadCraftApp {
     pub(super) fn alias_window(&mut self, ctx: &egui::Context) {
         let Some(at) = self.alias.at else { return };
         let id = egui::Id::new("alias_field");
+        // An alias goes on in the keys' Latin letters on a Cyrillic layout
+        // (see `alias_letters`); a field begun in another script keeps it.
+        if self.alias.text.is_ascii() {
+            ctx.input_mut(|i| latin_text_events(&mut i.events));
+        }
         let (up, down, enter, esc) = ctx.input_mut(|i| {
             let space = i.consume_key(egui::Modifiers::NONE, Key::Space);
             if space {
@@ -457,5 +499,44 @@ impl CadCraftApp {
         } else if close || self.alias.text.is_empty() {
             self.alias = AliasInput::default();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{alias_letters, latin_text_events};
+    use eframe::egui::{Event, Key, Modifiers};
+
+    fn key(k: Key) -> Event {
+        Event::Key {
+            key: k,
+            physical_key: Some(k),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }
+    }
+
+    /// The C key on a Bulgarian layout types `ц`: the alias is still C
+    /// (Center Point Circle in a sketch), as on a Latin layout.
+    #[test]
+    fn a_cyrillic_layout_types_the_keys_latin_letter() {
+        let bg = [key(Key::C), Event::Text("ц".into())];
+        assert_eq!(alias_letters(&bg).as_deref(), Some("c"));
+        let latin = [key(Key::C), Event::Text("c".into())];
+        assert_eq!(alias_letters(&latin).as_deref(), Some("c"));
+        // A letter without a key (an input method) keeps its text.
+        assert_eq!(
+            alias_letters(&[Event::Text("ц".into())]).as_deref(),
+            Some("ц")
+        );
+        // No letter, no alias.
+        assert_eq!(
+            alias_letters(&[key(Key::Num5), Event::Text("5".into())]),
+            None
+        );
+        let mut typed = vec![key(Key::R), Event::Text("р".into())];
+        latin_text_events(&mut typed);
+        assert!(matches!(&typed[1], Event::Text(t) if t == "r"));
     }
 }

@@ -612,6 +612,13 @@ screenshot and measure first (crop + `-scale 300%` to locate small dots).
 - **`gui_win.py launch --beside` could leave the window's bottom under the taskbar** (outer y 182 on a 1032 px work area): clicks on
   OK / Cancel went to the taskbar while `shot` (PrintWindow) still showed the buttons. `launch` and `place` now move the window
   into the monitor's work area (`keep_in_work_area`; a window larger than it gets a warning on stderr).
+- **Letter keys follow the app's keyboard layout** (the owner's is Bulgarian): `gui_win.py key c` presses the C key, which
+  types `ц`; the alias field took that text (transliterated `ts`) and started or listed Physical Properties instead of Circle,
+  so the next clicks in the view drew nothing. Aliases take the key's Latin letter (`alias_input::alias_letters`), and `type`
+  sends a Latin letter the layout has no key for as Unicode text. C in a sketch has longer aliases (it only shows the list):
+  script Circle as `key c key Return` or a click on its ribbon button.
+- **A quantity field's unit reaches the cursor editor and the mini-toolbar** through `PanelField::quantity` (shown by
+  `PanelField::shown`); `ExprValue::unit` evaluates typed text against the quantity (`shown_value`), never as unitless.
 - **`gui_win.py`'s input is global, even with an explicit HWND**: it focuses the window, then sends keys and clicks to
   whatever is in front. Another session's window that came forward in between gets them (a scripted `r` opened Revolve there).
 - **Drag start:** egui reports a drag only after a few pixels of travel — pick the
