@@ -28,6 +28,32 @@ pub(super) struct DesignDoctorUi {
     /// The part state the list was found in (Undo generation, document): another state is
     /// analyzed again while the window is open.
     seen: Option<(u64, DocumentId)>,
+    /// The marker's count of sketch and health rows, by the part state it was found in.
+    counted: Option<(CountKey, usize)>,
+    /// The marker's count of body rows (Repair Bodies' Find Errors), by the body's signature.
+    bodies: Option<(DocumentId, String, usize)>,
+}
+
+/// The part state the marker's sketch count belongs to: Undo generation, document, and a cheap
+/// summary of the sketches (sizes, health) and `feature_health`, which a background OK or a drop
+/// in a sketch changes without a new generation.
+type CountKey = (u64, DocumentId, u64);
+
+/// A cheap summary of a part's sketches and health for the marker's cache key.
+fn sketch_summary(part: &crate::part::PartDocument) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for ps in &part.sketches {
+        ps.id.hash(&mut h);
+        ps.health.is_some().hash(&mut h);
+        ps.sketch.points().count().hash(&mut h);
+        ps.sketch.entities().count().hash(&mut h);
+        ps.sketch.constraints().count().hash(&mut h);
+    }
+    let mut health: Vec<(&String, &String)> = part.feature_health.iter().collect();
+    health.sort();
+    health.hash(&mut h);
+    h.finish()
 }
 
 /// The colour of a row of `s`.
@@ -81,25 +107,48 @@ impl CadCraftApp {
         d.seen = Some((self.history.generation(), self.part_id));
     }
 
-    /// How many problems the status bar's marker shows: the last analysis of this state when
-    /// there is one, else cached health only (no Sketch Doctor run: rule 20).
-    fn design_doctor_count(&self) -> usize {
+    /// How many problems the status bar's marker shows: the rows the window lists. A part's
+    /// Sketch Doctor findings are counted again only when its state changed (and not while a
+    /// button is held: a drag counts once it ends), its bodies only when the body's signature
+    /// changed (rule 20).
+    fn design_doctor_count(&mut self, held: bool) -> usize {
         if self.is_drawing() {
             return self.drw.orphans.len();
         }
         if self.is_assembly() {
             return self.cons.last.sick.len() + self.asm.pattern_health.borrow().len();
         }
-        let d = &self.design_doctor;
-        if d.seen == Some((self.history.generation(), self.part_id)) {
-            return d.issues.len();
-        }
-        doctor::quick_count(self.part())
+        let key: CountKey = (
+            self.history.generation(),
+            self.part_id,
+            sketch_summary(self.part()),
+        );
+        let sketches = match &self.design_doctor.counted {
+            Some((k, n)) if *k == key || held => *n,
+            _ => {
+                let _t = super::frame_trace::span("design doctor count");
+                let n = doctor::sketch_health_count(self.part());
+                self.design_doctor.counted = Some((key, n));
+                n
+            }
+        };
+        let body = self.body_key();
+        let bodies = match &self.design_doctor.bodies {
+            Some((d, k, n)) if (*d == self.part_id && *k == body) || held => *n,
+            _ => {
+                let _t = super::frame_trace::span("design doctor bodies");
+                let n = doctor::body_issues(self.part()).len();
+                self.design_doctor.bodies = Some((self.part_id, body, n));
+                n
+            }
+        };
+        sketches + bodies
     }
 
     /// The status bar's marker: `n problems` in the error colour; a click opens the window.
     pub(super) fn doctor_marker(&mut self, ui: &mut egui::Ui) {
-        let n = self.design_doctor_count();
+        let held = ui.input(|i| i.pointer.any_down());
+        let n = self.design_doctor_count(held);
         if n == 0 {
             return;
         }

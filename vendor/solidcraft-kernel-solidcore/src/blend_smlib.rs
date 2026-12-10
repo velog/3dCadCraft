@@ -51,6 +51,14 @@ pub(crate) fn fillet_setback(body: &Body, edges: &[Vec3], radius: f64, setbacks:
     imp::blend_setback(body, edges, &vec![radius; edges.len()], setbacks)
 }
 
+/// [`fillet_setback`] with a radius per edge ([`crate::blend::fillet_setback_each`]).
+pub(crate) fn fillet_setback_each(body: &Body, edges: &[Vec3], radii: &[f64], setbacks: &[(Vec3, f64)]) -> Result<Body> {
+    if radii.len() != edges.len() {
+        return Err(KernelError::Invalid("one radius per edge".into()));
+    }
+    imp::blend_setback(body, edges, radii, setbacks)
+}
+
 /// Where the rounds' contact lines meet at the corner nearest `corner` with rounds of `radius`
 /// on `edges` (its edges), as solidcore names it refusing a setback short of that
 /// ([`crate::fillet_least_setback`]). `None` where solidcore names none.
