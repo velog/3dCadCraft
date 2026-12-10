@@ -198,6 +198,9 @@ pub fn kind_title(kind: &str) -> String {
         SPRING => "Compression Springs".into(),
         BOLTED => "Bolted Connections".into(),
         FRAME_ANALYSIS => "Frame Analysis".into(),
+        super::explain_belts::V_BELTS => "V-Belts".into(),
+        super::explain_belts::SYNC_BELTS => "Synchronous Belts".into(),
+        super::explain_belts::CHAINS => "Roller Chains".into(),
         other => other.rsplit('.').next().unwrap_or(other).replace('_', " "),
     }
 }

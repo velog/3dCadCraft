@@ -2382,6 +2382,7 @@ impl CadCraftApp {
         self.pattern_preview_scene(g);
         self.shaft_preview_scene(g);
         self.gear_preview_scene(g);
+        self.belt_preview_scene(g);
     }
 
     /// The cosmetic threads of occurrence `o` at `place`, a subassembly's parts
@@ -2867,6 +2868,7 @@ impl CadCraftApp {
         self.bolt_follow();
         self.shaft_follow(&ctx);
         self.gear_follow(&ctx);
+        self.belt_follow(&ctx);
         self.design_follow();
         self.bolt_preview(&painter, rect, pointer.filter(|_| on_view));
         self.pattern_place_overlay(&painter, rect, pointer.filter(|_| on_view));

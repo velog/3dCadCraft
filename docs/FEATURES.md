@@ -1307,7 +1307,7 @@ Generators that **calculate** and **model** standard machine elements:
 - **Bearings:** selection by load and life (L10).
 - **Keys, splines, pins.** 2026-11-10: DIN 6885 A sizes and the shear / pressure check in `design::key`; panel and grooves open.
 - **Springs:** compression, extension, torsion.
-- **Belt and chain drives.**
+- **Belt and chain drives.** 2026-12-10 (spec §3.8; waiting for a visual check): V-Belts (ISO 4184 narrow and classical sections), Synchronous Belts (HTD 3M–14M, MXL–XH) and Roller Chains (ISO 606 A / B) — the belt path round any number of pulleys with back-side idlers (`design::belt`), standard lengths (R40) or even links reached by sliding pulley 2, the friction check of Kimball & Barr §131 / §140, the toothed belt's pull per width with teeth in mesh, the chain's pull, static safety and pin pressure of Machinery's Handbook (1924); pulleys, sprockets and the belt band as parts (one sketch + Revolve / Extrude), placed on axis Mates with Rotation links to the driver; generated without picks, OK on a worker with the saved calculation and the explanations of every field. In the generator window shared with Spur Gears: the drive drawn to scale with its sizes typed in place, and a live 3D preview. Open: picks proposing sizes, Lock Belt Length, Component / Existing pulleys, chain wear life (no free source).
 
 **How it works.** The calculation modules are pure logic (tested with examples from the standards), and the output is ordinary parts and assemblies in the project.
 
