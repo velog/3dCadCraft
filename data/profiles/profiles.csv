@@ -4,8 +4,9 @@
 # add new ones (spec 6.1 3.11).
 # Dimensions in mm, typed from the dimension tables of the standards named in
 # the family column (nominal values; hollow sections use the standard's
-# calculation radii: outer 2t / inner t up to t = 6 mm, 2.5t / 1.5t above).
-# shape: shs | rhs | chs | angle | ibeam | ipn | channel | upn | tee | flat | bar | sqbar | hexbar | zcf | ccf | tslot
+# calculation radii: outer 2t / inner t up to t = 6 mm, 2.5t / 1.5t up to 10 mm, 3t / 2t above;
+# ASTM A500 HSS rows use the design wall 0.93 t and outer radius 2t).
+# shape: shs | rhs | chs | angle | ibeam | ipn | sbeam | channel | upn | cchan | tee | flat | bar | sqbar | hexbar | zcf | ccf | tslot
 #   shs / rhs: h b t r1 (outer radius) r2 (inner radius)
 #   chs: h (outside diameter) t
 #   angle: h b t r1 (root radius) r2 (toe radius)
@@ -13,6 +14,9 @@
 #   channel: h b tw tf r1 (root radius) r2 (toe radius); parallel flanges
 #   upn: as channel, flanges tapered 8 %, tf at the middle of the free flange
 #   ipn: h b tw tf r1 r2, flanges tapered 14 %, tf at b/4 from the edge
+#   sbeam / cchan (ASTM A6 S beams / C channels): as ipn / upn with flanges sloped 2:12 (16.67 %), tf the
+#     mean thickness (middle of the free flange); r1 r2 not tabulated by ASTM A6: typical rolling radii
+#     (0.75 tf / 0.3 tf)
 #   tee: h b t (flange and stem) r1 (root radius) r2 (toe radius)
 #   flat: b (width) t
 #   bar: h (diameter)
@@ -30,20 +34,61 @@
 # ANSI rows are typed in inches from the AISC / ASME tables and converted to mm.
 family,standard,shape,size,h,b,t,tw,tf,r1,r2,m,A,c,u,Ix,Iy,It
 Square hollow section (EN 10219),EN,shs,20x20x2,20,20,2,,,4,2
+Square hollow section (EN 10219),EN,shs,25x25x2,25,25,2,,,4,2
+Square hollow section (EN 10219),EN,shs,30x30x2,30,30,2,,,4,2
 Square hollow section (EN 10219),EN,shs,30x30x3,30,30,3,,,6,3
+Square hollow section (EN 10219),EN,shs,40x40x2,40,40,2,,,4,2
 Square hollow section (EN 10219),EN,shs,40x40x3,40,40,3,,,6,3
 Square hollow section (EN 10219),EN,shs,40x40x4,40,40,4,,,8,4
+Square hollow section (EN 10219),EN,shs,50x50x3,50,50,3,,,6,3
 Square hollow section (EN 10219),EN,shs,50x50x4,50,50,4,,,8,4
+Square hollow section (EN 10219),EN,shs,50x50x5,50,50,5,,,10,5
+Square hollow section (EN 10219),EN,shs,60x60x3,60,60,3,,,6,3
+Square hollow section (EN 10219),EN,shs,60x60x4,60,60,4,,,8,4
 Square hollow section (EN 10219),EN,shs,60x60x5,60,60,5,,,10,5
+Square hollow section (EN 10219),EN,shs,70x70x4,70,70,4,,,8,4
+Square hollow section (EN 10219),EN,shs,80x80x4,80,80,4,,,8,4
 Square hollow section (EN 10219),EN,shs,80x80x5,80,80,5,,,10,5
+Square hollow section (EN 10219),EN,shs,80x80x6,80,80,6,,,12,6
+Square hollow section (EN 10219),EN,shs,90x90x5,90,90,5,,,10,5
+Square hollow section (EN 10219),EN,shs,100x100x4,100,100,4,,,8,4
+Square hollow section (EN 10219),EN,shs,100x100x5,100,100,5,,,10,5
 Square hollow section (EN 10219),EN,shs,100x100x6,100,100,6,,,12,6
+Square hollow section (EN 10219),EN,shs,100x100x8,100,100,8,,,20,12
+Square hollow section (EN 10219),EN,shs,120x120x5,120,120,5,,,10,5
+Square hollow section (EN 10219),EN,shs,120x120x6,120,120,6,,,12,6
 Square hollow section (EN 10219),EN,shs,120x120x8,120,120,8,,,20,12
+Square hollow section (EN 10219),EN,shs,140x140x6,140,140,6,,,12,6
+Square hollow section (EN 10219),EN,shs,150x150x6,150,150,6,,,12,6
+Square hollow section (EN 10219),EN,shs,150x150x8,150,150,8,,,20,12
+Square hollow section (EN 10219),EN,shs,160x160x8,160,160,8,,,20,12
+Square hollow section (EN 10219),EN,shs,200x200x8,200,200,8,,,20,12
+Square hollow section (EN 10219),EN,shs,200x200x10,200,200,10,,,25,15
+Square hollow section (EN 10219),EN,shs,250x250x10,250,250,10,,,25,15
+Square hollow section (EN 10219),EN,shs,300x300x12.5,300,300,12.5,,,37.5,25
 Rectangular hollow section (EN 10219),EN,rhs,40x20x2,40,20,2,,,4,2
+Rectangular hollow section (EN 10219),EN,rhs,50x30x2,50,30,2,,,4,2
 Rectangular hollow section (EN 10219),EN,rhs,50x30x3,50,30,3,,,6,3
 Rectangular hollow section (EN 10219),EN,rhs,60x40x3,60,40,3,,,6,3
+Rectangular hollow section (EN 10219),EN,rhs,60x40x4,60,40,4,,,8,4
+Rectangular hollow section (EN 10219),EN,rhs,80x40x3,80,40,3,,,6,3
 Rectangular hollow section (EN 10219),EN,rhs,80x40x4,80,40,4,,,8,4
+Rectangular hollow section (EN 10219),EN,rhs,80x60x4,80,60,4,,,8,4
+Rectangular hollow section (EN 10219),EN,rhs,100x40x4,100,40,4,,,8,4
 Rectangular hollow section (EN 10219),EN,rhs,100x50x4,100,50,4,,,8,4
+Rectangular hollow section (EN 10219),EN,rhs,100x60x4,100,60,4,,,8,4
+Rectangular hollow section (EN 10219),EN,rhs,100x60x5,100,60,5,,,10,5
+Rectangular hollow section (EN 10219),EN,rhs,120x60x4,120,60,4,,,8,4
 Rectangular hollow section (EN 10219),EN,rhs,120x60x5,120,60,5,,,10,5
+Rectangular hollow section (EN 10219),EN,rhs,120x80x5,120,80,5,,,10,5
+Rectangular hollow section (EN 10219),EN,rhs,140x80x5,140,80,5,,,10,5
+Rectangular hollow section (EN 10219),EN,rhs,150x100x5,150,100,5,,,10,5
+Rectangular hollow section (EN 10219),EN,rhs,150x100x6,150,100,6,,,12,6
+Rectangular hollow section (EN 10219),EN,rhs,160x80x6,160,80,6,,,12,6
+Rectangular hollow section (EN 10219),EN,rhs,200x100x6,200,100,6,,,12,6
+Rectangular hollow section (EN 10219),EN,rhs,200x100x8,200,100,8,,,20,12
+Rectangular hollow section (EN 10219),EN,rhs,250x150x8,250,150,8,,,20,12
+Rectangular hollow section (EN 10219),EN,rhs,300x200x10,300,200,10,,,25,15
 Circular hollow section (EN 10219),EN,chs,21.3x2.0,21.3,,2.0,,,,
 Circular hollow section (EN 10219),EN,chs,26.9x2.3,26.9,,2.3,,,,
 Circular hollow section (EN 10219),EN,chs,33.7x2.6,33.7,,2.6,,,,
@@ -52,14 +97,35 @@ Circular hollow section (EN 10219),EN,chs,48.3x3.2,48.3,,3.2,,,,
 Circular hollow section (EN 10219),EN,chs,60.3x3.2,60.3,,3.2,,,,
 Circular hollow section (EN 10219),EN,chs,76.1x3.2,76.1,,3.2,,,,
 Circular hollow section (EN 10219),EN,chs,88.9x4.0,88.9,,4.0,,,,
+Circular hollow section (EN 10219),EN,chs,101.6x4.0,101.6,,4,,,,
+Circular hollow section (EN 10219),EN,chs,114.3x4.0,114.3,,4,,,,
+Circular hollow section (EN 10219),EN,chs,114.3x5.0,114.3,,5,,,,
+Circular hollow section (EN 10219),EN,chs,139.7x5.0,139.7,,5,,,,
+Circular hollow section (EN 10219),EN,chs,168.3x5.0,168.3,,5,,,,
+Circular hollow section (EN 10219),EN,chs,168.3x6.3,168.3,,6.3,,,,
+Circular hollow section (EN 10219),EN,chs,219.1x6.3,219.1,,6.3,,,,
+Circular hollow section (EN 10219),EN,chs,273.0x8.0,273,,8,,,,
+Circular hollow section (EN 10219),EN,chs,323.9x10.0,323.9,,10,,,,
 Equal angle (EN 10056-1),EN,angle,L 20x20x3,20,20,3,,,3.5,2
 Equal angle (EN 10056-1),EN,angle,L 25x25x3,25,25,3,,,3.5,2
 Equal angle (EN 10056-1),EN,angle,L 30x30x3,30,30,3,,,5,2.5
 Equal angle (EN 10056-1),EN,angle,L 40x40x4,40,40,4,,,6,3
+Equal angle (EN 10056-1),EN,angle,L 45x45x5,45,45,5,,,7,3.5
 Equal angle (EN 10056-1),EN,angle,L 50x50x5,50,50,5,,,7,3.5
 Equal angle (EN 10056-1),EN,angle,L 60x60x6,60,60,6,,,8,4
+Equal angle (EN 10056-1),EN,angle,L 60x60x8,60,60,8,,,8,4
 Equal angle (EN 10056-1),EN,angle,L 70x70x7,70,70,7,,,9,4.5
 Equal angle (EN 10056-1),EN,angle,L 80x80x8,80,80,8,,,10,5
+Equal angle (EN 10056-1),EN,angle,L 80x80x10,80,80,10,,,10,5
+Equal angle (EN 10056-1),EN,angle,L 90x90x9,90,90,9,,,11,5.5
+Equal angle (EN 10056-1),EN,angle,L 100x100x10,100,100,10,,,12,6
+Equal angle (EN 10056-1),EN,angle,L 100x100x12,100,100,12,,,12,6
+Equal angle (EN 10056-1),EN,angle,L 120x120x10,120,120,10,,,13,6.5
+Equal angle (EN 10056-1),EN,angle,L 120x120x12,120,120,12,,,13,6.5
+Equal angle (EN 10056-1),EN,angle,L 150x150x12,150,150,12,,,16,8
+Equal angle (EN 10056-1),EN,angle,L 150x150x15,150,150,15,,,16,8
+Equal angle (EN 10056-1),EN,angle,L 200x200x16,200,200,16,,,18,9
+Equal angle (EN 10056-1),EN,angle,L 200x200x20,200,200,20,,,18,9
 IPE beam (EN 10365),EN,ibeam,IPE 80,80,46,,3.8,5.2,5,
 IPE beam (EN 10365),EN,ibeam,IPE 100,100,55,,4.1,5.7,7,
 IPE beam (EN 10365),EN,ibeam,IPE 120,120,64,,4.4,6.3,7,
@@ -69,35 +135,99 @@ IPE beam (EN 10365),EN,ibeam,IPE 180,180,91,,5.3,8.0,9,
 IPE beam (EN 10365),EN,ibeam,IPE 200,200,100,,5.6,8.5,12,
 IPE beam (EN 10365),EN,ibeam,IPE 220,220,110,,5.9,9.2,12,
 IPE beam (EN 10365),EN,ibeam,IPE 240,240,120,,6.2,9.8,15,
+IPE beam (EN 10365),EN,ibeam,IPE 270,270,135,,6.6,10.2,15,
+IPE beam (EN 10365),EN,ibeam,IPE 300,300,150,,7.1,10.7,15,
+IPE beam (EN 10365),EN,ibeam,IPE 330,330,160,,7.5,11.5,18,
+IPE beam (EN 10365),EN,ibeam,IPE 360,360,170,,8,12.7,18,
+IPE beam (EN 10365),EN,ibeam,IPE 400,400,180,,8.6,13.5,21,
+IPE beam (EN 10365),EN,ibeam,IPE 450,450,190,,9.4,14.6,21,
+IPE beam (EN 10365),EN,ibeam,IPE 500,500,200,,10.2,16,21,
+IPE beam (EN 10365),EN,ibeam,IPE 550,550,210,,11.1,17.2,24,
+IPE beam (EN 10365),EN,ibeam,IPE 600,600,220,,12,19,24,
 HEA beam (EN 10365),EN,ibeam,HEA 100,96,100,,5.0,8.0,12,
 HEA beam (EN 10365),EN,ibeam,HEA 120,114,120,,5.0,8.0,12,
 HEA beam (EN 10365),EN,ibeam,HEA 140,133,140,,5.5,8.5,12,
 HEA beam (EN 10365),EN,ibeam,HEA 160,152,160,,6.0,9.0,15,
+HEA beam (EN 10365),EN,ibeam,HEA 180,171,180,,6,9.5,15,
 HEA beam (EN 10365),EN,ibeam,HEA 200,190,200,,6.5,10.0,18,
+HEA beam (EN 10365),EN,ibeam,HEA 220,210,220,,7,11,18,
+HEA beam (EN 10365),EN,ibeam,HEA 240,230,240,,7.5,12,21,
+HEA beam (EN 10365),EN,ibeam,HEA 260,250,260,,7.5,12.5,24,
+HEA beam (EN 10365),EN,ibeam,HEA 280,270,280,,8,13,24,
+HEA beam (EN 10365),EN,ibeam,HEA 300,290,300,,8.5,14,27,
+HEA beam (EN 10365),EN,ibeam,HEA 320,310,300,,9,15.5,27,
+HEA beam (EN 10365),EN,ibeam,HEA 340,330,300,,9.5,16.5,27,
+HEA beam (EN 10365),EN,ibeam,HEA 360,350,300,,10,17.5,27,
+HEA beam (EN 10365),EN,ibeam,HEA 400,390,300,,11,19,27,
+HEA beam (EN 10365),EN,ibeam,HEA 450,440,300,,11.5,21,27,
+HEA beam (EN 10365),EN,ibeam,HEA 500,490,300,,12,23,27,
+HEA beam (EN 10365),EN,ibeam,HEA 550,540,300,,12.5,24,27,
+HEA beam (EN 10365),EN,ibeam,HEA 600,590,300,,13,25,27,
 HEB beam (EN 10365),EN,ibeam,HEB 100,100,100,,6.0,10.0,12,
 HEB beam (EN 10365),EN,ibeam,HEB 120,120,120,,6.5,11.0,12,
 HEB beam (EN 10365),EN,ibeam,HEB 140,140,140,,7.0,12.0,12,
 HEB beam (EN 10365),EN,ibeam,HEB 160,160,160,,8.0,13.0,15,
+HEB beam (EN 10365),EN,ibeam,HEB 180,180,180,,8.5,14,15,
 HEB beam (EN 10365),EN,ibeam,HEB 200,200,200,,9.0,15.0,18,
+HEB beam (EN 10365),EN,ibeam,HEB 220,220,220,,9.5,16,18,
+HEB beam (EN 10365),EN,ibeam,HEB 240,240,240,,10,17,21,
+HEB beam (EN 10365),EN,ibeam,HEB 260,260,260,,10,17.5,24,
+HEB beam (EN 10365),EN,ibeam,HEB 280,280,280,,10.5,18,24,
+HEB beam (EN 10365),EN,ibeam,HEB 300,300,300,,11,19,27,
+HEB beam (EN 10365),EN,ibeam,HEB 320,320,300,,11.5,20.5,27,
+HEB beam (EN 10365),EN,ibeam,HEB 340,340,300,,12,21.5,27,
+HEB beam (EN 10365),EN,ibeam,HEB 360,360,300,,12.5,22.5,27,
+HEB beam (EN 10365),EN,ibeam,HEB 400,400,300,,13.5,24,27,
+HEB beam (EN 10365),EN,ibeam,HEB 450,450,300,,14,26,27,
+HEB beam (EN 10365),EN,ibeam,HEB 500,500,300,,14.5,28,27,
+HEB beam (EN 10365),EN,ibeam,HEB 550,550,300,,15,29,27,
+HEB beam (EN 10365),EN,ibeam,HEB 600,600,300,,15.5,30,27,
 Flat bar (EN 10058),EN,flat,20x3,,20,3,,,,
 Flat bar (EN 10058),EN,flat,20x5,,20,5,,,,
+Flat bar (EN 10058),EN,flat,25x5,,25,5,,,,
 Flat bar (EN 10058),EN,flat,30x5,,30,5,,,,
+Flat bar (EN 10058),EN,flat,30x10,,30,10,,,,
 Flat bar (EN 10058),EN,flat,40x5,,40,5,,,,
 Flat bar (EN 10058),EN,flat,40x8,,40,8,,,,
+Flat bar (EN 10058),EN,flat,50x5,,50,5,,,,
+Flat bar (EN 10058),EN,flat,50x8,,50,8,,,,
 Flat bar (EN 10058),EN,flat,50x10,,50,10,,,,
+Flat bar (EN 10058),EN,flat,60x8,,60,8,,,,
 Flat bar (EN 10058),EN,flat,60x10,,60,10,,,,
+Flat bar (EN 10058),EN,flat,80x8,,80,8,,,,
+Flat bar (EN 10058),EN,flat,80x10,,80,10,,,,
+Flat bar (EN 10058),EN,flat,100x10,,100,10,,,,
+Flat bar (EN 10058),EN,flat,100x12,,100,12,,,,
+Flat bar (EN 10058),EN,flat,120x12,,120,12,,,,
+Flat bar (EN 10058),EN,flat,150x10,,150,10,,,,
+Flat bar (EN 10058),EN,flat,200x10,,200,10,,,,
+Flat bar (EN 10058),EN,flat,200x20,,200,20,,,,
+Round bar (EN 10060),EN,bar,D8,8,,,,,,
 Round bar (EN 10060),EN,bar,D10,10,,,,,,
 Round bar (EN 10060),EN,bar,D12,12,,,,,,
 Round bar (EN 10060),EN,bar,D16,16,,,,,,
 Round bar (EN 10060),EN,bar,D20,20,,,,,,
 Round bar (EN 10060),EN,bar,D25,25,,,,,,
 Round bar (EN 10060),EN,bar,D30,30,,,,,,
+Round bar (EN 10060),EN,bar,D35,35,,,,,,
+Round bar (EN 10060),EN,bar,D40,40,,,,,,
+Round bar (EN 10060),EN,bar,D45,45,,,,,,
+Round bar (EN 10060),EN,bar,D50,50,,,,,,
+Round bar (EN 10060),EN,bar,D60,60,,,,,,
+Round bar (EN 10060),EN,bar,D70,70,,,,,,
+Round bar (EN 10060),EN,bar,D80,80,,,,,,
+Round bar (EN 10060),EN,bar,D100,100,,,,,,
 HEM beam (EN 10365),EN,ibeam,HEM 100,120,106,,12,20,12,
 HEM beam (EN 10365),EN,ibeam,HEM 120,140,126,,12.5,21,12,
 HEM beam (EN 10365),EN,ibeam,HEM 140,160,146,,13,22,12,
 HEM beam (EN 10365),EN,ibeam,HEM 160,180,166,,14,23,15,
 HEM beam (EN 10365),EN,ibeam,HEM 180,200,186,,14.5,24,15,
 HEM beam (EN 10365),EN,ibeam,HEM 200,220,206,,15,25,18,
+HEM beam (EN 10365),EN,ibeam,HEM 220,240,226,,15.5,26,18,
+HEM beam (EN 10365),EN,ibeam,HEM 240,270,248,,18,32,21,
+HEM beam (EN 10365),EN,ibeam,HEM 260,290,268,,18,32.5,24,
+HEM beam (EN 10365),EN,ibeam,HEM 280,310,288,,18.5,33,24,
+HEM beam (EN 10365),EN,ibeam,HEM 300,340,310,,21,39,27,
 UPE channel (EN 10365),EN,channel,UPE 80,80,50,,4,7,10,
 UPE channel (EN 10365),EN,channel,UPE 100,100,55,,4.5,7.5,10,
 UPE channel (EN 10365),EN,channel,UPE 120,120,60,,5,8,12,
@@ -105,16 +235,35 @@ UPE channel (EN 10365),EN,channel,UPE 140,140,65,,5,9,12,
 UPE channel (EN 10365),EN,channel,UPE 160,160,70,,5.5,9.5,12,
 UPE channel (EN 10365),EN,channel,UPE 180,180,75,,5.5,10.5,12,
 UPE channel (EN 10365),EN,channel,UPE 200,200,80,,6,11,13,
+UPE channel (EN 10365),EN,channel,UPE 220,220,85,,6.5,12,13,
+UPE channel (EN 10365),EN,channel,UPE 240,240,90,,7,12.5,15,
+UPE channel (EN 10365),EN,channel,UPE 270,270,95,,7.5,13.5,15,
+UPE channel (EN 10365),EN,channel,UPE 300,300,100,,9.5,15,15,
 Unequal angle (EN 10056-1),EN,angle,L 40x20x4,40,20,4,,,4,2
 Unequal angle (EN 10056-1),EN,angle,L 60x40x5,60,40,5,,,6,3
 Unequal angle (EN 10056-1),EN,angle,L 60x40x6,60,40,6,,,6,3
+Unequal angle (EN 10056-1),EN,angle,L 75x50x6,75,50,6,,,7,3.5
 Unequal angle (EN 10056-1),EN,angle,L 80x40x6,80,40,6,,,7,3.5
 Unequal angle (EN 10056-1),EN,angle,L 100x50x8,100,50,8,,,9,4.5
+Unequal angle (EN 10056-1),EN,angle,L 100x65x7,100,65,7,,,10,5
+Unequal angle (EN 10056-1),EN,angle,L 100x75x8,100,75,8,,,10,5
+Unequal angle (EN 10056-1),EN,angle,L 120x80x8,120,80,8,,,11,5.5
+Unequal angle (EN 10056-1),EN,angle,L 150x90x10,150,90,10,,,12,6
+Unequal angle (EN 10056-1),EN,angle,L 150x100x10,150,100,10,,,12,6
+Unequal angle (EN 10056-1),EN,angle,L 200x100x10,200,100,10,,,15,7.5
 T section (EN 10055),EN,tee,T 30,30,30,4,,,4,2
+T section (EN 10055),EN,tee,T 35,35,35,4.5,,,4.5,2.25
 T section (EN 10055),EN,tee,T 40,40,40,5,,,5,2.5
+T section (EN 10055),EN,tee,T 45,45,45,5.5,,,5.5,2.75
 T section (EN 10055),EN,tee,T 50,50,50,6,,,6,3
 T section (EN 10055),EN,tee,T 60,60,60,7,,,7,3.5
+T section (EN 10055),EN,tee,T 70,70,70,8,,,8,4
 T section (EN 10055),EN,tee,T 80,80,80,9,,,9,4.5
+T section (EN 10055),EN,tee,T 100,100,100,11,,,11,5.5
+T section (EN 10055),EN,tee,T 120,120,120,13,,,13,6.5
+T section (EN 10055),EN,tee,T 140,140,140,15,,,15,7.5
+UPN channel (EN 10365),EN,upn,UPN 50,50,38,,5,7,7,3.5
+UPN channel (EN 10365),EN,upn,UPN 65,65,42,,5.5,7.5,7.5,4
 UPN channel (EN 10365),EN,upn,UPN 80,80,45,,6,8,8,4
 UPN channel (EN 10365),EN,upn,UPN 100,100,50,,6,8.5,8.5,4.5
 UPN channel (EN 10365),EN,upn,UPN 120,120,55,,7,9,9,4.5
@@ -122,6 +271,11 @@ UPN channel (EN 10365),EN,upn,UPN 140,140,60,,7,10,10,5
 UPN channel (EN 10365),EN,upn,UPN 160,160,65,,7.5,10.5,10.5,5.5
 UPN channel (EN 10365),EN,upn,UPN 180,180,70,,8,11,11,5.5
 UPN channel (EN 10365),EN,upn,UPN 200,200,75,,8.5,11.5,11.5,6
+UPN channel (EN 10365),EN,upn,UPN 220,220,80,,9,12.5,12.5,6.5
+UPN channel (EN 10365),EN,upn,UPN 240,240,85,,9.5,13,13,6.5
+UPN channel (EN 10365),EN,upn,UPN 260,260,90,,10,14,14,7
+UPN channel (EN 10365),EN,upn,UPN 280,280,95,,10,15,15,7.5
+UPN channel (EN 10365),EN,upn,UPN 300,300,100,,10,16,16,8
 IPN beam (EN 10365),EN,ipn,IPN 80,80,42,,3.9,5.9,3.9,2.3
 IPN beam (EN 10365),EN,ipn,IPN 100,100,50,,4.5,6.8,4.5,2.7
 IPN beam (EN 10365),EN,ipn,IPN 120,120,58,,5.1,7.7,5.1,3.1
@@ -129,14 +283,25 @@ IPN beam (EN 10365),EN,ipn,IPN 140,140,66,,5.7,8.6,5.7,3.4
 IPN beam (EN 10365),EN,ipn,IPN 160,160,74,,6.3,9.5,6.3,3.8
 IPN beam (EN 10365),EN,ipn,IPN 180,180,82,,6.9,10.4,6.9,4.1
 IPN beam (EN 10365),EN,ipn,IPN 200,200,90,,7.5,11.3,7.5,4.5
+IPN beam (EN 10365),EN,ipn,IPN 220,220,98,,8.1,12.2,8.1,4.9
+IPN beam (EN 10365),EN,ipn,IPN 240,240,106,,8.7,13.1,8.7,5.2
+IPN beam (EN 10365),EN,ipn,IPN 260,260,113,,9.4,14.1,9.4,5.6
+IPN beam (EN 10365),EN,ipn,IPN 280,280,119,,10.1,15.2,10.1,6.1
+IPN beam (EN 10365),EN,ipn,IPN 300,300,125,,10.8,16.2,10.8,6.5
+Square bar (EN 10059),EN,sqbar,8,8,,,,,,
 Square bar (EN 10059),EN,sqbar,10,10,,,,,,
 Square bar (EN 10059),EN,sqbar,12,12,,,,,,
 Square bar (EN 10059),EN,sqbar,16,16,,,,,,
 Square bar (EN 10059),EN,sqbar,20,20,,,,,,
 Square bar (EN 10059),EN,sqbar,25,25,,,,,,
 Square bar (EN 10059),EN,sqbar,30,30,,,,,,
+Square bar (EN 10059),EN,sqbar,35,35,,,,,,
 Square bar (EN 10059),EN,sqbar,40,40,,,,,,
 Square bar (EN 10059),EN,sqbar,50,50,,,,,,
+Square bar (EN 10059),EN,sqbar,60,60,,,,,,
+Square bar (EN 10059),EN,sqbar,80,80,,,,,,
+Square bar (EN 10059),EN,sqbar,100,100,,,,,,
+Hexagon bar (EN 10061),EN,hexbar,8,8,,,,,,
 Hexagon bar (EN 10061),EN,hexbar,10,10,,,,,,
 Hexagon bar (EN 10061),EN,hexbar,13,13,,,,,,
 Hexagon bar (EN 10061),EN,hexbar,17,17,,,,,,
@@ -147,6 +312,10 @@ Hexagon bar (EN 10061),EN,hexbar,27,27,,,,,,
 Hexagon bar (EN 10061),EN,hexbar,30,30,,,,,,
 Hexagon bar (EN 10061),EN,hexbar,36,36,,,,,,
 Hexagon bar (EN 10061),EN,hexbar,41,41,,,,,,
+Hexagon bar (EN 10061),EN,hexbar,46,46,,,,,,
+Hexagon bar (EN 10061),EN,hexbar,50,50,,,,,,
+Hexagon bar (EN 10061),EN,hexbar,55,55,,,,,,
+Hexagon bar (EN 10061),EN,hexbar,60,60,,,,,,
 Cold-formed lipped channel (EN 10162),EN,ccf,C100x50x15x2,100,50,2,,15,2,
 Cold-formed lipped channel (EN 10162),EN,ccf,C120x50x20x2,120,50,2,,20,2,
 Cold-formed lipped channel (EN 10162),EN,ccf,C150x60x20x2.5,150,60,2.5,,20,2.5,
@@ -165,10 +334,20 @@ W shape (ASTM A6),ANSI,ibeam,W10x33,247.142,202.184,,7.366,11.049,10.16,
 W shape (ASTM A6),ANSI,ibeam,W12x26,309.88,164.846,,5.842,9.652,7.62,
 W shape (ASTM A6),ANSI,ibeam,W12x40,302.26,203.454,,7.493,13.081,10.16,
 W shape (ASTM A6),ANSI,ibeam,W14x22,347.98,127,,5.842,8.509,7.62,
+W shape (ASTM A6),ANSI,ibeam,W14x30,350.52,170.942,,6.858,9.779,10.16,
+W shape (ASTM A6),ANSI,ibeam,W14x48,350.52,203.962,,8.636,15.113,15.113,
 W shape (ASTM A6),ANSI,ibeam,W16x26,398.78,139.7,,6.35,8.763,7.62,
+W shape (ASTM A6),ANSI,ibeam,W16x40,406.4,177.8,,7.747,12.827,10.16,
 W shape (ASTM A6),ANSI,ibeam,W18x35,449.58,152.4,,7.62,10.795,8.89,
+W shape (ASTM A6),ANSI,ibeam,W18x50,457.2,190.5,,9.017,14.478,10.16,
 W shape (ASTM A6),ANSI,ibeam,W21x44,525.78,165.1,,8.89,11.43,10.16,
+W shape (ASTM A6),ANSI,ibeam,W21x62,533.4,209.296,,10.16,15.621,12.827,
 W shape (ASTM A6),ANSI,ibeam,W24x55,599.44,178.054,,10.033,12.827,12.7,
+W shape (ASTM A6),ANSI,ibeam,W24x76,607.06,228.346,,11.176,17.272,12.7,
+W shape (ASTM A6),ANSI,ibeam,W27x94,683.26,254,,12.446,18.923,15.113,
+W shape (ASTM A6),ANSI,ibeam,W30x108,756.92,266.7,,13.843,19.304,14.732,
+W shape (ASTM A6),ANSI,ibeam,W33x130,840.74,292.1,,14.732,21.717,14.859,
+W shape (ASTM A6),ANSI,ibeam,W36x150,911.86,304.8,,15.875,23.876,19.05,
 Pipe Schedule 40 (ASME B36.10),ANSI,chs,NPS 1/2,21.336,,2.769,,,,
 Pipe Schedule 40 (ASME B36.10),ANSI,chs,NPS 3/4,26.67,,2.87,,,,
 Pipe Schedule 40 (ASME B36.10),ANSI,chs,NPS 1,33.401,,3.378,,,,
@@ -180,17 +359,88 @@ Pipe Schedule 40 (ASME B36.10),ANSI,chs,NPS 3,88.9,,5.486,,,,
 Pipe Schedule 40 (ASME B36.10),ANSI,chs,NPS 4,114.3,,6.02,,,,
 Pipe Schedule 40 (ASME B36.10),ANSI,chs,NPS 5,141.3,,6.553,,,,
 Pipe Schedule 40 (ASME B36.10),ANSI,chs,NPS 6,168.275,,7.112,,,,
+Pipe Schedule 40 (ASME B36.10),ANSI,chs,NPS 8,219.075,,8.1788,,,,
+Pipe Schedule 40 (ASME B36.10),ANSI,chs,NPS 10,273.05,,9.271,,,,
+Pipe Schedule 40 (ASME B36.10),ANSI,chs,NPS 12,323.85,,10.3124,,,,
 Equal angle (AISC),ANSI,angle,L2x2x1/4,50.8,50.8,6.35,,,6.35,3.175
+Equal angle (AISC),ANSI,angle,L2-1/2x2-1/2x1/4,63.5,63.5,6.35,,,6.35,3.175
 Equal angle (AISC),ANSI,angle,L3x3x1/4,76.2,76.2,6.35,,,6.35,3.175
 Equal angle (AISC),ANSI,angle,L3x3x3/8,76.2,76.2,9.525,,,9.525,4.762
 Equal angle (AISC),ANSI,angle,L4x4x3/8,101.6,101.6,9.525,,,9.525,4.762
 Equal angle (AISC),ANSI,angle,L4x4x1/2,101.6,101.6,12.7,,,12.7,6.35
+Equal angle (AISC),ANSI,angle,L5x5x1/2,127,127,12.7,,,12.7,6.35
 Equal angle (AISC),ANSI,angle,L6x6x1/2,152.4,152.4,12.7,,,12.7,6.35
+Equal angle (AISC),ANSI,angle,L8x8x1/2,203.2,203.2,12.7,,,12.7,6.35
+Equal angle (AISC),ANSI,angle,L8x8x1,203.2,203.2,25.4,,,25.4,12.7
 Square HSS (ASTM A500),ANSI,shs,HSS2x2x1/8,50.8,50.8,2.946,,,5.893,2.946
+Square HSS (ASTM A500),ANSI,shs,HSS2-1/2x2-1/2x3/16,63.5,63.5,4.4196,,,8.8392,4.4196
 Square HSS (ASTM A500),ANSI,shs,HSS3x3x3/16,76.2,76.2,4.42,,,8.839,4.42
+Square HSS (ASTM A500),ANSI,shs,HSS3x3x1/4,76.2,76.2,5.9182,,,11.8364,5.9182
 Square HSS (ASTM A500),ANSI,shs,HSS4x4x1/4,101.6,101.6,5.918,,,11.836,5.918
+Square HSS (ASTM A500),ANSI,shs,HSS4x4x3/8,101.6,101.6,8.8646,,,17.7292,8.8646
+Square HSS (ASTM A500),ANSI,shs,HSS5x5x1/4,127,127,5.9182,,,11.8364,5.9182
+Square HSS (ASTM A500),ANSI,shs,HSS5x5x3/8,127,127,8.8646,,,17.7292,8.8646
 Square HSS (ASTM A500),ANSI,shs,HSS6x6x1/4,152.4,152.4,5.918,,,11.836,5.918
 Square HSS (ASTM A500),ANSI,shs,HSS6x6x3/8,152.4,152.4,8.865,,,17.729,8.865
+Square HSS (ASTM A500),ANSI,shs,HSS8x8x3/8,203.2,203.2,8.8646,,,17.7292,8.8646
+Square HSS (ASTM A500),ANSI,shs,HSS8x8x1/2,203.2,203.2,11.811,,,23.622,11.811
+Square HSS (ASTM A500),ANSI,shs,HSS10x10x1/2,254,254,11.811,,,23.622,11.811
+S shape (ASTM A6),ANSI,sbeam,S3x5.7,76.2,59.182,,4.318,6.604,4.953,1.9812
+S shape (ASTM A6),ANSI,sbeam,S4x7.7,101.6,67.564,,4.9022,7.4422,5.5816,2.2327
+S shape (ASTM A6),ANSI,sbeam,S5x10,127,76.2,,5.4356,8.2804,6.2103,2.4841
+S shape (ASTM A6),ANSI,sbeam,S6x12.5,152.4,84.582,,5.8928,9.1186,6.8389,2.7356
+S shape (ASTM A6),ANSI,sbeam,S8x18.4,203.2,101.6,,6.8834,10.8204,8.1153,3.2461
+S shape (ASTM A6),ANSI,sbeam,S10x25.4,254,118.364,,7.8994,12.4714,9.3535,3.7414
+S shape (ASTM A6),ANSI,sbeam,S12x31.8,304.8,127,,8.89,13.8176,10.3632,4.1453
+S shape (ASTM A6),ANSI,sbeam,S15x42.9,381,139.7,,10.4394,15.7988,11.8491,4.7396
+S shape (ASTM A6),ANSI,sbeam,S18x54.7,457.2,152.4,,11.7094,17.5514,13.1635,5.2654
+S shape (ASTM A6),ANSI,sbeam,S20x66,508,159.004,,12.827,20.193,15.1448,6.0579
+S shape (ASTM A6),ANSI,sbeam,S24x80,609.6,177.8,,12.7,22.098,16.5735,6.6294
+C channel (ASTM A6),ANSI,cchan,C3x4.1,76.2,35.814,,4.318,6.9342,5.2007,2.0803
+C channel (ASTM A6),ANSI,cchan,C4x5.4,101.6,40.132,,4.6736,7.5184,5.6388,2.2555
+C channel (ASTM A6),ANSI,cchan,C5x6.7,127,44.45,,4.826,8.128,6.096,2.4384
+C channel (ASTM A6),ANSI,cchan,C6x8.2,152.4,48.768,,5.08,8.7122,6.5342,2.6137
+C channel (ASTM A6),ANSI,cchan,C8x11.5,203.2,57.404,,5.588,9.906,7.4295,2.9718
+C channel (ASTM A6),ANSI,cchan,C10x15.3,254,66.04,,6.096,11.0744,8.3058,3.3223
+C channel (ASTM A6),ANSI,cchan,C12x20.7,304.8,74.676,,7.1628,12.7254,9.5441,3.8176
+C channel (ASTM A6),ANSI,cchan,C15x33.9,381,86.36,,10.16,16.51,12.3825,4.953
+WT shape (ASTM A6),ANSI,tee,WT4x9,103.124,133.35,,5.842,8.382,7.62,
+WT shape (ASTM A6),ANSI,tee,WT5x11,129.54,146.05,,6.096,9.144,7.62,
+WT shape (ASTM A6),ANSI,tee,WT6x13,154.94,164.846,,5.842,9.652,7.62,
+WT shape (ASTM A6),ANSI,tee,WT6x20,151.13,203.454,,7.493,13.081,10.16,
+WT shape (ASTM A6),ANSI,tee,WT8x13,199.39,139.7,,6.35,8.763,7.62,
+WT shape (ASTM A6),ANSI,tee,WT9x17.5,224.79,152.4,,7.62,10.795,8.89,
+WT shape (ASTM A6),ANSI,tee,WT10.5x22,262.89,165.1,,8.89,11.43,10.16,
+WT shape (ASTM A6),ANSI,tee,WT12x27.5,299.72,178.054,,10.033,12.827,12.7,
+Unequal angle (AISC),ANSI,angle,L3x2x1/4,76.2,50.8,6.35,,,6.35,3.175
+Unequal angle (AISC),ANSI,angle,L4x3x3/8,101.6,76.2,9.525,,,9.525,4.7625
+Unequal angle (AISC),ANSI,angle,L5x3x3/8,127,76.2,9.525,,,9.525,4.7625
+Unequal angle (AISC),ANSI,angle,L6x4x1/2,152.4,101.6,12.7,,,12.7,6.35
+Unequal angle (AISC),ANSI,angle,L8x4x3/4,203.2,101.6,19.05,,,19.05,9.525
+Unequal angle (AISC),ANSI,angle,L8x6x1/2,203.2,152.4,12.7,,,12.7,6.35
+Rectangular HSS (ASTM A500),ANSI,rhs,HSS3x2x3/16,76.2,50.8,4.4196,,,8.8392,4.4196
+Rectangular HSS (ASTM A500),ANSI,rhs,HSS4x2x1/4,101.6,50.8,5.9182,,,11.8364,5.9182
+Rectangular HSS (ASTM A500),ANSI,rhs,HSS6x3x3/16,152.4,76.2,4.4196,,,8.8392,4.4196
+Rectangular HSS (ASTM A500),ANSI,rhs,HSS6x4x1/4,152.4,101.6,5.9182,,,11.8364,5.9182
+Rectangular HSS (ASTM A500),ANSI,rhs,HSS8x4x1/4,203.2,101.6,5.9182,,,11.8364,5.9182
+Rectangular HSS (ASTM A500),ANSI,rhs,HSS8x6x5/16,203.2,152.4,7.3914,,,14.7828,7.3914
+Rectangular HSS (ASTM A500),ANSI,rhs,HSS10x6x3/8,254,152.4,8.8646,,,17.7292,8.8646
+Rectangular HSS (ASTM A500),ANSI,rhs,HSS12x8x1/2,304.8,203.2,11.811,,,23.622,11.811
+Round HSS (ASTM A500),ANSI,chs,HSS2.375x0.154,60.325,,3.6322,,,,
+Round HSS (ASTM A500),ANSI,chs,HSS3.500x0.216,88.9,,5.1054,,,,
+Round HSS (ASTM A500),ANSI,chs,HSS4.500x0.237,114.3,,5.588,,,,
+Round HSS (ASTM A500),ANSI,chs,HSS6.625x0.280,168.275,,6.604,,,,
+Round HSS (ASTM A500),ANSI,chs,HSS8.625x0.322,219.075,,7.62,,,,
+Pipe Schedule 80 (ASME B36.10),ANSI,chs,NPS 1/2,21.336,,3.7338,,,,
+Pipe Schedule 80 (ASME B36.10),ANSI,chs,NPS 3/4,26.67,,3.9116,,,,
+Pipe Schedule 80 (ASME B36.10),ANSI,chs,NPS 1,33.401,,4.5466,,,,
+Pipe Schedule 80 (ASME B36.10),ANSI,chs,NPS 1-1/4,42.164,,4.8514,,,,
+Pipe Schedule 80 (ASME B36.10),ANSI,chs,NPS 1-1/2,48.26,,5.08,,,,
+Pipe Schedule 80 (ASME B36.10),ANSI,chs,NPS 2,60.325,,5.5372,,,,
+Pipe Schedule 80 (ASME B36.10),ANSI,chs,NPS 2-1/2,73.025,,7.0104,,,,
+Pipe Schedule 80 (ASME B36.10),ANSI,chs,NPS 3,88.9,,7.62,,,,
+Pipe Schedule 80 (ASME B36.10),ANSI,chs,NPS 4,114.3,,8.5598,,,,
+Pipe Schedule 80 (ASME B36.10),ANSI,chs,NPS 6,168.275,,10.9728,,,,
 Strut profile slot 8 R30 (Bosch Rexroth),Other,tslot,30x30,30,30,2.2,8,9,7.3,1,30,310,16.5,4.75,2.8,2.8,0.29
 Strut profile slot 8 R30 (Bosch Rexroth),Other,tslot,30x60,30,60,2.2,8,9,7.3,1,30,550,16.5,4.75,5.1,19.6,2.6
 Strut profile slot 10 R40 (Bosch Rexroth),Other,tslot,40x40L,40,40,3,10,12.5,10,1,40,560,20.1,6,9.1,9.1,1.3

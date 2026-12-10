@@ -421,13 +421,21 @@ impl SectionData {
             dims: [s.h, s.b, s.t, s.tw, s.tf, s.r1, s.r2],
             // A T-slot section is stored as its outline: its grid and area
             // need no new field, and older builds read it as a custom one.
-            loops: if s.shape == crate::part::frame::Shape::TSlot {
+            // So are the American S beams and C channels (2:12 flanges): an
+            // older build knows no such template.
+            loops: if stored_as_outline(s) {
                 s.loops()
             } else {
                 s.custom.clone()
             },
         }
     }
+}
+
+/// Sections stored as their outline (`custom`), see [`SectionData::of`].
+fn stored_as_outline(s: &Section) -> bool {
+    use crate::part::frame::Shape::*;
+    matches!(s.shape, TSlot | IBeamSloped | ChannelSloped)
 }
 
 fn shape_name(s: &Section) -> &'static str {
@@ -448,13 +456,25 @@ fn shape_name(s: &Section) -> &'static str {
         HexBar => "hexbar",
         ZedFormed => "zcf",
         ChannelFormed => "ccf",
-        Custom | TSlot => "custom",
+        Custom | TSlot | IBeamSloped | ChannelSloped => "custom",
     }
 }
 
 impl FrameMember {
     /// The section it was made with.
     pub fn section(&self) -> Option<Section> {
+        // A library section stored as its outline (T-slot, S, C) comes back
+        // as the library's own while it is unchanged: its template keeps the
+        // published moments and the open section's torsion constant.
+        if self.section.shape == "custom" && !self.section.loops.is_empty() {
+            let lib = Library::current();
+            if let Some(s) = lib
+                .find(&self.family, &self.size)
+                .filter(|s| stored_as_outline(s) && SectionData::of(s) == self.section)
+            {
+                return Some(s.clone());
+            }
+        }
         let d = &self.section.dims;
         let line = format!(
             "{},{},{},{},{},{},{},{},{},{},{}",
@@ -4157,6 +4177,46 @@ mod tests {
                 .map(String::as_str),
             Some("SHS 40x40x3")
         );
+    }
+
+    /// An American S beam (2:12 flanges) is stored as its outline, so older
+    /// builds read it as a custom section, and comes back as the library's
+    /// own template (its open section's torsion constant) while unchanged.
+    #[test]
+    fn a_sloped_flange_member_is_stored_as_its_outline() {
+        let (mut p, aid, _) = project();
+        let e = find_edge(&p, aid, Point3::new(200.0, 0.0, 0.0));
+        let mut o = opts();
+        o.family = "S shape (ASTM A6)".into();
+        o.size = "S10x25.4".into();
+        let (_, occs) = insert(
+            &mut p,
+            &Linked::new(),
+            aid,
+            &[e],
+            &o,
+            Library::builtin(),
+            None,
+        )
+        .unwrap();
+        let a = asm(&p, aid);
+        let m = &a.frames[0].members[0];
+        assert_eq!(m.section.shape, "custom");
+        assert!(!m.section.loops.is_empty());
+        let sec = m.section().unwrap();
+        assert_eq!(sec.shape, crate::part::frame::Shape::IBeamSloped);
+        let want = Library::builtin()
+            .find("S shape (ASTM A6)", "S10x25.4")
+            .unwrap()
+            .properties()
+            .area;
+        let v: Real = part(&p, a, occs[0])
+            .exact_bodies
+            .0
+            .iter()
+            .filter_map(|b| b.volume_at(1e-3))
+            .sum();
+        assert!((v - want * 400.0).abs() < 0.003 * want * 400.0, "{v}");
     }
 
     /// Offsets, anchor, rotation and mirror move the section as Inventor's

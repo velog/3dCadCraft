@@ -9,7 +9,7 @@ use super::frame_list::ANCHOR_NAMES;
 use super::part_planned::{PartDialog, Planned};
 use super::theme;
 use crate::assembly::frame::Anchor;
-use crate::part::frame::Library;
+use crate::part::frame::{Library, Section};
 use eframe::egui::{self, Pos2, Rect, Stroke, Vec2};
 
 /// Size of the picture, px.
@@ -115,4 +115,45 @@ pub(super) fn anchor_picker(ui: &mut egui::Ui, d: &mut PartDialog) {
             t.text_weak
         },
     );
+}
+
+/// The section a row of the Family / Size list stands for (rule 23: each row
+/// shows the section's outline beside its name): a family by its middle size,
+/// a size of the chosen family by itself. `None` for other lists.
+pub(super) fn row_section(d: &PartDialog, ti: usize, label: &str, entry: &str) -> Option<Section> {
+    if !shows(d) {
+        return None;
+    }
+    let lib = Library::current();
+    match label {
+        "Family" => {
+            let sizes = lib.sizes(entry);
+            let mid = sizes.get(sizes.len() / 2)?;
+            lib.find(entry, mid).cloned()
+        }
+        "Size" => {
+            let family = super::frame::frame_choice(d, ti, "Family")?;
+            lib.find(&family, entry).cloned()
+        }
+        _ => None,
+    }
+}
+
+/// A section's outline as a small icon (`side` px square), its bounding box
+/// fitted in.
+pub(super) fn section_icon(ui: &mut egui::Ui, sec: &Section, side: f32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(side), egui::Sense::hover());
+    let painter = ui.painter_at(rect.expand(1.0));
+    let t = theme::tokens();
+    let (w, h) = sec.extent();
+    let area = rect.shrink(1.5);
+    let scale = (area.width() as f64 / w.max(1e-6)).min(area.height() as f64 / h.max(1e-6));
+    let c = area.center();
+    let to = |x: f64, y: f64| Pos2::new(c.x + (x * scale) as f32, c.y - (y * scale) as f32);
+    for l in sec.loops() {
+        let pts: Vec<Pos2> = l.points(24).iter().map(|p| to(p.x, p.y)).collect();
+        if pts.len() > 1 {
+            painter.add(egui::Shape::closed_line(pts, Stroke::new(1.2, t.accent)));
+        }
+    }
 }
