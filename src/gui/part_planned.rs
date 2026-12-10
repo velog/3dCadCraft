@@ -3666,16 +3666,40 @@ impl PartDialog {
                 let list: Vec<String> = super::frame::frame_combo(self, at.0, label)
                     .or_else(|| super::bolted::combo(self, at.0, label))
                     .unwrap_or_else(|| opts.iter().map(|o| (*o).to_owned()).collect());
+                // Frame panels: each section row with its outline (rule 23).
+                let icons: Vec<Option<crate::part::frame::Section>> =
+                    if matches!(label, "Family" | "Size") {
+                        list.iter()
+                            .map(|o| super::frame_anchor::row_section(self, at.0, label, o))
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
                 let v = self.indices.entry(at).or_insert(def);
                 *v = (*v).min(list.len().saturating_sub(1));
                 let r = ui.add_enabled_ui(off.is_none(), |ui| {
-                    egui::ComboBox::from_id_salt(("part_planned_combo", self.kind.title(), at))
-                        .selected_text(list.get(*v).map_or("", String::as_str))
-                        .show_ui(ui, |ui| {
-                            for (i, o) in list.iter().enumerate() {
-                                ui.selectable_value(v, i, o.as_str());
-                            }
-                        });
+                    ui.horizontal(|ui| {
+                        if let Some(Some(s)) = icons.get(*v) {
+                            super::frame_anchor::section_icon(ui, s, 18.0);
+                        }
+                        egui::ComboBox::from_id_salt(("part_planned_combo", self.kind.title(), at))
+                            .selected_text(list.get(*v).map_or("", String::as_str))
+                            .show_ui(ui, |ui| {
+                                for (i, o) in list.iter().enumerate() {
+                                    match icons.get(i) {
+                                        Some(Some(s)) => {
+                                            ui.horizontal(|ui| {
+                                                super::frame_anchor::section_icon(ui, s, 16.0);
+                                                ui.selectable_value(v, i, o.as_str());
+                                            });
+                                        }
+                                        _ => {
+                                            ui.selectable_value(v, i, o.as_str());
+                                        }
+                                    }
+                                }
+                            });
+                    });
                 });
                 if let Some(t) = off {
                     r.response.on_disabled_hover_text(t);

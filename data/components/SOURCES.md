@@ -135,3 +135,12 @@ uses ISO 7089's sizes (its chamfer is left out). There is no "ISO 7984": the low
 
 **Not used:** MISUMI. Its terms for CAD data forbid obtaining it in bulk and reusing it beyond designing with its
 products; its catalogue is not a source for this library unless MISUMI agrees.
+
+Steel sections of `data/profiles/profiles.csv` (spec 6.1 §3.11, 2026-12-10): dimensions typed from the standards'
+dimension lists — EN 10365 (IPE, HEA, HEB, HEM, IPN, UPN, UPE), EN 10056-1 (angles), EN 10055 (T), EN 10219-2
+(hollow sections; corner radii by its calculation rule), EN 10058 / 10059 / 10060 / 10061 (bars), EN 10162
+(cold-formed), ASTM A6 as tabulated in the AISC Shapes Database (W, S, C, WT, angles), ASTM A500 (HSS, design wall
+0.93 t), ASME B36.10 (pipe). Each family's computed area (and the strong axis' second moment where the table gives
+one) is checked against the published value in `part::frame` tests (`the_whole_library_matches_its_tables`); not yet
+compared row by row with a public page. ASTM A6 does not tabulate the root and toe radii of S and C shapes: typical
+values (0.75 tf, 0.3 tf) are used.
