@@ -137,7 +137,7 @@ impl CadCraftApp {
                                 name: f.name.as_deref(),
                                 expr: f.expr.as_deref(),
                                 table: &table,
-                                quantity: None,
+                                quantity: f.quantity,
                             };
                             commit = super::valuefield::value_field(ui, &spec);
                         }
