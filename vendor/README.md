@@ -39,6 +39,10 @@ path of our fork's clone (`G:/bs/score6`, branch `solidcore-update6`) until the 
   - `blend.rs` `face_extent`: reads edges through `solidcore_ops::eval_curve::ExactCurve::read`
     (upstream's record evaluator, #28560) instead of the services' `CurveEval`.
 
+Checked (debug): `compat` (31, no volume or name change), `oracle`, `boolean_identity`, `fillet_chain`,
+`fillet_setback`, `surface_goals`, `through_cut` pass; `matrix` gives the same 109 rows (volumes, verdicts)
+as the kernel before, only its known debug overrun (fillet r5 then draft 5°: 1352 ms > 500 ms, 1581 ms before).
+
 ## SolidCraft `f0aff3c` (branch `kernel-update5`, not on main)
 
 The pin moved from `2bddc67` to `f0aff3c08c` (SolidCraft main, 2026-12-08), together with solidcore:
