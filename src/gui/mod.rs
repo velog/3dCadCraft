@@ -1129,6 +1129,8 @@ struct CadCraftApp {
     alias: alias_input::AliasInput,
     /// Letters of a multi-letter alias typed with the field off.
     alias_buf: alias_input::AliasBuffer,
+    /// The rest of an alias whose command started from a unique prefix.
+    alias_tail: alias_input::AliasTail,
     /// The user's aliases and keys (Tools → Customize → Keyboard).
     keymap: keymap::Keymap,
     /// The Customize window.
@@ -1664,6 +1666,7 @@ impl CadCraftApp {
             alias_input: true,
             alias: Default::default(),
             alias_buf: Default::default(),
+            alias_tail: Default::default(),
             keymap: Default::default(),
             customize: Default::default(),
             keymap_tips_dirty: true,

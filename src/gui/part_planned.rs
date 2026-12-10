@@ -4205,6 +4205,13 @@ impl CadCraftApp {
         let Some(d) = self.part_planned.clone() else {
             return;
         };
+        let change = d.kind == Planned::Asm(super::asm_planned::AsmPlanned::FrameChange);
+        // Change renames its members (SHS 40x40x3-3:1 → HEB 200-1:1): the ids stay.
+        let changed = if change {
+            self.picked_members(&d, "members")
+        } else {
+            Vec::new()
+        };
         let done = match d.kind {
             Planned::Asm(super::asm_planned::AsmPlanned::InsertFrame) => self.frame_ok(&d),
             Planned::Asm(super::asm_planned::AsmPlanned::FrameChange) => self.change_ok(&d),
@@ -4220,8 +4227,19 @@ impl CadCraftApp {
         }
         if done && let Some(p) = self.part_planned.as_mut() {
             p.applied();
-            if p.kind == Planned::Asm(super::asm_planned::AsmPlanned::FrameChange) {
+            if change {
                 p.change_base = super::frame::insert_options(p);
+            }
+        }
+        // The member selector shows the members by their new names, and a
+        // second Apply still finds them.
+        if done && change {
+            let labels: Vec<String> = changed
+                .iter()
+                .filter_map(|&id| self.frame_label(id))
+                .collect();
+            if let Some(p) = self.part_planned.as_mut() {
+                p.picks.insert("members", labels);
             }
         }
     }
