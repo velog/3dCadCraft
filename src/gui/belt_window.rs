@@ -194,7 +194,7 @@ const SYNC_CALC: &[Row] = &[
         0,
     ),
     Combo("Type of Load Calculation", LOAD, 0),
-    Num("Power (kW)", 0.5, " kW"),
+    Num("Power (kW)", 0.25, " kW"),
     Num("Speed (rpm)", 1500.0, " rpm"),
     Num("Torque (N·m)", 3.18, " N·m"),
     Num("Service Factor", 1.4, ""),
@@ -971,8 +971,8 @@ impl super::CadCraftApp {
                     let asm_id = app.part_id;
                     let mut trial = app.project.clone();
                     let names = match which {
-                        Which::VBelt => ("Pulley", "V-Belt"),
-                        Which::Sync => ("Pulley", "Timing Belt"),
+                        Which::VBelt => ("V-Belt Pulley", "V-Belt"),
+                        Which::Sync => ("Timing Pulley", "Timing Belt"),
                         Which::Chain => ("Sprocket", "Chain"),
                     };
                     let placed = crate::assembly::belt_drive::place(
@@ -1128,5 +1128,26 @@ mod tests {
         p.nums.insert((0, "Datum Diameter 1"), 100.0);
         let (_, warn) = drive_of(Which::VBelt, &p).unwrap();
         assert_eq!(warn.len(), 1);
+    }
+
+    /// An idler changes the length a little: pulley 2 moves a little to
+    /// reach the standard length, never past the idler.
+    #[test]
+    fn an_idler_keeps_the_centre_distance() {
+        for (which, pages) in [
+            (Which::VBelt, V_PAGES),
+            (Which::Sync, SYNC_PAGES),
+            (Which::Chain, CHAIN_PAGES),
+        ] {
+            for back in [true, false] {
+                let mut p = Panel::of(pages);
+                p.checks.insert((0, "Idler"), true);
+                p.checks.insert((0, "On the Back"), back);
+                let (d, _, _, _) = sized(which, &p).unwrap();
+                let i = d.members.iter().rposition(|m| !m.flat).unwrap();
+                let x = d.members[i].center[0];
+                assert!((x - 400.0).abs() < 40.0, "{which:?} back {back}: {x}");
+            }
+        }
     }
 }

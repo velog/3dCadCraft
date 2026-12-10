@@ -97,7 +97,12 @@ pub fn place(
         let Some(part) = part else { continue };
         let c = drive.members[i].center;
         let at = frame * Transform3::new(Vector3::new(c[0], c[1], 0.0), Vector3::zeros());
-        let name = project.free_name(&format!("{} {}", names.0, i + 1));
+        let base = if drive.members[i].flat {
+            "Idler"
+        } else {
+            names.0
+        };
+        let name = project.free_name(base);
         let doc = project.add_document(name.clone(), DocumentData::Part(part));
         let occ = asm_mut(project, asm_id)?.place(DocRef::local(doc), &name, at, false);
         let (ax, st) = ucs_seat(project, asm_id, &at)?;
