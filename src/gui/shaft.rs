@@ -332,7 +332,7 @@ fn window(d: &mut PartDialog, ctx: &egui::Context) {
 /// of the browser and the view, so the upper half of the view (where the
 /// preview stands) stays free and Properties (Axis, Start Plane) stays
 /// reachable on the right.
-fn window_place(screen: Rect) -> (Pos2, Vec2) {
+pub(super) fn window_place(screen: Rect) -> (Pos2, Vec2) {
     let w = (screen.width() - 560.0).clamp(560.0, 840.0);
     let h = (screen.height() * 0.5).clamp(360.0, 560.0);
     let x = screen.left() + 250.0;

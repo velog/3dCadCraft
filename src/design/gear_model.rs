@@ -250,6 +250,125 @@ fn root_arc(sk: &mut Sketch, a: PointId, b: PointId) -> Result<(), String> {
     Ok(())
 }
 
+/// A rack as a part (spec 6.2-design-calculators §3.4a): its toothed outline
+/// on the XY plane — x along the rack from −L/2 to L/2, the teeth towards +Y,
+/// the reference line on y = 0, the tips at ha·m, the back at ha·m − height —
+/// extruded along +Z by the face width. Straight flanks at the pressure angle
+/// (the basic rack's, RP-1152 §2.1), root fillets tangent to flank and root,
+/// the tooth thickness π m / 2 on the reference line; each end in the middle
+/// of a space. Lines and arcs only, one Extrude, no Boolean.
+pub fn rack_part(s: &super::rack::RackShape) -> Result<PartDocument, String> {
+    s.check()?;
+    let m = s.module;
+    let a = s.pressure_angle;
+    let (p, n) = (s.pitch(), s.teeth as usize);
+    let half_len = s.length() / 2.0;
+    let hf = (s.addendum + s.clearance) * m;
+    let ha = s.addendum * m;
+    let rho = s.fillet_radius();
+    let mut part = PartDocument {
+        exact_only: true,
+        ..Default::default()
+    };
+    let k = part
+        .create_sketch(SketchPlacement::on_origin_plane(OriginPlane::XY), &opts())
+        .map_err(|e| e.to_string())?;
+    let sk = &mut part.sketches[k].sketch;
+    let err = |e: crate::sketch::SketchError| e.to_string();
+    // One space centred on xc: its root between the two fillets' root points,
+    // each fillet from the root up to its flank (counter-clockwise along the
+    // outline, which runs left to right over the teeth).
+    let (sa, ca, ta) = (a.sin(), a.cos(), a.tan());
+    // The fillet on a space's right (tangent to the next tooth's left flank,
+    // x = xc + p/4 + y tan φ): its centre's x from xc, and its flank point.
+    let cx = p / 4.0 + (-hf + rho) * ta - rho / ca;
+    let cy = -hf + rho;
+    let flank_r = (cx + rho * ca, cy - rho * sa);
+    let tip_x = p / 4.0 + ha * ta;
+    let add = |sk: &mut Sketch, q: Point2| -> PointId { sk.add_point(q) };
+    let back = s.back();
+    let x0 = -half_len;
+    let start = add(sk, Point2::new(x0, back));
+    let mut prev = add(sk, Point2::new(x0, -hf));
+    sk.add_line_between(start, prev).map_err(err)?;
+    // The root line of a space ends at its right fillet; the right fillet of
+    // space j and the left fillet of space j + 1 bound tooth j.
+    for j in 0..n {
+        let xc = x0 + p * j as f64;
+        let xn = xc + p;
+        // Right fillet of space j.
+        let r0 = add(sk, Point2::new(xc + cx, -hf));
+        if rho > 1e-9 {
+            sk.add_line_between(prev, r0).map_err(err)?;
+            let c = add(sk, Point2::new(xc + cx, cy));
+            let r1 = add(sk, Point2::new(xc + flank_r.0, flank_r.1));
+            sk.add_arc(c, r0, r1).map_err(err)?;
+            prev = r1;
+        } else {
+            sk.add_line_between(prev, r0).map_err(err)?;
+            prev = r0;
+        }
+        // The tooth: left flank, tip, right flank.
+        let t0 = add(sk, Point2::new(xc + tip_x, ha));
+        let t1 = add(sk, Point2::new(xn - tip_x, ha));
+        sk.add_line_between(prev, t0).map_err(err)?;
+        sk.add_line_between(t0, t1).map_err(err)?;
+        // Left fillet of space j + 1 (the mirror of the right one about xn).
+        if rho > 1e-9 {
+            let l0 = add(sk, Point2::new(xn - flank_r.0, flank_r.1));
+            sk.add_line_between(t1, l0).map_err(err)?;
+            let c = add(sk, Point2::new(xn - cx, cy));
+            let l1 = add(sk, Point2::new(xn - cx, -hf));
+            sk.add_arc(c, l0, l1).map_err(err)?;
+            prev = l1;
+        } else {
+            let l1 = add(sk, Point2::new(xn - cx, -hf));
+            sk.add_line_between(t1, l1).map_err(err)?;
+            prev = l1;
+        }
+    }
+    let end_root = add(sk, Point2::new(half_len, -hf));
+    sk.add_line_between(prev, end_root).map_err(err)?;
+    let end_back = add(sk, Point2::new(half_len, back));
+    sk.add_line_between(end_root, end_back).map_err(err)?;
+    sk.add_line_between(end_back, start).map_err(err)?;
+    let seed = Point2::new(0.0, (back - hf) / 2.0);
+    let regions = part.sketches[k].sketch.regions();
+    let r = regions
+        .iter()
+        .find(|r| r.contains(seed))
+        .ok_or("the rack outline is not closed")?;
+    let e = ExtrudeFeature::new(vec![ProfileRef::of(r, seed)], s.face);
+    part.add_extrude(k, e).map_err(|e| e.to_string())?;
+    Ok(part)
+}
+
+/// The rack's place in the pinion's frame (gear 1 of `pair`, a tooth centred
+/// on its +X, its teeth from z = 0 to its face width): the rack's reference
+/// line r1 + x1·m below the pinion's axis (−Y), its x along the pinion's X,
+/// slid so a space faces the pinion's tooth at the pitch point, its face
+/// centred on the pinion's. `tooth` is the angle of a pinion tooth's centre
+/// in that frame (0: on +X).
+pub fn rack_in_pinion(
+    pair: &GearPair,
+    shape: &super::rack::RackShape,
+    tooth: f64,
+) -> crate::kernel::Transform3 {
+    use crate::kernel::{Transform3, Vector3};
+    let m = pair.module;
+    let r = f64::from(pair.teeth[0]) * m / 2.0;
+    let p = shape.pitch();
+    // The pinion's teeth along the rolling line: r (θ + π/2) for a tooth at θ
+    // (the pitch point at −90°); the rack's spaces at x_off − L/2 + j p.
+    let raw = (shape.length() / 2.0 + r * (PI / 2.0 + tooth)).rem_euclid(p);
+    let x_off = if raw > p / 2.0 { raw - p } else { raw };
+    let z0 = (pair.face[0] - shape.face) / 2.0;
+    Transform3::new(
+        Vector3::new(x_off, -(r + pair.shift[0] * m), z0),
+        Vector3::zeros(),
+    )
+}
+
 /// A parallel key b × h × l (DIN 6885: form A with rounded ends, form B
 /// square): its length along +Z from 0, its width across Y, its height along
 /// +X from 0 — so placed with X pointing out of the shaft's groove floor and Z
@@ -614,5 +733,83 @@ mod tests {
             "{lo:?} {hi:?}"
         );
         assert!(lo.z.abs() < 1e-6 && (hi.z - 45.0).abs() < 1e-6);
+    }
+
+    /// The rack's volume is its outline's area times the face width: the
+    /// strip under the root, a trapezoid per tooth and the fillets' fill.
+    #[test]
+    fn rack_part_volume() {
+        use crate::design::rack::RackShape;
+        let pair = GearPair::default();
+        for (len, h, face) in [(60.0, 12.0, 10.0), (100.0, 20.0, 15.0)] {
+            let s = RackShape::of(&pair, len, h, face);
+            let mut part = rack_part(&s).unwrap();
+            let v = volume(&mut part);
+            let (m, a) = (s.module, s.pressure_angle);
+            let (ha, hf, p) = (m, 1.25 * m, s.pitch());
+            let rho = s.fillet_radius();
+            let t = rho * (1.0 - a.sin()) / a.cos();
+            let theta = PI / 2.0 - a;
+            let w_root = p / 2.0 + 2.0 * hf * a.tan();
+            let w_tip = p / 2.0 - 2.0 * ha * a.tan();
+            let tooth =
+                (w_root + w_tip) / 2.0 * (ha + hf) + 2.0 * (rho * t - rho * rho * theta / 2.0);
+            let area = s.length() * (-hf - s.back()) + f64::from(s.teeth) * tooth;
+            let want = area * face;
+            assert!((v - want).abs() / want < 1e-4, "{len}: {v} vs {want}");
+        }
+        assert!(rack_part(&RackShape::of(&pair, 60.0, 3.0, 10.0)).is_err());
+    }
+
+    /// Placed by `rack_in_pinion`, the rack meshes with its pinion: no point
+    /// of the pinion's teeth lies inside the rack, and the flanks touch (no
+    /// backlash) — with and without a unit correction, any tooth count.
+    #[test]
+    fn rack_meshes_with_its_pinion() {
+        use crate::design::rack::RackShape;
+        for (z, x) in [(20u32, 0.0), (17, 0.3), (23, -0.1), (40, 0.5)] {
+            let pair = GearPair {
+                module: 2.0,
+                teeth: [z, crate::design::rack::RACK_TEETH],
+                shift: [x, 0.0],
+                ..GearPair::default()
+            };
+            let g = pair.geometry().unwrap();
+            let s = RackShape::of(&pair, 120.0, 16.0, 20.0);
+            let at = rack_in_pinion(&pair, &s, 0.0).inverse();
+            let (side, _, _) = tooth_side(&pair, &g, 0, 400).unwrap();
+            let (m, a, p) = (pair.module, pair.pressure_angle, s.pitch());
+            let x0 = -s.length() / 2.0;
+            // The rack's top at x (fillets left out: the pinion's tips do not
+            // reach them).
+            let top = |xr: f64| {
+                let d = (xr - x0).rem_euclid(p);
+                let d = d.min(p - d);
+                ((d - p / 4.0) / a.tan()).clamp(-1.25 * m, m)
+            };
+            let mut closest = f64::INFINITY;
+            let zf = f64::from(z);
+            for t in 0..z {
+                let c = 2.0 * PI * f64::from(t) / zf;
+                for &(r, psi) in &side {
+                    for ang in [c - psi, c + psi] {
+                        let q = at * crate::kernel::Point3::new(r * ang.cos(), r * ang.sin(), 0.0);
+                        if q.x.abs() > s.length() / 2.0 - p {
+                            continue;
+                        }
+                        let gap = q.y - top(q.x);
+                        assert!(
+                            gap > -2e-3 * m,
+                            "z {z} x {x}: pinion inside the rack by {gap}"
+                        );
+                        closest = closest.min(gap);
+                    }
+                }
+            }
+            assert!(
+                closest < 2e-2 * m,
+                "z {z} x {x}: the flanks do not touch ({closest})"
+            );
+        }
     }
 }

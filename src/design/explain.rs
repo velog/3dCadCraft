@@ -526,6 +526,36 @@ pub const INPUTS: &[Entry] = &[
     ),
     e!(
         GEARS,
+        "Gear 2 Type",
+        "",
+        "",
+        "What meshes with gear 1; another external gear, or a rack (a straight bar of teeth: rack and pinion turns the pinion's rotation into a straight motion, π·d1 of rack per turn).",
+        "Gear for a pair of shafts; Rack for a slide (a linear axis, a steering rack, a lifting table).",
+        "—",
+        "—"
+    ),
+    e!(
+        GEARS,
+        "Rack Length",
+        "L",
+        "mm",
+        "The rack's length; it is made of whole pitches (π·m each), so the built length is the nearest n·π·m,          each end in the middle of a tooth space.",
+        "The stroke the slide needs plus about one pinion tip diameter, so the pinion never runs off the teeth.",
+        "Too short: the pinion runs off the rack within the stroke.",
+        "Longer than the slide's guide: dead weight."
+    ),
+    e!(
+        GEARS,
+        "Rack Height",
+        "H",
+        "mm",
+        "The rack's overall height, from its back to the tips of its teeth (the teeth are 2.25·m deep).",
+        "About 3·m to 10·m, or a standard bar section; the material under the root carries the bending between          the rack's supports.",
+        "Below 3.25·m: refused (less than one module of material under the root).",
+        "Heavier than needed."
+    ),
+    e!(
+        GEARS,
         "Power (kW)",
         "P",
         "kW",

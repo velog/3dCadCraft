@@ -366,6 +366,140 @@ pub fn move_links(
     Ok(())
 }
 
+/// Holds a rack `occ` standing at `at` by three plane relationships with a
+/// user coordinate system of the assembly made there (`ucs_seat`): its XY and
+/// XZ planes Flush with the UCS's, so it can only slide along its X, and its
+/// YZ plane's offset — the slide, a Slider joint's value — the relationship a
+/// motion link drives. Returns that relationship's id.
+pub fn rack_seat(
+    project: &mut Project,
+    asm_id: DocumentId,
+    occ: u32,
+    at: &Transform3,
+) -> Result<u32, String> {
+    let (_, xy) = ucs_seat(project, asm_id, at)?;
+    let GeomRef::Work { occurrence, id, .. } = &xy else {
+        return Err("the rack's coordinate system is missing".into());
+    };
+    let ucs = id.strip_suffix(":XY").unwrap_or(id).to_owned();
+    let w = |s: &str| GeomRef::Work {
+        occurrence: *occurrence,
+        sub: Vec::new(),
+        id: format!("{ucs}:{s}"),
+    };
+    let Some(DocumentData::Assembly(a)) = project.document(asm_id).map(|d| &d.data) else {
+        return Err("not an assembly".into());
+    };
+    let mut a = a.clone();
+    hold(project, &mut a, origin(occ, OriginItem::XyPlane), w("XY"))?;
+    hold(project, &mut a, origin(occ, OriginItem::XzPlane), w("XZ"))?;
+    let slide = hold(project, &mut a, origin(occ, OriginItem::YzPlane), w("YZ"))?;
+    if let Some(o) = a.find_mut(occ) {
+        o.grounded = false;
+    }
+    if let Some(d) = project.document_mut(asm_id) {
+        d.data = DocumentData::Assembly(a);
+    }
+    Ok(slide)
+}
+
+/// The relationship that measures a rack's slide (`rack_seat`): its YZ
+/// plane's.
+pub fn rack_slide(asm: &AssemblyDocument, occ: u32) -> Option<u32> {
+    asm.constraints
+        .iter()
+        .find(|c| c.a == origin(occ, OriginItem::YzPlane))
+        .map(|c| c.id)
+}
+
+/// The UCS a rack is held on (`rack_seat`): the UCS's id.
+pub fn rack_ucs(asm: &AssemblyDocument, occ: u32) -> Option<String> {
+    let tools = asm.features.as_ref()?.occurrence;
+    asm.constraints.iter().find_map(|c| match &c.b {
+        GeomRef::Work { occurrence, id, .. }
+            if c.a == origin(occ, OriginItem::XyPlane) && *occurrence == tools =>
+        {
+            id.strip_suffix(":XY").map(str::to_owned)
+        }
+        _ => None,
+    })
+}
+
+/// The Rotation–Translation motion link of a rack and pinion: the rack's
+/// slide (relationship `slide`) follows the pinion's turn (its axis Mate
+/// `turn`) by its pitch radius `r`, mm per radian — π·d of rack per turn —,
+/// the way the pitch circle rolls on the rack's pitch line. The signs of the
+/// two relationships' values are read by turning the pinion and sliding the
+/// rack a little; the offset keeps the teeth meshing where they stand.
+pub fn rack_link(
+    project: &Project,
+    asm: &mut AssemblyDocument,
+    turn: u32,
+    slide: u32,
+    r: Real,
+) -> Result<u32, String> {
+    let ct = asm
+        .constraint(turn)
+        .ok_or("the pinion's Mate is gone")?
+        .clone();
+    let cs = asm
+        .constraint(slide)
+        .ok_or("the rack's slide is gone")?
+        .clone();
+    let pinion = ct.a.occurrence();
+    let rack = cs.a.occurrence();
+    let read = |a: &AssemblyDocument, c: &Constraint| {
+        value(project, a, c).ok_or_else(|| "a relationship cannot be measured".to_owned())
+    };
+    let (v0, w0) = (read(asm, &ct)?, read(asm, &cs)?);
+    let step = 1e-3;
+    let moved = |occ: u32, m: Transform3| -> Result<AssemblyDocument, String> {
+        let mut a = asm.clone();
+        let o = a.find_mut(occ).ok_or("a component is gone")?;
+        o.transform *= m;
+        Ok(a)
+    };
+    use crate::kernel::Vector3;
+    let a1 = moved(
+        pinion,
+        Transform3::new(Vector3::zeros(), Vector3::z() * step),
+    )?;
+    let st = (super::motion::unwrapped(Some(v0), read(&a1, &ct)?) - v0).signum();
+    let a2 = moved(rack, Transform3::new(Vector3::x() * step, Vector3::zeros()))?;
+    let ss = (read(&a2, &cs)? - w0).signum();
+    // The rack's x runs along the pinion's x below it (`rack_in_pinion`): a
+    // turn +θ about the pinion's z moves it +r·θ along its x. When the rack
+    // stands on the other side of the pinion, or its x runs the other way,
+    // the roll's direction says so.
+    let world = |occ: u32| asm.find(occ).map(|o| o.transform);
+    let (tp, tr) = (
+        world(pinion).ok_or("the pinion is gone")?,
+        world(rack).ok_or("the rack is gone")?,
+    );
+    let to_rack = tr * crate::kernel::Point3::origin() - tp * crate::kernel::Point3::origin();
+    let z = tp * Vector3::z();
+    // The contact point's velocity for a turn about z: z × (contact − axis).
+    let ty = tr * Vector3::y();
+    let contact = -ty * ty.dot(&to_rack).abs();
+    let v = z.cross(&contact);
+    let along = (v.dot(&(tr * Vector3::x()))).signum();
+    let ratio = ss * st * along * r;
+    let id = asm.motion.next_id();
+    asm.motion.links.push(MotionLink {
+        id,
+        driver: turn,
+        driven: slide,
+        kind: LinkKind::RotationTranslation,
+        ratio,
+        offset: w0 - ratio * v0,
+        cam: None,
+        suppressed: false,
+        last: None,
+        spec: None,
+    });
+    Ok(id)
+}
+
 /// The axis Mate of a seated occurrence: the Mate whose first selection is its
 /// Z axis.
 pub fn axis_mate(asm: &AssemblyDocument, occ: u32) -> Option<u32> {
@@ -416,7 +550,7 @@ mod tests {
     use crate::design::gear::GearPair;
     use crate::design::gear_model::gear_part;
     use crate::document::DocRef;
-    use crate::kernel::Vector3;
+    use crate::kernel::{Point3, Vector3};
     use std::f64::consts::PI;
 
     fn asm_of(p: &Project, id: DocumentId) -> &AssemblyDocument {
@@ -593,5 +727,75 @@ mod tests {
                 want * q
             );
         }
+    }
+
+    /// A pinion and its rack (`rack_seat`, `rack_link`): the first solve
+    /// moves nothing; turning the pinion by θ and following the link slides
+    /// the rack r·θ along its x — the pitch circle rolling on the pitch line
+    /// —, nothing else moves.
+    #[test]
+    fn a_rack_slides_with_its_pinion() {
+        use crate::design::gear_model::rack_in_pinion;
+        use crate::design::rack::RackShape;
+        let pair = GearPair {
+            module: 2.0,
+            teeth: [20, crate::design::rack::RACK_TEETH],
+            ..GearPair::default()
+        };
+        let shape = RackShape::of(&pair, 120.0, 16.0, 20.0);
+        let mut p = Project::new("Test");
+        let a = p.add_document("Rack", DocumentData::Assembly(AssemblyDocument::default()));
+        let box_part = |s: [f64; 3]| crate::part::PartDocument::with_box("Box1", s).unwrap();
+        let dp = p.add_document("Pinion", DocumentData::Part(box_part([10.0, 10.0, 20.0])));
+        let dr = p.add_document(
+            "RackPart",
+            DocumentData::Part(box_part([120.0, 10.0, 20.0])),
+        );
+        // A pinion turned and moved anywhere: the rack follows its frame.
+        let tp = Transform3::new(Vector3::new(5.0, -3.0, 2.0), Vector3::new(0.2, 0.1, 0.7));
+        let tr = tp * rack_in_pinion(&pair, &shape, 0.0);
+        let po = asm_mut(&mut p, a).place(DocRef::local(dp), "Pinion", tp, false);
+        let ro = asm_mut(&mut p, a).place(DocRef::local(dr), "Rack", tr, false);
+        let (ax, st) = ucs_seat(&mut p, a, &tp).unwrap();
+        let q = p.clone();
+        let mate = seat(&q, asm_mut(&mut p, a), po, ax, st).unwrap().axis;
+        let slide = rack_seat(&mut p, a, ro, &tr).unwrap();
+        assert_eq!(rack_slide(asm_of(&p, a), ro), Some(slide));
+        assert!(rack_ucs(asm_of(&p, a), ro).is_some());
+        let q = p.clone();
+        rack_link(&q, asm_mut(&mut p, a), mate, slide, 20.0).unwrap();
+        let l = asm_of(&p, a).motion.links[0].clone();
+        assert!((l.ratio.abs() - 20.0).abs() < 1e-12);
+        solve_apply(&mut p, a);
+        let at = |p: &Project, o: u32| asm_of(p, a).find(o).unwrap().transform;
+        assert!((at(&p, ro) * Point3::origin() - tr * Point3::origin()).norm() < 1e-6);
+        let theta = 0.25;
+        let v1 = {
+            let c = asm_of(&p, a).constraint(mate).unwrap().clone();
+            value(&p, asm_of(&p, a), &c).unwrap()
+        };
+        {
+            let c = asm_mut(&mut p, a).constraint_mut(mate).unwrap();
+            c.locked = true;
+            c.value = v1 + theta;
+        }
+        solve_apply(&mut p, a);
+        let turned = at(&p, po);
+        let x1 = turned * Vector3::x();
+        let d = (tp.inverse() * x1).y.atan2((tp.inverse() * x1).x);
+        assert!((d.abs() - theta).abs() < 1e-6, "the pinion turned {d}");
+        let v = {
+            let c = asm_of(&p, a).constraint(mate).unwrap().clone();
+            value(&p, asm_of(&p, a), &c).unwrap()
+        };
+        {
+            let c = asm_mut(&mut p, a).constraint_mut(slide).unwrap();
+            c.locked = true;
+            c.value = l.driven_value(v);
+        }
+        solve_apply(&mut p, a);
+        let moved = at(&p, ro) * Point3::origin() - tr * Point3::origin();
+        let want = (tr * Vector3::x()) * (20.0 * d);
+        assert!((moved - want).norm() < 1e-6, "{moved:?} vs {want:?}");
     }
 }

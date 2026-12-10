@@ -2169,6 +2169,8 @@ pub(super) struct PartDialog {
     pub bolt: super::bolted::BoltPanel,
     /// Shaft: the sections, loads and results (`gui/shaft.rs`).
     pub shaft: super::shaft::ShaftPanel,
+    /// Spur Gears: the preview and the proposal from picks (`gui/gear_window.rs`).
+    pub gear: super::gear_window::GearPanel,
     /// Simplify: the preset the fields were last filled from (`gui/simplify.rs`).
     pub simplify_preset: Option<usize>,
     /// Edit of generated machine elements (gears, key, bearing, spring): the
@@ -2411,6 +2413,7 @@ impl PartDialog {
             skel: SkeletonList::default(),
             bolt: Default::default(),
             shaft: Default::default(),
+            gear: Default::default(),
             simplify_preset: None,
             element_edit: Vec::new(),
             busy: false,
@@ -2733,7 +2736,7 @@ impl PartDialog {
 
     /// A selector the options chosen have no use for: it is not shown and takes no pick.
     pub(super) fn sel_hidden(&self, key: &str) -> bool {
-        if super::bolted::sel_hidden(self, key) {
+        if super::bolted::sel_hidden(self, key) || super::gear_window::sel_hidden(self, key) {
             return true;
         }
         let Planned::Part(k) = self.kind else {
@@ -3297,15 +3300,19 @@ impl PartDialog {
         };
         let flow = self.flow();
         let mut ev = RowEvents::default();
-        egui::Grid::new(("part_planned", self.kind.title(), ti))
-            .num_columns(2)
-            .min_col_width(super::panels::label_width(ui.ctx()))
-            .spacing([8.0, 6.0])
-            .show(ui, |ui| {
-                for (ri, row) in page.1.iter().enumerate() {
-                    self.row(ui, (ti, ri), row, &flow, &mut ev);
-                }
-            });
+        if super::gear_key::is_spur(self) && ti == 0 {
+            self.spur_design_page(ui, ti, page.1, &flow, &mut ev);
+        } else {
+            egui::Grid::new(("part_planned", self.kind.title(), ti))
+                .num_columns(2)
+                .min_col_width(super::panels::label_width(ui.ctx()))
+                .spacing([8.0, 6.0])
+                .show(ui, |ui| {
+                    for (ri, row) in page.1.iter().enumerate() {
+                        self.row(ui, (ti, ri), row, &flow, &mut ev);
+                    }
+                });
+        }
         if let Some(k) = ev.activate {
             self.active = Some(k);
         }
@@ -3351,6 +3358,10 @@ impl PartDialog {
         let logic = self.kind.has_logic() && repair_off.is_none();
         let busy = self.busy;
         let title = self.kind.title();
+        // A generator window has its OK row along its own bottom edge.
+        if super::gear_key::in_window(self) {
+            return (false, false);
+        }
         super::theme::panel_footer(ui, |ui| {
             let b = ui.add_enabled(logic && !busy, super::theme::ok_button("OK"));
             ok = b.clicked();
@@ -3427,7 +3438,7 @@ impl PartDialog {
         });
     }
 
-    fn row(
+    pub(super) fn row(
         &mut self,
         ui: &mut egui::Ui,
         at: (usize, usize),
@@ -3578,7 +3589,9 @@ impl PartDialog {
                     self.places_list_ui(ui);
                 }
             }
-            Check(label, _) | Num(label, ..) if super::bolted::row_hidden(self, at.0, label) => {}
+            Check(label, _) | Num(label, ..)
+                if super::bolted::row_hidden(self, at.0, label)
+                    || super::gear_window::row_hidden(self, at.0, label) => {}
             Check(label, on) => {
                 let off = self
                     .kind
@@ -4078,30 +4091,92 @@ impl CadCraftApp {
             let ctx = ui.ctx().clone();
             let mut open = true;
             let mut res = (false, false);
+            let (pos, size) = super::shaft::window_place(ctx.content_rect());
             let w = egui::Window::new(title)
                 .id(egui::Id::new("design_generator_window"))
                 .open(&mut open)
                 .resizable(true)
                 .collapsible(false)
-                .default_size([900.0, 600.0]);
+                .min_size([420.0, 240.0])
+                .default_pos(pos)
+                .default_size(size);
+            let note = d.gear.note.clone().filter(|_| super::gear_key::is_spur(&d));
+            let preview = Self::gear_preview_state(&d).filter(|_| super::gear_key::is_spur(&d));
             self.layout
                 .place("design_generator", ctx.content_rect(), true, w)
                 .show(&ctx, |ui| {
-                    egui::Panel::bottom("design_generator_messages").show(ui, |ui| {
-                        super::gear_key::messages_strip(ui, status.as_deref());
+                    // The bottom first (messages, OK row), then the rest
+                    // scrolls in what is left: the window shrinks from every
+                    // edge and the OK row stays on its bottom edge.
+                    egui::Panel::bottom("design_generator_footer").show(ui, |ui| {
+                        super::gear_key::messages_strip(
+                            ui,
+                            status.as_deref(),
+                            note.as_deref(),
+                            preview.as_deref(),
+                        );
+                        ui.horizontal(|ui| {
+                            let busy = d.busy;
+                            let b = ui.add_enabled(!busy, super::theme::ok_button("OK"));
+                            if b.clicked() || (!busy && super::keys::panel_ok_key(ui, true)) {
+                                res.1 = true;
+                            }
+                            if busy {
+                                b.on_disabled_hover_text(
+                                    "Building the parts; they are placed when done (Esc cancels)",
+                                );
+                            }
+                            if ui.button("Cancel").clicked() {
+                                res.0 = true;
+                            }
+                            if busy {
+                                ui.spinner();
+                                ui.label(format!("{}: building...", d.kind.title()));
+                            }
+                        });
                     });
-                    ui.columns(2, |c| {
+                    // What the footer left: `ui.columns` would reach the
+                    // window's full height and run under the OK row.
+                    let rest = ui.available_rect_before_wrap();
+                    let gap = 10.0;
+                    let left_w = (rest.width() * 0.56).max(240.0).min(rest.width() - 160.0);
+                    let left =
+                        egui::Rect::from_min_size(rest.min, egui::vec2(left_w, rest.height()));
+                    let right = egui::Rect::from_min_max(
+                        egui::pos2(left.right() + gap, rest.top()),
+                        rest.max,
+                    );
+                    // The inputs' labels read whole in the window, whatever
+                    // width Properties' label column has.
+                    super::panels::set_label_width_override(
+                        &ctx,
+                        Some((left_w * 0.45).clamp(110.0, 200.0)),
+                    );
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {
+                        ui.set_clip_rect(left.intersect(ui.clip_rect()));
                         egui::ScrollArea::vertical()
                             .id_salt("design_generator_inputs")
-                            .show(&mut c[0], |ui| {
-                                res = d.ui(ui);
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                let r = d.ui(ui);
+                                res.0 |= r.0;
+                                res.1 |= r.1;
                             });
+                    });
+                    super::panels::set_label_width_override(&ctx, None);
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(right), |ui| {
+                        ui.set_clip_rect(right.intersect(ui.clip_rect()));
                         egui::ScrollArea::vertical()
                             .id_salt("design_generator_results")
-                            .show(&mut c[1], |ui| {
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                if super::gear_key::is_spur(&d) {
+                                    super::gear_picture::picture(&mut d, ui);
+                                }
                                 super::gear_key::results_pane(&mut d, ui);
                             });
                     });
+                    ui.advance_cursor_after_rect(rest);
                 });
             if !open {
                 res.0 = true;
