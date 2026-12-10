@@ -4128,7 +4128,11 @@ impl CadCraftApp {
                 .default_pos(pos)
                 .default_size(size);
             let note = d.gear.note.clone().filter(|_| super::gear_key::is_spur(&d));
-            let preview = Self::gear_preview_state(&d).filter(|_| super::gear_key::is_spur(&d));
+            let preview = Self::gear_preview_state(&d)
+                .filter(|_| super::gear_key::is_spur(&d))
+                .or_else(|| {
+                    super::belt_window::which_of(&d).and_then(|_| Self::belt_preview_state())
+                });
             self.layout
                 .place("design_generator", ctx.content_rect(), true, w)
                 .show(&ctx, |ui| {
@@ -4200,6 +4204,7 @@ impl CadCraftApp {
                                 if super::gear_key::is_spur(&d) {
                                     super::gear_picture::picture(&mut d, ui);
                                 }
+                                super::belt_picture::picture(&mut d, ui);
                                 super::gear_key::results_pane(&mut d, ui);
                             });
                     });

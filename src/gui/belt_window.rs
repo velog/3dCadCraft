@@ -561,11 +561,12 @@ pub(super) fn results(which: Which, v: &dyn Values) -> Result<(Vec<Line>, Vec<St
         }
     }
     let n = drive.members.len();
-    let last = n - 1;
+    let two = drive.members.iter().rposition(|m| !m.flat).unwrap_or(n - 1);
+    let (c1, c2) = (drive.members[0].center, drive.members[two].center);
     row(
         &mut out,
         "Center Distance",
-        format!("{:.2} mm", drive.members[last].center[0]),
+        format!("{:.2} mm", (c2[0] - c1[0]).hypot(c2[1] - c1[1])),
         None,
     );
     for i in 0..n {
@@ -592,7 +593,7 @@ pub(super) fn results(which: Which, v: &dyn Values) -> Result<(Vec<Line>, Vec<St
     row(
         &mut out,
         "Transmission Ratio",
-        format!("{:.3}", 1.0 / drive.ratio(last).abs()),
+        format!("{:.3}", 1.0 / drive.ratio(two).abs()),
         None,
     );
     if !(power > 0.0 && speed > 0.0) {
@@ -733,7 +734,7 @@ pub(super) fn results(which: Which, v: &dyn Values) -> Result<(Vec<Line>, Vec<St
                 .unwrap_or(0);
             row(
                 &mut out,
-                "Teeth in Mesh (fewest)",
+                "Teeth in Mesh",
                 format!("{fewest}"),
                 Some(fewest >= 6),
             );
@@ -937,13 +938,7 @@ impl super::CadCraftApp {
         let title = d.kind.title();
         let r = (|| -> Result<(), String> {
             let (drive, _, _, _) = sized(which, d)?;
-            let (frame, _) = self.axis_placement(d, "pulley1", "plane", false)?;
-            let off = d.num(0, "Mid Plane Offset").unwrap_or(0.0);
-            let frame = frame
-                * crate::kernel::Transform3::new(
-                    crate::kernel::Vector3::new(0.0, 0.0, off),
-                    crate::kernel::Vector3::zeros(),
-                );
+            let frame = self.belt_frame(d)?;
             let values = d.values();
             let command = generator(which);
             let build = drive.clone();
@@ -952,18 +947,15 @@ impl super::CadCraftApp {
                 title,
                 d,
                 move || {
-                    let mut out = Vec::with_capacity(n + 1);
-                    for i in 0..n {
-                        let mut part = build.member_part(i)?;
+                    let mut out = super::belt_picture::build_parts(&build)?;
+                    for (i, part) in out.iter_mut().take(n).enumerate() {
                         part.element = Some(crate::design::Element {
                             command: command.into(),
                             index: i,
                             values: values.clone(),
                             ..Default::default()
                         });
-                        out.push(super::background::regenerated(part)?);
                     }
-                    out.push(super::background::regenerated(build.belt_part()?)?);
                     Ok(out)
                 },
                 move |app, d, mut parts| {
@@ -1100,7 +1092,10 @@ mod tests {
             let g = generator(which);
             for (label, _, _) in &lines {
                 let k = label.split(" (").next().unwrap_or(label);
-                assert!(crate::design::explain::result(g, k).is_some(), "{g}: {label}");
+                assert!(
+                    crate::design::explain::result(g, k).is_some(),
+                    "{g}: {label}"
+                );
             }
         }
     }
@@ -1147,6 +1142,13 @@ mod tests {
                 let i = d.members.iter().rposition(|m| !m.flat).unwrap();
                 let x = d.members[i].center[0];
                 assert!((x - 400.0).abs() < 40.0, "{which:?} back {back}: {x}");
+                let (lines, _) = results(which, &p).unwrap();
+                let shown: f64 = lines
+                    .iter()
+                    .find(|l| l.0 == "Center Distance")
+                    .and_then(|l| l.1.trim_end_matches(" mm").parse().ok())
+                    .unwrap();
+                assert!((shown - 400.0).abs() < 40.0, "{which:?}: shown {shown}");
             }
         }
     }

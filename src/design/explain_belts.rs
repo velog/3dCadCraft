@@ -770,7 +770,7 @@ pub const RESULTS: &[Entry] = &[
     ),
     e(
         ANY,
-        "Teeth in Mesh (fewest)",
+        "Teeth in Mesh",
         "ze",
         "",
         "Whole teeth in mesh on the pulley with the fewest.",
@@ -960,7 +960,7 @@ pub const FORMULAS: &[Formula] = &[
     ),
     f(
         ANY,
-        "Teeth in Mesh (fewest)",
+        "Teeth in Mesh",
         "ze = ⌊z·θ / 2π⌋",
         "",
         GEOM,

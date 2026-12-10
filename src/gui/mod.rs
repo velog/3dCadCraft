@@ -38,6 +38,7 @@ mod asm_select;
 mod asm_select_modes;
 mod assembly;
 mod background;
+mod belt_picture;
 mod belt_window;
 mod blend;
 mod bolted;
