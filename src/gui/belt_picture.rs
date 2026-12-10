@@ -200,7 +200,7 @@ pub(super) fn picture(d: &mut PartDialog, ui: &mut egui::Ui) {
         let at = if big {
             c + Vec2::new(0.0, 12.0)
         } else {
-            c + Vec2::new(0.0, (drive.pitch_radius(i) * s) as f32 + 10.0)
+            c - Vec2::new(0.0, (drive.pitch_radius(i) * s) as f32 + 10.0)
         };
         dims.push((label, format!("{sym}{}", fmt(m.size)), at, unit, m.size));
     }
