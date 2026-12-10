@@ -43,6 +43,11 @@ the pin, unchanged) over `solidcraft-kernel-solidcore`, the adapter that holds t
   - `blend.rs`: `fillet_fits` / `chamfer_fits` beside upstream's new `fillet_two_distances`.
   - `SurfaceEval` moved from `solidcraft_geom::brep::eval` to `solidcraft_kernel_services` (ours:
     `kernel::exact::face_eval`, which now depends on `solidcraft-kernel-services`).
+  - `blend.rs` / `blend_smlib.rs` / `lib.rs`: `fillet_setback_each`, a set-back fillet with a radius
+    per edge (SMLib's `blend_setback` already takes one size per edge; the router passes one radius
+    for all). A corner whose edges are rounded at different radii is set back in one call (Fillet's
+    Corner Setback over sets of different radii, spec 2.4). The router re-exports the adapter's
+    items (`pub use solidcraft_kernel_solidcore::*`), so it is `sk::fillet_setback_each`.
 - the `[patch]` maps every solidcore crate of the subtree (also `solidcore-kernel`, `-blend`,
   `-sweep`, `-offset`, `-deform`, `-numerics`, the `cad-*` crates) to our fork's branch
   `solidcore-update5` (upstream solidcore main `7307102`, 2026-12-08, 634 commits past `6859c70` that
