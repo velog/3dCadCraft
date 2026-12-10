@@ -3472,6 +3472,22 @@ pub fn alias_candidates(
         .collect()
 }
 
+/// The letters of `c`'s alias still to come after `typed` (spec 0.15, alias input
+/// rule 3): the rest of its shortest alias starting with `typed`, upper case, empty
+/// when `typed` is a whole alias. A command started by a unique prefix (`FE` of
+/// `FER`) swallows these as the user finishes typing them.
+pub fn alias_rest(c: &Command, typed: &str, keymap: &super::keymap::Keymap) -> String {
+    let t = typed.to_ascii_uppercase();
+    keymap
+        .aliases_of(c)
+        .iter()
+        .map(|a| a.to_ascii_uppercase())
+        .filter(|a| a.starts_with(&t))
+        .min_by_key(String::len)
+        .and_then(|a| a.get(t.len()..).map(str::to_owned))
+        .unwrap_or_default()
+}
+
 /// [`alias_match`] with the user's aliases (`keymap`) in place of the
 /// defaults of the commands they change.
 pub fn alias_match_in(buf: &str, env: Env, keymap: &super::keymap::Keymap) -> AliasMatch {

@@ -52,6 +52,40 @@ pub(super) struct AliasBuffer {
     pub last: f64,
 }
 
+/// The rest of an alias whose command started before it was complete (a unique
+/// prefix: `FE` of `FER`): the letters the user is still typing for it are
+/// swallowed, so they do not open a new alias search (spec 0.15, alias input rule 3).
+#[derive(Default)]
+pub(super) struct AliasTail {
+    /// Letters still expected (upper case), the next one first.
+    pub rest: String,
+    /// When the last letter of the alias came (egui time, s).
+    pub last: f64,
+}
+
+impl AliasTail {
+    /// Expects `rest` after a start at time `now`.
+    pub fn expect(rest: String, now: f64) -> Self {
+        Self { rest, last: now }
+    }
+
+    /// Whether letter `t` typed at `now` is the alias's next letter (then it is
+    /// taken). Any other letter, or a pause of [`ALIAS_CLEAR`], ends the tail.
+    pub fn take(&mut self, t: &str, now: f64) -> bool {
+        let next = self.rest.chars().next();
+        let fits = now - self.last <= ALIAS_CLEAR
+            && t.chars().count() == 1
+            && next.is_some_and(|n| t.eq_ignore_ascii_case(&n.to_string()));
+        if fits {
+            self.rest.remove(0);
+            self.last = now;
+        } else {
+            self.rest.clear();
+        }
+        fits
+    }
+}
+
 /// Wait for a further letter when the buffer is an alias and longer ones
 /// start with it (s).
 const ALIAS_WAIT: f64 = 0.6;
@@ -231,6 +265,18 @@ impl CadCraftApp {
             })
         });
         let Some(t) = first else { return false };
+        // The rest of an alias whose command already started (FE of FER): swallowed.
+        let now = ctx.input(|i| i.time);
+        if !self.alias_tail.rest.is_empty() && self.alias_tail.take(&t, now) {
+            ctx.input_mut(|i| {
+                i.events.retain(|e| {
+                    !matches!(e, egui::Event::Text(_))
+                        && !matches!(e, egui::Event::Key { key, pressed: true, .. }
+                            if key.name().len() == 1 && key.name().chars().all(|c| c.is_ascii_alphabetic()))
+                })
+            });
+            return true;
+        }
         let env = self.alias_env();
         let only = commands::alias_candidates(&t, env, &self.keymap);
         // A letter nothing answers to is left to the built-in keys.
@@ -250,6 +296,7 @@ impl CadCraftApp {
         });
         // It can only mean one command (E, H, L): at once, no list.
         if let [c] = only.as_slice() {
+            self.alias_tail = AliasTail::expect(commands::alias_rest(c, &t, &self.keymap), now);
             self.start_command(c);
             return true;
         }
@@ -426,12 +473,14 @@ impl CadCraftApp {
             }
         }
         // What the letters can only mean starts by itself.
+        let mut auto = false;
         if run.is_none() {
             let cands = commands::alias_candidates(&self.alias.text, env, &self.keymap);
             let m = commands::alias_match_in(&self.alias.text, env, &self.keymap);
             let idle = ctx.input(|i| i.time) - self.alias.last;
             if edited && let [c] = cands.as_slice() {
                 run = Some(*c);
+                auto = true;
             } else if self.alias.text.chars().count() >= 2
                 && m.exact.is_some()
                 // Choosing with the arrows or the mouse: the list waits.
@@ -452,10 +501,51 @@ impl CadCraftApp {
             }
         }
         if let Some(c) = run {
+            if auto {
+                let now = ctx.input(|i| i.time);
+                self.alias_tail =
+                    AliasTail::expect(commands::alias_rest(c, &self.alias.text, &self.keymap), now);
+            }
             self.alias = AliasInput::default();
             self.start_command(c);
         } else if close || self.alias.text.is_empty() {
             self.alias = AliasInput::default();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `FER` typed in a part: `FE` is unique and starts Find Errors; the `R`
+    /// that follows belongs to it and is swallowed, not a new search (Revolve).
+    #[test]
+    fn letters_after_a_unique_prefix_are_swallowed() {
+        let km = super::super::keymap::Keymap::default();
+        let env = commands::Env::Part;
+        let fe = commands::alias_candidates("FE", env, &km);
+        assert_eq!(fe.len(), 1, "FE should mean one command");
+        assert_eq!(fe[0].id, "part.find_errors");
+        let rest = commands::alias_rest(fe[0], "fe", &km);
+        assert_eq!(rest, "R");
+        let mut tail = AliasTail::expect(rest, 10.0);
+        assert!(tail.take("r", 10.2));
+        assert!(tail.rest.is_empty());
+        // Nothing more is expected: the next letter is a new alias.
+        assert!(!tail.take("r", 10.3));
+    }
+
+    #[test]
+    fn another_letter_or_a_pause_ends_the_tail() {
+        let mut tail = AliasTail::expect("MF".into(), 0.0);
+        assert!(!tail.take("x", 0.1));
+        assert!(tail.rest.is_empty());
+        let mut tail = AliasTail::expect("R".into(), 0.0);
+        assert!(!tail.take("r", ALIAS_CLEAR + 0.5));
+        // A whole alias leaves nothing to swallow.
+        let km = super::super::keymap::Keymap::default();
+        let c = commands::by_id("part.find_errors").expect("registered");
+        assert_eq!(commands::alias_rest(c, "FER", &km), "");
     }
 }
