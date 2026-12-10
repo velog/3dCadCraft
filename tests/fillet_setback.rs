@@ -371,20 +371,72 @@ fn setback_in_a_second_set() {
     assert!((fine(&s) - fine(&q)).abs() > 1e-7 * fine(&s));
 }
 
-#[test]
-fn a_corner_of_two_radii_is_refused() {
-    let p = PartDocument::with_box("Box1", [80.0, 60.0, 20.0]).unwrap();
+/// A box corner whose three edges are in two sets (two at `ra`, one at `rb`) set back `d`.
+fn two_radii(p: &PartDocument, ra: Real, rb: Real, d: Real, smooth: bool) -> BlendFeature {
     let c = [80.0, 60.0, 20.0];
-    let mut edges = corner_edges(&p, c);
+    let mut edges = corner_edges(p, c);
     let last = edges.pop().unwrap();
-    let mut f = BlendFeature::fillet(edges, 4.0);
+    let mut f = BlendFeature::fillet(edges, ra);
     f.sets.push(FilletSet {
         edges: vec![last],
-        radius: 2.0,
+        radius: rb,
     });
-    f.setbacks = vec![corner(&p, c, 8.0)];
+    if smooth {
+        f.continuity = FilletContinuity::Smooth;
+    }
+    f.setbacks = vec![corner(p, c, d)];
+    f
+}
+
+#[test]
+fn a_corner_of_two_radii_is_set_back() {
+    let p = PartDocument::with_box("Box1", [80.0, 60.0, 20.0]).unwrap();
+    let before = fine(&p);
+    for (ra, rb, d) in [(4.0, 2.0, 8.0), (2.0, 4.0, 8.0), (3.0, 1.5, 6.0)] {
+        let what = format!("corner r {ra} / {rb} setback {d}");
+        let mut set = p.clone();
+        set.add_blend(two_radii(&p, ra, rb, d, false))
+            .unwrap_or_else(|e| panic!("{what}: {e}"));
+        healthy(&set, &what);
+        // The same sets without the setback: the kernel's own corner.
+        let mut plain = p.clone();
+        let mut f = two_radii(&p, ra, rb, d, false);
+        f.setbacks.clear();
+        plain
+            .add_blend(f)
+            .unwrap_or_else(|e| panic!("{what} plain: {e}"));
+        healthy(&plain, &what);
+        let (v1, v2) = (fine(&plain), fine(&set));
+        eprintln!(
+            "{what}: sharp {before:.4}, plain {v1:.4}, set back {v2:.4}, faces {} / {}",
+            plain.body.faces().count(),
+            set.body.faces().count()
+        );
+        assert!(v2 < before - 1e-3, "{what}: sharp {before}, set back {v2}");
+        assert!(
+            (v2 - v1).abs() > 1e-7 * v1,
+            "{what}: the setback changed nothing ({v1} vs {v2})"
+        );
+        assert!((v2 - v1).abs() <= d.powi(3), "{what}: {v1} vs {v2}");
+        // Its faces are the feature's rounds and the corner's patches.
+        assert!(
+            set.body
+                .faces()
+                .filter(|(_, f)| f.name.as_deref().is_some_and(|n| n.starts_with("Fillet")))
+                .count()
+                > 3,
+            "{what}: no corner patches"
+        );
+    }
+}
+
+#[test]
+fn a_corner_of_two_radii_with_smooth_is_refused() {
+    let p = PartDocument::with_box("Box1", [80.0, 60.0, 20.0]).unwrap();
     let mut q = p.clone();
-    let e = q.add_blend(f).expect_err("a corner of two radii built");
+    let e = q
+        .add_blend(two_radii(&p, 4.0, 2.0, 8.0, true))
+        .expect_err("a G2 corner of two radii built");
     assert!(e.to_string().contains("different radii"), "{e}");
     assert_eq!(q.features.len(), p.features.len());
 }

@@ -585,6 +585,15 @@ pub fn fillet_setback(body: &Body, edges: &[Vec3], radius: f64, setbacks: &[(Vec
     crate::blend_smlib::fillet_setback(body, edges, radius, setbacks).and_then(|b| closed(body, b))
 }
 
+/// [`fillet_setback`] with a radius per edge (`radii[i]` for `edges[i]`): a corner whose edges are
+/// rounded at different radii is set back too (SMLib's setback fill takes rounds of unequal radii,
+/// which no one ball touches). Still one distance per corner.
+pub fn fillet_setback_each(body: &Body, edges: &[Vec3], radii: &[f64], setbacks: &[(Vec3, f64)]) -> Result<Body> {
+    let _span = solidcraft_profile::span("kernel", "fillet_setback");
+    body.require_brep("fillet")?;
+    crate::blend_smlib::fillet_setback_each(body, edges, radii, setbacks).and_then(|b| closed(body, b))
+}
+
 /// `joined` (the union of `body` and the material a round of its edge `edge` adds, its history
 /// over those two) with its history over `body` alone, as a fillet reports it: a face or an
 /// edge of the body stays that; a face only the added material brought is made in place of
