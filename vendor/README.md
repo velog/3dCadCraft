@@ -15,6 +15,30 @@ through `part::inventor` (spec 7.7a §6a), behind the core's feature `inventor` 
 Nothing else differs from the commit. To update: copy the folders again from a newer commit and
 spell out the inherited fields the same way.
 
+## SolidCraft `b8e4b1b` (branch `kernel-update6`, not on main)
+
+The pin moved from `f0aff3c` to `b8e4b1b912` (SolidCraft main, 2026-12-10, "Merge #29352"), together
+with solidcore: its `solidcore/` subtree is solidcore main `d0689e4` (the same tree). Upstream renamed
+`cad-nurbs` to `solidcore-nurbs` and moved code into new crates (`solidcore-develop`, `-local`,
+`-threads`, `-meshfit`, `-hlr`, `-forms`); the `[patch]` maps every crate of the subtree, by the local
+path of our fork's clone (`G:/bs/score6`, branch `solidcore-update6`) until the branch is pushed.
+
+- `solidcore-update6` = upstream `d0689e4` + our 12 fixes of `solidcore-update5` (all kept: upstream
+  has none of them; every cherry-pick applied cleanly) + `914a85a` (`Stitch::cover_joins`: a capped
+  linear sweep's joins leave no cover pending) + `e2829cac6` (a chain round keeps its rail where a
+  neighbour at its corner stays on that face), both still waiting for the owner's yes to push.
+- `vendor/solidcraft-kernel-solidcore` is upstream's `crates/kernel-solidcore` at the pin with every
+  change of the `f0aff3c` section re-applied (a three-way merge of our copy). Merged by hand:
+  - `offset_backend.rs` `finish_run`: upstream now takes the history first and judges the check
+    with it (`accepts_inherited`, solidcore#3653); our straightened export runs where that still
+    refuses, and its history is taken again from the straightened record's order.
+  - `native.rs` `same_numbering`: ours (`same_places`) with upstream's `det_powi`.
+  - `bridge.rs` `ChainLine` stays `pub(crate)` over upstream's `ExactCurve` (was `CurveEval`).
+  - `lib.rs`: `fillet_setback_each` beside upstream's new `chamfer_end`.
+  - `chamfer_sides_curved_tests.rs`: upstream's new spline-rim chamfer test kept.
+  - `blend.rs` `face_extent`: reads edges through `solidcore_ops::eval_curve::ExactCurve::read`
+    (upstream's record evaluator, #28560) instead of the services' `CurveEval`.
+
 ## SolidCraft `f0aff3c` (branch `kernel-update5`, not on main)
 
 The pin moved from `2bddc67` to `f0aff3c08c` (SolidCraft main, 2026-12-08), together with solidcore:

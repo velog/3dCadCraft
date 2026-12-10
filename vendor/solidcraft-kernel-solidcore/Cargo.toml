@@ -7,19 +7,19 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 
 [dependencies]
-solidcraft-kernel-services = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
-solidcore-record = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
-solidcore-ops = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
-solidcraft-smlib = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
-solidcore-tess = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
-solidcraft-geom = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
+solidcraft-kernel-services = { git = "https://github.com/tangency-labs/solidcraft", rev = "b8e4b1b91203e7067a98e7013d14a47cfe401cfa" }
+solidcore-record = { git = "https://github.com/tangency-labs/solidcraft", rev = "b8e4b1b91203e7067a98e7013d14a47cfe401cfa" }
+solidcore-ops = { git = "https://github.com/tangency-labs/solidcraft", rev = "b8e4b1b91203e7067a98e7013d14a47cfe401cfa" }
+solidcraft-smlib = { git = "https://github.com/tangency-labs/solidcraft", rev = "b8e4b1b91203e7067a98e7013d14a47cfe401cfa" }
+solidcore-tess = { git = "https://github.com/tangency-labs/solidcraft", rev = "b8e4b1b91203e7067a98e7013d14a47cfe401cfa" }
+solidcraft-geom = { git = "https://github.com/tangency-labs/solidcraft", rev = "b8e4b1b91203e7067a98e7013d14a47cfe401cfa" }
 # Profile-segment numbering and the shared plain maths (cad-values only).
-solidcraft-math = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
-solidcraft-kernel-api = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
+solidcraft-math = { git = "https://github.com/tangency-labs/solidcraft", rev = "b8e4b1b91203e7067a98e7013d14a47cfe401cfa" }
+solidcraft-kernel-api = { git = "https://github.com/tangency-labs/solidcraft", rev = "b8e4b1b91203e7067a98e7013d14a47cfe401cfa" }
 # Kernel-neutral maths: a path segment's turn about an axis, shared with the kernel interface's PathSpan.
-cad-geom = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
-solidcraft-profile = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
-solidcore-step = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
+cad-geom = { git = "https://github.com/tangency-labs/solidcraft", rev = "b8e4b1b91203e7067a98e7013d14a47cfe401cfa" }
+solidcraft-profile = { git = "https://github.com/tangency-labs/solidcraft", rev = "b8e4b1b91203e7067a98e7013d14a47cfe401cfa" }
+solidcore-step = { git = "https://github.com/tangency-labs/solidcraft", rev = "b8e4b1b91203e7067a98e7013d14a47cfe401cfa" }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.10"
@@ -33,9 +33,9 @@ rayon = "1.12"
 sysinfo = { version = "0.40.1", default-features = false, features = ["system"] }
 
 [dev-dependencies]
-solidcraft-kernel-probe = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
-solidcraft-feature-forms = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af" }
-solidcraft-profile = { git = "https://github.com/tangency-labs/solidcraft", rev = "f0aff3c08c4e590f1d451e37b27f013d93bc74af", features = ["enabled"] }
+solidcraft-kernel-probe = { git = "https://github.com/tangency-labs/solidcraft", rev = "b8e4b1b91203e7067a98e7013d14a47cfe401cfa" }
+solidcraft-feature-forms = { git = "https://github.com/tangency-labs/solidcraft", rev = "b8e4b1b91203e7067a98e7013d14a47cfe401cfa" }
+solidcraft-profile = { git = "https://github.com/tangency-labs/solidcraft", rev = "b8e4b1b91203e7067a98e7013d14a47cfe401cfa", features = ["enabled"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 
 [features]

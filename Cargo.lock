@@ -524,34 +524,24 @@ checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
 [[package]]
 name = "cad-geom"
 version = "0.1.0"
-source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
 dependencies = [
- "cad-nurbs",
+ "cad-mesh",
  "cad-values",
  "serde",
+ "solidcore-numerics",
 ]
 
 [[package]]
 name = "cad-mesh"
 version = "0.1.0"
-source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
 dependencies = [
  "cad-values",
  "serde",
 ]
 
 [[package]]
-name = "cad-nurbs"
-version = "0.1.0"
-source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
-dependencies = [
- "solidcore-numerics",
-]
-
-[[package]]
 name = "cad-refusals"
 version = "0.1.0"
-source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
 dependencies = [
  "thiserror 2.0.21",
 ]
@@ -559,7 +549,6 @@ dependencies = [
 [[package]]
 name = "cad-values"
 version = "0.1.0"
-source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
 dependencies = [
  "serde",
 ]
@@ -3377,20 +3366,24 @@ dependencies = [
 [[package]]
 name = "solidcore"
 version = "1.0.1"
-source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
 dependencies = [
  "solidcore-blend",
  "solidcore-deform",
+ "solidcore-develop",
+ "solidcore-forms",
+ "solidcore-hlr",
  "solidcore-kernel",
+ "solidcore-local",
+ "solidcore-meshfit",
  "solidcore-numerics",
  "solidcore-offset",
  "solidcore-sweep",
+ "solidcore-threads",
 ]
 
 [[package]]
 name = "solidcore-blend"
 version = "1.0.1"
-source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
 dependencies = [
  "solidcore-kernel",
  "solidcore-sweep",
@@ -3399,7 +3392,6 @@ dependencies = [
 [[package]]
 name = "solidcore-convert"
 version = "0.1.0"
-source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
 dependencies = [
  "solidcore",
  "solidcore-record",
@@ -3408,7 +3400,13 @@ dependencies = [
 [[package]]
 name = "solidcore-deform"
 version = "1.0.1"
-source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
+dependencies = [
+ "solidcore-kernel",
+]
+
+[[package]]
+name = "solidcore-develop"
+version = "1.0.1"
 dependencies = [
  "solidcore-kernel",
 ]
@@ -3416,31 +3414,67 @@ dependencies = [
 [[package]]
 name = "solidcore-failure"
 version = "0.1.0"
-source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
+
+[[package]]
+name = "solidcore-forms"
+version = "1.0.1"
+dependencies = [
+ "cad-geom",
+ "solidcore-kernel",
+]
+
+[[package]]
+name = "solidcore-hlr"
+version = "1.0.1"
+dependencies = [
+ "serde",
+ "solidcore-kernel",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "solidcore-kernel"
 version = "1.0.1"
-source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
 dependencies = [
  "cad-geom",
- "cad-nurbs",
  "cad-refusals",
+ "rayon",
  "serde",
  "solidcore-failure",
+ "solidcore-nurbs",
  "spade",
  "thiserror 2.0.21",
 ]
 
 [[package]]
+name = "solidcore-local"
+version = "1.0.1"
+dependencies = [
+ "solidcore-kernel",
+]
+
+[[package]]
+name = "solidcore-meshfit"
+version = "1.0.1"
+dependencies = [
+ "solidcore-kernel",
+ "spade",
+]
+
+[[package]]
 name = "solidcore-numerics"
 version = "0.1.0"
-source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
+
+[[package]]
+name = "solidcore-nurbs"
+version = "0.1.0"
+dependencies = [
+ "solidcore-numerics",
+]
 
 [[package]]
 name = "solidcore-offset"
 version = "1.0.1"
-source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
 dependencies = [
  "solidcore-blend",
  "solidcore-kernel",
@@ -3450,21 +3484,20 @@ dependencies = [
 [[package]]
 name = "solidcore-ops"
 version = "0.1.0"
-source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
 dependencies = [
  "cad-geom",
- "cad-nurbs",
  "cad-refusals",
  "serde",
  "solidcore",
  "solidcore-convert",
+ "solidcore-failure",
+ "solidcore-nurbs",
  "solidcore-record",
 ]
 
 [[package]]
 name = "solidcore-record"
 version = "0.1.0"
-source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
 dependencies = [
  "cad-values",
  "serde",
@@ -3475,7 +3508,6 @@ dependencies = [
 [[package]]
 name = "solidcore-step"
 version = "0.1.0"
-source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
 dependencies = [
  "solidcore",
  "solidcore-convert",
@@ -3486,7 +3518,6 @@ dependencies = [
 [[package]]
 name = "solidcore-sweep"
 version = "1.0.1"
-source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
 dependencies = [
  "solidcore-kernel",
 ]
@@ -3494,8 +3525,8 @@ dependencies = [
 [[package]]
 name = "solidcore-tess"
 version = "0.1.0"
-source = "git+https://github.com/velog/solidcore?rev=0825da89439afd1c3d94b1d9ec055deac0cc71bf#0825da89439afd1c3d94b1d9ec055deac0cc71bf"
 dependencies = [
+ "cad-geom",
  "cad-mesh",
  "rayon",
  "serde",
@@ -3504,6 +3535,13 @@ dependencies = [
  "solidcore-record",
  "spade",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "solidcore-threads"
+version = "1.0.1"
+dependencies = [
+ "solidcore-kernel",
 ]
 
 [[package]]
@@ -3524,9 +3562,10 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-dynamics"
-version = "0.58.3"
-source = "git+https://github.com/tangency-labs/solidcraft?rev=f0aff3c08c4e590f1d451e37b27f013d93bc74af#f0aff3c08c4e590f1d451e37b27f013d93bc74af"
+version = "0.60.1"
+source = "git+https://github.com/tangency-labs/solidcraft?rev=b8e4b1b91203e7067a98e7013d14a47cfe401cfa#b8e4b1b91203e7067a98e7013d14a47cfe401cfa"
 dependencies = [
+ "cad-geom",
  "serde",
  "solidcraft-geom",
  "solidcraft-kernel-api",
@@ -3535,14 +3574,14 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-geom"
-version = "0.58.3"
-source = "git+https://github.com/tangency-labs/solidcraft?rev=f0aff3c08c4e590f1d451e37b27f013d93bc74af#f0aff3c08c4e590f1d451e37b27f013d93bc74af"
+version = "0.60.1"
+source = "git+https://github.com/tangency-labs/solidcraft?rev=b8e4b1b91203e7067a98e7013d14a47cfe401cfa#b8e4b1b91203e7067a98e7013d14a47cfe401cfa"
 dependencies = [
  "cad-geom",
  "cad-mesh",
- "cad-nurbs",
  "cad-values",
  "serde",
+ "solidcore-nurbs",
  "solidcore-record",
  "solidcraft-kernel-api",
  "solidcraft-kernel-services",
@@ -3553,19 +3592,20 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-kernel"
-version = "0.58.3"
-source = "git+https://github.com/tangency-labs/solidcraft?rev=f0aff3c08c4e590f1d451e37b27f013d93bc74af#f0aff3c08c4e590f1d451e37b27f013d93bc74af"
+version = "0.60.1"
+source = "git+https://github.com/tangency-labs/solidcraft?rev=b8e4b1b91203e7067a98e7013d14a47cfe401cfa#b8e4b1b91203e7067a98e7013d14a47cfe401cfa"
 dependencies = [
  "cad-geom",
  "log",
+ "serde",
  "solidcraft-kernel-api",
  "solidcraft-kernel-solidcore",
 ]
 
 [[package]]
 name = "solidcraft-kernel-api"
-version = "0.58.3"
-source = "git+https://github.com/tangency-labs/solidcraft?rev=f0aff3c08c4e590f1d451e37b27f013d93bc74af#f0aff3c08c4e590f1d451e37b27f013d93bc74af"
+version = "0.60.1"
+source = "git+https://github.com/tangency-labs/solidcraft?rev=b8e4b1b91203e7067a98e7013d14a47cfe401cfa#b8e4b1b91203e7067a98e7013d14a47cfe401cfa"
 dependencies = [
  "cad-geom",
  "cad-mesh",
@@ -3578,9 +3618,11 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-kernel-services"
-version = "0.58.3"
-source = "git+https://github.com/tangency-labs/solidcraft?rev=f0aff3c08c4e590f1d451e37b27f013d93bc74af#f0aff3c08c4e590f1d451e37b27f013d93bc74af"
+version = "0.60.1"
+source = "git+https://github.com/tangency-labs/solidcraft?rev=b8e4b1b91203e7067a98e7013d14a47cfe401cfa#b8e4b1b91203e7067a98e7013d14a47cfe401cfa"
 dependencies = [
+ "cad-geom",
+ "cad-mesh",
  "cad-values",
  "solidcore-ops",
  "solidcore-record",
@@ -3618,8 +3660,8 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-math"
-version = "0.58.3"
-source = "git+https://github.com/tangency-labs/solidcraft?rev=f0aff3c08c4e590f1d451e37b27f013d93bc74af#f0aff3c08c4e590f1d451e37b27f013d93bc74af"
+version = "0.60.1"
+source = "git+https://github.com/tangency-labs/solidcraft?rev=b8e4b1b91203e7067a98e7013d14a47cfe401cfa#b8e4b1b91203e7067a98e7013d14a47cfe401cfa"
 dependencies = [
  "cad-geom",
  "cad-values",
@@ -3634,8 +3676,8 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-profile"
-version = "0.58.3"
-source = "git+https://github.com/tangency-labs/solidcraft?rev=f0aff3c08c4e590f1d451e37b27f013d93bc74af#f0aff3c08c4e590f1d451e37b27f013d93bc74af"
+version = "0.60.1"
+source = "git+https://github.com/tangency-labs/solidcraft?rev=b8e4b1b91203e7067a98e7013d14a47cfe401cfa#b8e4b1b91203e7067a98e7013d14a47cfe401cfa"
 dependencies = [
  "serde_json",
  "web-time",
@@ -3643,9 +3685,10 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-smlib"
-version = "0.58.3"
-source = "git+https://github.com/tangency-labs/solidcraft?rev=f0aff3c08c4e590f1d451e37b27f013d93bc74af#f0aff3c08c4e590f1d451e37b27f013d93bc74af"
+version = "0.60.1"
+source = "git+https://github.com/tangency-labs/solidcraft?rev=b8e4b1b91203e7067a98e7013d14a47cfe401cfa#b8e4b1b91203e7067a98e7013d14a47cfe401cfa"
 dependencies = [
+ "cad-geom",
  "log",
  "serde_json",
  "solidcore",
