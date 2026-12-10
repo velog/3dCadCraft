@@ -13,7 +13,7 @@ use super::belt_window::{Which, sized, which_of};
 use super::part_planned::PartDialog;
 use super::valuefield::ExprValue;
 use crate::design::belt_model::{Drive, DriveKind};
-use crate::kernel::{Transform3, Vector3};
+use crate::kernel::{Point3, Transform3, Vector3};
 use crate::part::PartDocument;
 
 /// A dimension being edited in place: the panel field's label, where the
@@ -42,6 +42,8 @@ struct Preview {
     scene: String,
     /// The scene shows a preview.
     shown: bool,
+    /// The build the view was last zoomed out for.
+    framed: u64,
 }
 
 fn preview() -> &'static Mutex<Preview> {
@@ -402,6 +404,27 @@ impl super::CadCraftApp {
                     slot.rev += 1;
                 }
             });
+        }
+        // A larger drive than the view shows: zoom out to it (never in).
+        if slot.framed != slot.rev
+            && let Some((_, (built, Ok(_)))) = slot.done.as_ref()
+        {
+            let (mut lo, mut hi) = (
+                Point3::new(f64::MAX, f64::MAX, f64::MAX),
+                Point3::new(f64::MIN, f64::MIN, f64::MIN),
+            );
+            for (i, m) in built.members.iter().enumerate() {
+                let r = built.pitch_radius(i) + 10.0;
+                for (dx, dy) in [(-r, -r), (r, -r), (r, r), (-r, r)] {
+                    let q = frame * Point3::new(m.center[0] + dx, m.center[1] + dy, 0.0);
+                    lo = lo.inf(&q);
+                    hi = hi.sup(&q);
+                }
+            }
+            slot.framed = slot.rev;
+            if self.camera.zoom_out_to(lo, hi, self.viewport_rect, 24.0) {
+                self.scene_dirty = true;
+            }
         }
         let scene = format!("{}|{:?}", slot.rev, frame.to_homogeneous());
         if slot.scene != scene {
