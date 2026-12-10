@@ -1857,6 +1857,9 @@ impl Planned {
                     | super::asm_planned::AsmPlanned::Key
                     | super::asm_planned::AsmPlanned::Bearing
                     | super::asm_planned::AsmPlanned::CompressionSpring
+                    | super::asm_planned::AsmPlanned::VBelts
+                    | super::asm_planned::AsmPlanned::SyncBelts
+                    | super::asm_planned::AsmPlanned::RollerChains
                     | super::asm_planned::AsmPlanned::Simplify
             ) | Planned::Part(
                 PartPlanned::Emboss
@@ -4432,6 +4435,15 @@ impl CadCraftApp {
                 }
             }
             Planned::Asm(super::asm_planned::AsmPlanned::CompressionSpring) => {
+                if self.design_ok(&d) {
+                    self.part_planned = None;
+                }
+            }
+            Planned::Asm(
+                super::asm_planned::AsmPlanned::VBelts
+                | super::asm_planned::AsmPlanned::SyncBelts
+                | super::asm_planned::AsmPlanned::RollerChains,
+            ) => {
                 if self.design_ok(&d) {
                     self.part_planned = None;
                 }

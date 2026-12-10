@@ -1972,35 +1972,9 @@ impl AsmPlanned {
                     ],
                 ),
             ],
-            VBelts | SyncBelts | RollerChains => &[Page(
-                "Design",
-                &[
-                    Sel(
-                        "plane",
-                        "Mid-plane",
-                        "select the plane the belt runs in",
-                        PLANE,
-                    ),
-                    Combo(
-                        "Belt",
-                        &[
-                            "ISO 4184 Classical",
-                            "ISO 5296 Synchronous",
-                            "ISO 606 Roller chain",
-                        ],
-                        0,
-                    ),
-                    Head("Pulleys"),
-                    Sel(
-                        "pulleys",
-                        "Pulleys",
-                        "select the cylindrical faces or axes of the pulleys",
-                        CYLINDER,
-                    ),
-                    Combo("Pulley placement", &["Fixed", "Free", "Tensioner"], 0),
-                    Button("Click to add a pulley"),
-                ],
-            )],
+            VBelts => super::belt_window::V_PAGES,
+            SyncBelts => super::belt_window::SYNC_PAGES,
+            RollerChains => super::belt_window::CHAIN_PAGES,
             DiscCam | LinearCam | CylindricalCam => &[Page(
                 "Design",
                 &[

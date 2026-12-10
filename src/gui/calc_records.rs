@@ -96,6 +96,9 @@ fn planned_of(command: &str) -> Option<AsmPlanned> {
         explain::KEY => AsmPlanned::Key,
         explain::BEARING => AsmPlanned::Bearing,
         explain::SPRING => AsmPlanned::CompressionSpring,
+        crate::design::explain_belts::V_BELTS => AsmPlanned::VBelts,
+        crate::design::explain_belts::SYNC_BELTS => AsmPlanned::SyncBelts,
+        crate::design::explain_belts::CHAINS => AsmPlanned::RollerChains,
         _ => return None,
     })
 }
@@ -1299,6 +1302,9 @@ impl CadCraftApp {
             super::part_planned::Planned::Asm(AsmPlanned::Key) => self.key_ok(d),
             super::part_planned::Planned::Asm(AsmPlanned::Bearing) => self.bearing_ok(d),
             super::part_planned::Planned::Asm(AsmPlanned::CompressionSpring) => self.spring_ok(d),
+            super::part_planned::Planned::Asm(
+                AsmPlanned::VBelts | AsmPlanned::SyncBelts | AsmPlanned::RollerChains,
+            ) => self.belt_ok(d),
             _ => return false,
         };
         if done {
