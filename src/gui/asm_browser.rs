@@ -113,9 +113,8 @@ enum TreeCmd {
     /// A relationship; `true`: added to the others selected (Ctrl / Shift).
     SelectConstraint(u32, bool),
     EditConstraint(u32),
-    SuppressConstraint(u32),
-    DeleteConstraint(u32),
-    Drive(u32),
+    /// A command of a relationship's right-click menu.
+    Rel(super::rel_focus::RelCmd),
     /// Drag and drop: components before another one (`None`: to the end).
     Reorder(Vec<u32>, Option<u32>),
     /// Drag and drop of a part inside a subassembly onto the assembly.
@@ -212,6 +211,9 @@ impl CadCraftApp {
         let mut pcmds = Vec::new();
         let mut fcmds = Vec::new();
         self.cons.browser_hover = None;
+        self.cons.focus.row_hover = None;
+        self.cons.focus.link_hover = None;
+        let reveal_under = self.rel_reveal_under();
         let asm_doc = self.part_id;
         let mut iprops = false;
         let mut break_link = false;
@@ -272,13 +274,45 @@ impl CadCraftApp {
             }
             let all: Vec<u32> = all.into_iter().filter(|c| named(c)).collect();
             if !all.is_empty() {
+                let filter = self.cons.focus.filter;
+                let sick: Vec<u32> = self.cons.last.sick.iter().map(|(i, _)| *i).collect();
+                let shown: Vec<u32> = self.assembly().map_or_else(Vec::new, |a| {
+                    all.iter()
+                        .copied()
+                        .filter(|id| {
+                            a.constraint(*id)
+                                .is_some_and(|c| filter.keeps(c, sick.contains(id)))
+                        })
+                        .collect()
+                });
+                let n_sick = all.iter().filter(|i| sick.contains(i)).count();
                 fold(ui, "asm_relationships", true, |ui| {
                     super::panels::tree_icon(ui, Icon::Coincident);
-                    ui.label("Relationships");
+                    ui.label(format!("Relationships ({})", all.len()));
+                    if n_sick > 0 {
+                        ui.label(
+                            RichText::new(format!("! {n_sick}"))
+                                .strong()
+                                .color(super::theme::tokens().error),
+                        )
+                        .on_hover_text("Sick relationships: Show › Sick lists them");
+                    }
                 })
                 .body(|ui| {
-                    for id in &all {
-                        self.constraint_row(ui, *id, &mut cmds);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Show").small());
+                        egui::ComboBox::from_id_salt("asm_rel_filter")
+                            .selected_text(filter.label())
+                            .show_ui(ui, |ui| {
+                                for f in super::rel_focus::RelFilter::ALL {
+                                    ui.selectable_value(&mut self.cons.focus.filter, f, f.label());
+                                }
+                            })
+                            .response
+                            .on_hover_text("Which relationships the folder lists");
+                    });
+                    for id in &shown {
+                        self.constraint_row(ui, *id, None, &mut cmds);
                     }
                 });
             }
@@ -311,7 +345,7 @@ impl CadCraftApp {
                 if opts.hide_fully_constrained && dof == 0 {
                     return;
                 }
-                let skip_ok = query.is_empty() && find != Some(id);
+                let skip_ok = query.is_empty() && find != Some(id) && reveal_under != Some(id);
                 if skip_ok && let Some(h) = row_h {
                     let open = egui::collapsing_header::CollapsingState::load(
                         ui.ctx(),
@@ -363,7 +397,7 @@ impl CadCraftApp {
                     return;
                 }
                 let reveal = !query.is_empty() && child_hit && !own_hit;
-                if find == Some(id) || reveal {
+                if find == Some(id) || reveal || reveal_under == Some(id) {
                     let key = ui.make_persistent_id(("asm_occ", id));
                     let mut st = egui::collapsing_header::CollapsingState::load_with_default_open(
                         ui.ctx(),
@@ -522,7 +556,7 @@ impl CadCraftApp {
                     }
                     // Assembly View: its relationships.
                     for c in &uses {
-                        this.constraint_row(ui, *c, &mut cmds);
+                        this.constraint_row(ui, *c, Some(id), &mut cmds);
                     }
                 });
                 row_h.get_or_insert(head.response.rect.height());
@@ -663,20 +697,10 @@ impl CadCraftApp {
                         self.cons.more.push(id);
                     }
                     self.asm.sel.clear();
+                    self.cons.focus.link_sel = None;
                 }
                 TreeCmd::EditConstraint(id) => self.edit_constraint(id),
-                TreeCmd::SuppressConstraint(id) => {
-                    for c in self.constraints_with(id) {
-                        self.toggle_constraint_suppress(c);
-                    }
-                }
-                TreeCmd::DeleteConstraint(_) if self.reps_refuse_structure() => {}
-                TreeCmd::DeleteConstraint(id) => {
-                    for c in self.constraints_with(id) {
-                        self.delete_constraint(c);
-                    }
-                }
-                TreeCmd::Drive(id) => self.open_drive(id),
+                TreeCmd::Rel(c) => self.run_rel_cmd(c),
                 TreeCmd::Reorder(ids, before) => {
                     let mut done = false;
                     self.edit_assembly("Reorder", |a| done = a.reorder(&ids, before));
@@ -693,6 +717,7 @@ impl CadCraftApp {
                 }
             }
         }
+        self.rel_reveal_tick();
         if let Some(c) = folder_cmd {
             self.folder_cmd(c);
         }
@@ -1140,11 +1165,20 @@ impl CadCraftApp {
     }
 
     /// One constraint (red when sick, grey when suppressed).
-    fn constraint_row(&mut self, ui: &mut egui::Ui, id: u32, cmds: &mut Vec<TreeCmd>) {
+    /// `under`: the component row it is listed under (`None`: the Relationships folder).
+    fn constraint_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        id: u32,
+        under: Option<u32>,
+        cmds: &mut Vec<TreeCmd>,
+    ) {
         // A row outside the scrolled-to part only takes its height: the
         // names inside subassemblies are looked up per row (rule 20).
         let h_id = egui::Id::new("asm_constraint_row_h");
-        if let Some(h) = ui.ctx().data(|d| d.get_temp::<f32>(h_id))
+        let reveal = self.rel_reveal_take(id, under);
+        if !reveal
+            && let Some(h) = ui.ctx().data(|d| d.get_temp::<f32>(h_id))
             && offscreen(ui, h)
         {
             ui.allocate_space(egui::vec2(ui.available_width(), h));
@@ -1182,6 +1216,15 @@ impl CadCraftApp {
             .map(|(_, e)| e.clone());
         let drawn = ui.horizontal(|ui| {
             super::panels::tree_icon(ui, Icon::Coincident);
+            // Sick: marked before its name (spec 3.1 §3.2c).
+            if let Some(e) = &sick {
+                ui.label(
+                    RichText::new("!")
+                        .strong()
+                        .color(super::theme::tokens().error),
+                )
+                .on_hover_text(format!("Sick: {e}"));
+            }
             let mut text = RichText::new(label);
             if overridden.is_some() {
                 text = text.strong();
@@ -1204,29 +1247,21 @@ impl CadCraftApp {
             if r.double_clicked() {
                 cmds.push(TreeCmd::EditConstraint(id));
             }
+            if r.hovered() {
+                self.cons.focus.row_hover = Some(id);
+            }
+            // A right click selects the row first (rule 17).
+            if r.secondary_clicked() && !picked {
+                cmds.push(TreeCmd::SelectConstraint(id, false));
+            }
+            if reveal {
+                r.scroll_to_me(Some(egui::Align::Center));
+            }
             r.context_menu(|ui| {
-                if ui.button("Edit").clicked() {
-                    cmds.push(TreeCmd::EditConstraint(id));
-                    ui.close();
-                }
-                if ui
-                    .button("Drive...")
-                    .on_hover_text("Animate its value")
-                    .clicked()
-                {
-                    cmds.push(TreeCmd::Drive(id));
-                    ui.close();
-                }
-                let s = if suppressed { "Unsuppress" } else { "Suppress" };
-                if ui.button(s).clicked() {
-                    cmds.push(TreeCmd::SuppressConstraint(id));
-                    ui.close();
+                if let Some(c) = self.relation_menu(ui, id, under, false) {
+                    cmds.push(TreeCmd::Rel(c));
                 }
                 self.override_menu(ui, super::reps::OverrideOf::Relationship(id));
-                if ui.button("Delete").clicked() {
-                    cmds.push(TreeCmd::DeleteConstraint(id));
-                    ui.close();
-                }
             });
         });
         let h = drawn.response.rect.height();

@@ -160,6 +160,7 @@ mod plastic_diagram;
 mod presets;
 mod project;
 mod recognize;
+mod rel_focus;
 mod renderer;
 mod repair;
 mod reps;
@@ -6562,6 +6563,8 @@ impl CadCraftApp {
             let mut g = self.asm_hover_overlay();
             // Constrain's picks and hover, depth-tested.
             self.add_cons_faces(&mut g);
+            // The relationship in focus: its components and geometry.
+            self.add_rel_focus(&mut g);
             return g;
         }
         let mut g = SceneGeometry::default();

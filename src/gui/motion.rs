@@ -1398,6 +1398,9 @@ impl CadCraftApp {
         let mut edit = None;
         let mut toggle = None;
         let mut remove = None;
+        let mut select = None;
+        let mut isolate = None;
+        let mut find = None;
         super::asm_browser::fold(ui, "asm_motion_links", true, |ui| {
             super::panels::tree_icon(ui, super::icons::Icon::Rotate);
             ui.label("Motion");
@@ -1411,7 +1414,16 @@ impl CadCraftApp {
                     } else {
                         RichText::new(text)
                     };
-                    let r = ui.add(egui::Label::new(t).sense(egui::Sense::click()));
+                    let picked = self.cons.focus.link_sel == Some(id);
+                    let r = ui.selectable_label(picked, t);
+                    // Selected or under the pointer: its two relationships light up in
+                    // the view with the ratio (spec 3.1 §3.2c).
+                    if r.hovered() {
+                        self.cons.focus.link_hover = Some(id);
+                    }
+                    if r.clicked() || (r.secondary_clicked() && !picked) {
+                        select = Some(id);
+                    }
                     if r.double_clicked() {
                         edit = Some(id);
                     }
@@ -1431,10 +1443,59 @@ impl CadCraftApp {
                             remove = Some(id);
                             ui.close();
                         }
+                        ui.separator();
+                        if ui.button("Isolate Components").clicked() {
+                            isolate = Some(id);
+                            ui.close();
+                        }
+                        if ui.button("Find in Window").clicked() {
+                            find = Some(id);
+                            ui.close();
+                        }
                     });
                 });
             }
         });
+        if let Some(id) = select {
+            self.cons.focus.link_sel = Some(id);
+            self.cons.selected = None;
+            self.cons.more.clear();
+            self.asm.sel.clear();
+        }
+        // Isolate / Find of a link: the components of the relationships it ties.
+        let comps = |app: &Self, id: u32| -> Vec<u32> {
+            let Some(a) = app.assembly() else {
+                return Vec::new();
+            };
+            let mut v = Vec::new();
+            if let Some(l) = a.motion.links.iter().find(|l| l.id == id) {
+                for c in [l.driver, l.driven].iter().filter_map(|c| a.constraint(*c)) {
+                    for o in [c.a.occurrence(), c.b.occurrence()] {
+                        if o != crate::assembly::relation::ASSEMBLY && !v.contains(&o) {
+                            v.push(o);
+                        }
+                    }
+                }
+            }
+            v
+        };
+        if let Some(id) = isolate {
+            let v = comps(self, id);
+            self.isolate(Some(v));
+        }
+        if let Some(id) = find {
+            let mut b: Option<(crate::kernel::Point3, crate::kernel::Point3)> = None;
+            for o in comps(self, id) {
+                if let Some((lo, hi)) = self.asm_box(o) {
+                    b = Some(b.map_or((lo, hi), |(l, h)| (l.inf(&lo), h.sup(&hi))));
+                }
+            }
+            if let Some((lo, hi)) = b {
+                let before = self.camera.clone();
+                self.camera.fit(lo, hi);
+                self.view_cube.animate(before, &mut self.camera);
+            }
+        }
         if let Some(id) = edit {
             self.edit_motion_link(id);
         }
