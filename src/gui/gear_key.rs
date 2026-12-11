@@ -196,6 +196,9 @@ pub(super) fn row_later(d: &PartDialog, label: &str) -> Option<&'static str> {
         }
         _ => &[],
     };
+    if let Some(why) = super::spring_window::row_off(d, label) {
+        return Some(why);
+    }
     if let Some(why) = super::gear_window::rack_off(d, label) {
         return Some(why);
     }
@@ -648,7 +651,8 @@ fn bearing_lines(d: &PartDialog) -> Lines {
 
 /// A spring panel's Calculate row: rate, deflection, stress and lengths.
 pub(super) fn spring_ui(d: &mut PartDialog, ui: &mut egui::Ui) {
-    draw_lines(ui, crate::design::explain::SPRING, &spring_lines(d));
+    let g = super::explain::generator_of(d).unwrap_or(crate::design::explain::SPRING);
+    draw_lines(ui, g, &spring_lines(d));
 }
 
 /// The spring's results.
@@ -658,9 +662,8 @@ fn spring_lines(d: &PartDialog) -> Lines {
                curvature correction); allowed stress by eq. 12 unless typed",
         ..Lines::default()
     };
-    if d.kind != Planned::Asm(AsmPlanned::CompressionSpring) {
-        l.note = "The calculation covers compression springs yet";
-        return l;
+    if let Some(other) = super::spring_window::lines(d) {
+        return other;
     }
     let n1 = |lb: &str, def: f64| d.num(1, lb).unwrap_or(def);
     let s = spring_of(d);
@@ -1008,6 +1011,9 @@ impl super::CadCraftApp {
             KEY_ID => "Edit Key...",
             BEARING_ID => "Edit Bearing...",
             SPRING_ID => "Edit Compression Spring...",
+            crate::design::explain_springs::EXTENSION => "Edit Extension Spring...",
+            crate::design::explain_springs::TORSION => "Edit Torsion Spring...",
+            crate::design::explain_springs::BELLEVILLE => "Edit Belleville Spring...",
             _ => return None,
         })
     }
@@ -1024,7 +1030,10 @@ impl super::CadCraftApp {
             KEY_ID => AsmPlanned::Key,
             BEARING_ID => AsmPlanned::Bearing,
             SPRING_ID => AsmPlanned::CompressionSpring,
-            _ => return,
+            id => match super::spring_window::Which::of_id(id) {
+                Some(k) => k,
+                None => return,
+            },
         };
         let mut d = PartDialog::new(kind);
         d.set_values(&e.values);
@@ -1820,7 +1829,7 @@ impl super::CadCraftApp {
 }
 
 /// The spring's ends and coils from the panel (spec 6.2 §3.5a).
-fn model_of(d: &PartDialog) -> crate::design::spring_model::SpringModel {
+pub(super) fn model_of(d: &PartDialog) -> crate::design::spring_model::SpringModel {
     use crate::design::spring_model::{End, EndType, SpringModel};
     let n0 = |l: &str, def: f64| d.num(0, l).unwrap_or(def);
     let wire = n0("Wire Diameter", 2.0);

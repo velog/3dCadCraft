@@ -22,6 +22,7 @@ pub const BEARING: &str = "design.bearing";
 pub const SPRING: &str = "design.compression_spring";
 
 use super::explain_belts as belts;
+use super::explain_springs as springs;
 
 /// What a field is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +68,7 @@ pub fn input(generator: &str, id: &str) -> Option<&'static Entry> {
         .iter()
         .find(|e| e.generator == generator && e.id == id)
         .or_else(|| belts::find(belts::INPUTS, generator, id))
+        .or_else(|| springs::find(springs::INPUTS, generator, id))
 }
 
 /// The entry of result `id` of `generator`.
@@ -75,6 +77,7 @@ pub fn result(generator: &str, id: &str) -> Option<&'static Entry> {
         .iter()
         .find(|e| e.generator == generator && e.id == id)
         .or_else(|| belts::find(belts::RESULTS, generator, id))
+        .or_else(|| springs::find(springs::RESULTS, generator, id))
 }
 
 /// The formula of result `id` of `generator`.
@@ -89,13 +92,26 @@ pub fn formula(generator: &str, id: &str) -> Option<&'static Formula> {
                         || belts::is_drive(generator) && f.generator == belts::ANY)
             })
         })
+        .or_else(|| {
+            springs::FORMULAS
+                .iter()
+                .find(|f| f.id == id && springs::formula_of(f, generator))
+        })
 }
 
 /// Every formula of `generator`, in the order of its results.
 pub fn formulas(generator: &str) -> impl Iterator<Item = &'static Formula> + '_ {
-    FORMULAS.iter().chain(belts::FORMULAS).filter(move |f| {
-        f.generator == generator || belts::is_drive(generator) && f.generator == belts::ANY
-    })
+    FORMULAS
+        .iter()
+        .chain(belts::FORMULAS)
+        .filter(move |f| {
+            f.generator == generator || belts::is_drive(generator) && f.generator == belts::ANY
+        })
+        .chain(
+            springs::FORMULAS
+                .iter()
+                .filter(move |f| springs::formula_of(f, generator)),
+        )
 }
 
 /// The calculation's assumptions and limits as a whole.
@@ -127,6 +143,7 @@ pub fn method(generator: &str) -> &'static str {
              the source does. For a spring index below about 5 the true stress is markedly higher (Wahl's later correction)."
         }
         g if belts::is_drive(g) => belts::method(g),
+        g if springs::is_spring(g) => springs::method(g),
         _ => "",
     }
 }

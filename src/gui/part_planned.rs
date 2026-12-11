@@ -1857,6 +1857,9 @@ impl Planned {
                     | super::asm_planned::AsmPlanned::Key
                     | super::asm_planned::AsmPlanned::Bearing
                     | super::asm_planned::AsmPlanned::CompressionSpring
+                    | super::asm_planned::AsmPlanned::ExtensionSpring
+                    | super::asm_planned::AsmPlanned::TorsionSpring
+                    | super::asm_planned::AsmPlanned::BellevilleSpring
                     | super::asm_planned::AsmPlanned::VBelts
                     | super::asm_planned::AsmPlanned::SyncBelts
                     | super::asm_planned::AsmPlanned::RollerChains
@@ -4137,6 +4140,9 @@ impl CadCraftApp {
                 .filter(|_| super::gear_key::is_spur(&d))
                 .or_else(|| {
                     super::belt_window::which_of(&d).and_then(|_| Self::belt_preview_state())
+                })
+                .or_else(|| {
+                    super::spring_window::which_of(&d).and_then(|_| Self::spring_preview_state())
                 });
             self.layout
                 .place("design_generator", ctx.content_rect(), true, w)
@@ -4210,6 +4216,7 @@ impl CadCraftApp {
                                     super::gear_picture::picture(&mut d, ui);
                                 }
                                 super::belt_picture::picture(&mut d, ui);
+                                super::spring_picture::picture(&mut d, ui);
                                 super::gear_key::results_pane(&mut d, ui);
                             });
                     });
@@ -4462,7 +4469,12 @@ impl CadCraftApp {
                     self.part_planned = None;
                 }
             }
-            Planned::Asm(super::asm_planned::AsmPlanned::CompressionSpring) => {
+            Planned::Asm(
+                super::asm_planned::AsmPlanned::CompressionSpring
+                | super::asm_planned::AsmPlanned::ExtensionSpring
+                | super::asm_planned::AsmPlanned::TorsionSpring
+                | super::asm_planned::AsmPlanned::BellevilleSpring,
+            ) => {
                 if self.design_ok(&d) {
                     self.part_planned = None;
                 }

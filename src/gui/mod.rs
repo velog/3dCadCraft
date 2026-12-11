@@ -178,6 +178,8 @@ mod sketch_text;
 mod sketch_tools;
 mod sm_planned;
 mod smart_drop;
+mod spring_picture;
+mod spring_window;
 mod steps;
 mod surface_cmd;
 mod sweep;

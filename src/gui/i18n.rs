@@ -1332,6 +1332,121 @@ const TABLE: &[(&str, &str)] = &[
         "Left: orbit · Right/Middle: pan · Wheel: zoom · Double-click: fit",
         "Ляв: завъртане · десен/среден: местене · колелце: мащаб · двоен клик: всичко",
     ),
+    // ---- spring generators (design::explain_springs)
+    (
+        "Follows from the other values (shown greyed)",
+        "Следва от другите стойности (показва се в сиво)",
+    ),
+    (
+        "The hand the wire is wound in, seen along the axis.",
+        "Посоката на навиване на тела, гледано по оста.",
+    ),
+    (
+        "The wire's diameter; the rate grows with d⁴ and the stress falls with d³.",
+        "Диаметърът на тела; коравината расте с d⁴, напрежението пада с d³.",
+    ),
+    (
+        "Which diameter is typed; the other two follow from it and the wire (D = Do − d = Di + d) and are shown greyed.",
+        "Кой диаметър се въвежда; другите два следват от него и тела (D = Do − d = Di + d) и се показват в сиво.",
+    ),
+    (
+        "The coils' outside diameter.",
+        "Външният диаметър на навивките.",
+    ),
+    (
+        "The diameter of the wire's centre line; the formulas use it.",
+        "Диаметърът на средната линия на тела; формулите използват него.",
+    ),
+    (
+        "The coils' inside diameter; a pin or rod inside needs clearance.",
+        "Вътрешният диаметър на навивките; щифт или прът вътре изисква хлабина.",
+    ),
+    (
+        "The coils that spring; the rate falls in proportion to them.",
+        "Работните навивки; коравината намалява пропорционално на тях.",
+    ),
+    (
+        "The distance from one coil to the next along the axis.",
+        "Разстоянието от една навивка до следващата по оста.",
+    ),
+    (
+        "The wire's density, for the spring's mass.",
+        "Плътността на тела, за масата на пружината.",
+    ),
+    (
+        "Which length the model is built at; free, at the minimum or working load, at the load of the allowed stress, or a typed length.",
+        "При каква дължина се строи моделът: свободна, при минимален или работен товар, при товара на допустимото напрежение или въведена дължина.",
+    ),
+    (
+        "The shape of the start hook (a loop of the wire standing in a plane through the axis).",
+        "Формата на началната кука (примка от тела в равнина през оста).",
+    ),
+    (
+        "From the body's end to the inside of the start hook, where the pin bears.",
+        "От края на тялото до вътрешната страна на началната кука, където опира щифтът.",
+    ),
+    (
+        "Which of free length, active coils and hook lengths follows from the other two (greyed and shown).",
+        "Коя от свободната дължина, работните навивки и дължините на куките следва от другите две (в сиво).",
+    ),
+    (
+        "The free length from the inside of one hook to the inside of the other, L0 = Lk + Lh1 + Lh2.",
+        "Свободната дължина от вътрешната страна на едната кука до другата, L0 = Lk + Lh1 + Lh2.",
+    ),
+    (
+        "The load the coils are wound with; the spring does not extend below it.",
+        "Силата, с която са навити навивките; под нея пружината не се удължава.",
+    ),
+    (
+        "The load in the installed position.",
+        "Товарът в монтирано положение.",
+    ),
+    ("The largest load in work.", "Най-големият работен товар."),
+    (
+        "The coils bend under the torque (Kimball and Barr §44 after Reuleaux): ϑ = M·l / (E·I), σ = M / Z for round wire. The arms are rigid, the curvature of the wire is left out; winding up closes the coils on the pin.",
+        "Навивките се огъват под момента (Kimball и Barr §44 по Reuleaux): ϑ = M·l / (E·I), σ = M / Z за кръгъл тел. Рамената са твърди, кривината на тела се пренебрегва; навиването затяга навивките около щифта.",
+    ),
+    (
+        "Whether the torque winds the coils up (they close on the pin) or unwinds them (they open).",
+        "Дали моментът навива навивките (затягат се около щифта) или ги развива (отварят се).",
+    ),
+    (
+        "The largest torque in work (the arm's force × its lever).",
+        "Най-големият работен момент (силата на рамото × рамото).",
+    ),
+    (
+        "The wire's modulus; the rate is proportional to it.",
+        "Модулът на еластичност на тела; коравината е пропорционална на него.",
+    ),
+    (
+        "The disc's outside diameter.",
+        "Външният диаметър на диска.",
+    ),
+    (
+        "The disc's inside diameter; a picked bolt or rod proposes it.",
+        "Вътрешният диаметър на диска; избран болт или прът го предлага.",
+    ),
+    ("The disc's thickness.", "Дебелината на диска."),
+    (
+        "The unloaded disc's overall height, H0 = h0 + t (h0 the cone's height).",
+        "Общата височина на ненатоварения диск, H0 = h0 + t (h0 е височината на конуса).",
+    ),
+    (
+        "Stacks several discs instead of one.",
+        "Нарежда няколко диска вместо един.",
+    ),
+    (
+        "Turns the set end for end on its start plane.",
+        "Обръща пакета върху началната му равнина.",
+    ),
+    (
+        "One disc's deflection from free; it gives the loaded heights and the Loaded State.",
+        "Провисването на един диск от свободното положение; дава натоварените височини и Loaded State.",
+    ),
+    (
+        "Geometry only; the disc or set, its stacking, heights and travel. No free source gives the load–deflection relation of a coned disc, so forces and stresses are not calculated.",
+        "Само геометрия; дискът или пакетът, подреждането, височините и ходът. Никой свободен източник не дава зависимостта сила–провисване на коничен диск, затова сили и напрежения не се изчисляват.",
+    ),
     // ---- belt and chain generators (design::explain_belts inputs)
     (
         "Moves the belt's plane off the picked plane, along its normal.",
