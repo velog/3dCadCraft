@@ -150,17 +150,40 @@ pub enum AsmPlanned {
     ExtensionSpring,
     TorsionSpring,
     BellevilleSpring,
+    // Design › calculators (spec 6.2-calculators)
+    ButtWeld,
+    FilletWeldPlane,
+    FilletWeldSpatial,
+    PlugWeld,
+    SpotWeld,
+    PressFit,
+    ConeJoint,
+    PowerScrew,
+    LimitsFits,
 }
 
 impl AsmPlanned {
     /// Can it run while a positional representation other than `[Primary]` is
     /// active? Only what does not change the structure (spec 3.9 §3.2).
     pub fn reps_allow_in_position(self) -> bool {
-        matches!(self, AsmPlanned::Interference | AsmPlanned::FrameMemberInfo)
+        matches!(
+            self,
+            AsmPlanned::Interference
+                | AsmPlanned::FrameMemberInfo
+                | AsmPlanned::ButtWeld
+                | AsmPlanned::FilletWeldPlane
+                | AsmPlanned::FilletWeldSpatial
+                | AsmPlanned::PlugWeld
+                | AsmPlanned::SpotWeld
+                | AsmPlanned::PressFit
+                | AsmPlanned::ConeJoint
+                | AsmPlanned::PowerScrew
+                | AsmPlanned::LimitsFits
+        )
     }
 
     #[cfg(test)]
-    pub const ALL: [AsmPlanned; 51] = {
+    pub const ALL: [AsmPlanned; 60] = {
         use AsmPlanned::*;
         [
             PlaceFromLibrary,
@@ -214,6 +237,15 @@ impl AsmPlanned {
             ExtensionSpring,
             TorsionSpring,
             BellevilleSpring,
+            ButtWeld,
+            FilletWeldPlane,
+            FilletWeldSpatial,
+            PlugWeld,
+            SpotWeld,
+            PressFit,
+            ConeJoint,
+            PowerScrew,
+            LimitsFits,
         ]
     };
 
@@ -238,6 +270,15 @@ impl AsmPlanned {
             ClevisPin => "Clevis Pin",
             SecurePin => "Secure Pin",
             RadialPin => "Radial Pin",
+            ButtWeld => "Butt Weld",
+            FilletWeldPlane => "Fillet Weld (Plane)",
+            FilletWeldSpatial => "Fillet Weld (Spatial)",
+            PlugWeld => "Plug and Groove Weld",
+            SpotWeld => "Spot Weld",
+            PressFit => "Cylindrical Press Fit",
+            ConeJoint => "Cone Joint",
+            PowerScrew => "Power Screw",
+            LimitsFits => "Limits and Fits",
             InsertFrame => "Insert Frame",
             FrameChange => "Change",
             EndCap => "Insert End Cap",
@@ -296,6 +337,15 @@ impl AsmPlanned {
             ClevisPin => Icon::ClevisPin,
             SecurePin => Icon::SecurePin,
             RadialPin => Icon::RadialPin,
+            ButtWeld => Icon::ButtWeld,
+            FilletWeldPlane => Icon::FilletWeld,
+            FilletWeldSpatial => Icon::FilletWeldSpatial,
+            PlugWeld => Icon::PlugWeld,
+            SpotWeld => Icon::SpotWeld,
+            PressFit => Icon::PressFit,
+            ConeJoint => Icon::ConeJoint,
+            PowerScrew => Icon::PowerScrew,
+            LimitsFits => Icon::LimitsFits,
             InsertFrame => Icon::InsertFrame,
             FrameChange => Icon::FrameChange,
             EndCap => Icon::EndCap,
@@ -386,6 +436,29 @@ impl AsmPlanned {
             }
             BoltedConnection => "A bolt, washers and a nut through holes drilled in the plates.",
             ClevisPin | SecurePin | RadialPin => "A pin from the library with its hole.",
+            ButtWeld => {
+                "Checks a butt weld's static strength: stresses in the weld against the material's allowable stress."
+            }
+            FilletWeldPlane => {
+                "Checks a group of fillet welds loaded in their plane: forces and torque about the group's centroid."
+            }
+            FilletWeldSpatial => {
+                "Checks a group of fillet welds loaded in and across their plane: bending as well as shear."
+            }
+            PlugWeld => "Checks plug or groove (slot) welds shearing across the joined plates.",
+            SpotWeld => "Checks spot welds shearing between lapped sheets.",
+            PressFit => {
+                "A shaft pressed into a hub: the interference the load needs and the parts take, a fit, assembly temperatures."
+            }
+            ConeJoint => {
+                "A hub drawn onto a tapered shaft: the axial force for the torque, pressure, self-locking."
+            }
+            PowerScrew => {
+                "A screw and nut that turn torque into thrust: torques, efficiency, stresses, thread pressure, buckling."
+            }
+            LimitsFits => {
+                "The limits of a hole and a shaft tolerance (ISO 286), the fit's clearance or interference."
+            }
             InsertFrame => "Frame members along sketch lines or edges of a skeleton.",
             FrameChange => {
                 "Changes the section, size, material or orientation of placed frame members."
@@ -1080,6 +1153,15 @@ impl AsmPlanned {
             ClevisPin => super::pin_window::CLEVIS_PAGES,
             SecurePin => super::pin_window::SECURE_PAGES,
             RadialPin => super::pin_window::RADIAL_PAGES,
+            ButtWeld => super::calc_window::BUTT_PAGES,
+            FilletWeldPlane => super::calc_window::FILLET_PLANE_PAGES,
+            FilletWeldSpatial => super::calc_window::FILLET_SPATIAL_PAGES,
+            PlugWeld => super::calc_window::PLUG_PAGES,
+            SpotWeld => super::calc_window::SPOT_PAGES,
+            PressFit => super::calc_window::PRESS_PAGES,
+            ConeJoint => super::calc_window::CONE_PAGES,
+            PowerScrew => super::calc_window::SCREW_PAGES,
+            LimitsFits => super::calc_window::FITS_PAGES,
             InsertFrame => &[Page(
                 "Insert",
                 &[

@@ -212,6 +212,15 @@ pub fn kind_title(kind: &str) -> String {
         super::explain_belts::V_BELTS => "V-Belts".into(),
         super::explain_belts::SYNC_BELTS => "Synchronous Belts".into(),
         super::explain_belts::CHAINS => "Roller Chains".into(),
+        super::explain_calcs::BUTT => "Butt Welds".into(),
+        super::explain_calcs::FILLET_PLANE => "Fillet Welds (Plane)".into(),
+        super::explain_calcs::FILLET_SPATIAL => "Fillet Welds (Spatial)".into(),
+        super::explain_calcs::PLUG => "Plug and Groove Welds".into(),
+        super::explain_calcs::SPOT => "Spot Welds".into(),
+        super::explain_calcs::PRESS => "Press Fits".into(),
+        super::explain_calcs::CONE => "Cone Joints".into(),
+        super::explain_calcs::SCREW => "Power Screws".into(),
+        super::explain_calcs::FITS => "Limits and Fits".into(),
         other => other.rsplit('.').next().unwrap_or(other).replace('_', " "),
     }
 }
