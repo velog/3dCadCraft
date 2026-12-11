@@ -20,6 +20,7 @@ pub mod explain_belts;
 pub mod explain_cams;
 pub mod explain_springs;
 pub mod extension_spring;
+pub mod fit_note;
 pub mod gear;
 pub mod gear_model;
 pub mod key;

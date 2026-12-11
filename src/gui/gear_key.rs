@@ -1157,19 +1157,23 @@ impl super::CadCraftApp {
             ..Default::default()
         };
         element.extra.insert("dia".into(), dia);
-        let shaft_occ = d
+        // The key's X along the shaft part's X (inside a subassembly too): a
+        // generated shaft's keyway lies on its +X side.
+        if let Some(r) = d
             .refs
             .get("shaft")
             .and_then(|v| v.first())
-            .map(|r| r.occurrence())
-            .filter(|&o| o != ASSEMBLY);
-        // The key's X along the shaft part's X: a generated shaft's keyway
-        // lies on its +X side.
-        if let Some(o) = shaft_occ.and_then(|o| self.assembly()?.find(o)) {
-            let n = place * Vector3::z();
-            let sx = o.transform * Vector3::x();
-            if let Some(x) = (sx - n * n.dot(&sx)).try_normalize(1e-9) {
-                place = frame_zx(place * Point3::origin(), n, x);
+            .filter(|r| r.occurrence() != ASSEMBLY)
+            && let Some(a) = self.assembly()
+            && let Some(o) = a.find(r.occurrence())
+        {
+            let x_ref = crate::assembly::GeomRef::Origin {
+                occurrence: r.occurrence(),
+                sub: r.sub().to_vec(),
+                item: crate::assembly::relation::OriginItem::XAxis,
+            };
+            if let Ok(g) = self.asm_local_in(a, &x_ref) {
+                place = elements::align_x(&place, g.moved(&o.transform).direction());
             }
         }
         // The hub's groove, built with the key.
@@ -1246,14 +1250,14 @@ impl super::CadCraftApp {
         }
         // Held in the shaft's frame, its start on the start plane.
         let mut notes = Vec::new();
-        if let Some(shaft) = shaft_occ {
+        if let Some(shaft) = shaft_ref.clone().filter(|r| r.occurrence() != ASSEMBLY) {
             let start = match start_ref {
                 Some(s) => s,
                 None => elements::ucs_seat(&mut trial, asm_id, &place)?.1,
             };
             let mut a = asm_copy(&trial, asm_id)?;
             for &o in &occs {
-                if elements::hold_key(&trial, &mut a, o, shaft, start.clone())?.is_none() {
+                if elements::hold_key(&trial, &mut a, o, &shaft, start.clone())?.is_none() {
                     notes.push("the shaft's axis is not its own Z: the key is placed without relationships");
                     break;
                 }
@@ -1559,18 +1563,6 @@ fn part_doc_of(
         return Err("the component is a library part".into());
     }
     Ok(o.component.base().document)
-}
-
-/// A frame at `p` whose Z is `z` and X is `x` (square to each other).
-fn frame_zx(p: Point3, z: Vector3, x: Vector3) -> Transform3 {
-    let z = z.normalize();
-    let x = (x - z * z.dot(&x)).normalize();
-    let y = z.cross(&x);
-    let r = nalgebra::Rotation3::from_basis_unchecked(&[x, y, z]);
-    Transform3::from_parts(
-        p.coords.into(),
-        nalgebra::UnitQuaternion::from_rotation_matrix(&r),
-    )
 }
 
 /// Seats occurrence `occ` of assembly `asm` on the picks of selectors

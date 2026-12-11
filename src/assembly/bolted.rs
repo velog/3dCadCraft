@@ -730,6 +730,10 @@ pub struct BoltedConnection {
     /// The clearance holes' fit.
     #[serde(default, skip_serializing_if = "is_normal")]
     pub fit: FastenerFit,
+    /// The first plate's seat (the hole row's Modify; additive field, no
+    /// format revision: an old build reads the connection with Auto).
+    #[serde(default, skip_serializing_if = "is_auto")]
+    pub seat: HoleSeat,
     /// The bolt length the user chose (`None`: the shortest that works).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub length: Option<Real>,
@@ -763,6 +767,10 @@ fn is_zero(v: &u32) -> bool {
 
 fn is_one(s: &Spread) -> bool {
     *s == Spread::One
+}
+
+fn is_auto(s: &HoleSeat) -> bool {
+    *s == HoleSeat::Auto
 }
 
 fn is_normal(f: &FastenerFit) -> bool {
@@ -1016,6 +1024,93 @@ pub fn countersink_row<'a>(
         .countersinks
         .iter()
         .find(|r| r.fastener.ends_with(&code) && (r.size == size || r.size == base))
+}
+
+/// The seat the first plate gets (the hole row's Modify, spec 6.2 §3.4):
+/// Inventor's hole types of a bolted connection, ours limited to the
+/// seats the standards tables give.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HoleSeat {
+    /// A countersink for a countersunk screw alone on the head side, else a
+    /// plain clearance hole (what connections made before had).
+    #[default]
+    Auto,
+    /// A plain clearance hole whatever the head.
+    Drilled,
+    /// A counterbore for the bolt's head from the counterbores table (socket
+    /// head cap screws ISO 4762, ASME B18.3), the bolt sunk to its floor.
+    Counterbore,
+}
+
+impl HoleSeat {
+    /// The choices in the panel's order.
+    pub const ALL: [HoleSeat; 3] = [HoleSeat::Auto, HoleSeat::Drilled, HoleSeat::Counterbore];
+
+    /// Its name in the panel.
+    pub fn label(self) -> &'static str {
+        match self {
+            HoleSeat::Auto => "Auto",
+            HoleSeat::Drilled => "Drilled",
+            HoleSeat::Counterbore => "Counterbore",
+        }
+    }
+}
+
+/// The counterbores table's row for a screw of `family` (its designation,
+/// `ISO 4762`, `ASME B18.3`) and `size` (`M8`, `1/4-20`).
+pub fn counterbore_row<'a>(
+    tables: &'a Standards,
+    family: &str,
+    size: &str,
+) -> Option<&'a crate::part::standards::SeatRow> {
+    let code: String = family
+        .split_whitespace()
+        .take(2)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let base = size.split('-').next().unwrap_or(size);
+    let base = base.replace("No.", "#");
+    tables
+        .counterbores
+        .iter()
+        .find(|r| r.fastener.ends_with(&code) && (r.size == size || r.size == base))
+}
+
+/// The counterbored seat of a socket head cap screw of `family` and `size`
+/// (the counterbores table's diameter and depth) over the connection's own
+/// clearance hole `clearance`. `None` when the table has no such screw.
+pub fn counterbore_spec(
+    tables: &Standards,
+    family: &str,
+    size: &str,
+    clearance: Real,
+) -> Option<crate::part::hole::HoleSpec> {
+    let row = counterbore_row(tables, family, size)?;
+    let mut s = clearance_spec(clearance);
+    s.seat = crate::part::hole::SeatType::Counterbore;
+    s.seat_diameter = row.diameter;
+    s.seat_depth = row.value;
+    Some(s)
+}
+
+/// How far below the start plane the bolt's seat lies in seat `s`: a
+/// counterbore's depth (the head stands on its floor); 0 for a countersink
+/// (the head's top is flush with the face) or a plain hole.
+pub fn seat_sink(s: &crate::part::hole::HoleSpec) -> Real {
+    match s.seat {
+        crate::part::hole::SeatType::Counterbore => s.seat_depth,
+        _ => 0.0,
+    }
+}
+
+/// How deep a seat reaches into the first plate (a counterbore's or a
+/// countersink's depth; 0 without one).
+pub fn seat_depth(s: &crate::part::hole::HoleSpec) -> Real {
+    match s.seat {
+        crate::part::hole::SeatType::Counterbore => s.seat_depth,
+        crate::part::hole::SeatType::Countersink => countersink_depth(s),
+        _ => 0.0,
+    }
 }
 
 /// How deep the countersink of `s` reaches into the plate.
@@ -1838,6 +1933,7 @@ mod tests {
             distances: [10.0, 10.0],
             spread: Spread::One,
             fit: FastenerFit::Normal,
+            seat: HoleSeat::Auto,
             length: None,
             end,
             end_auto: true,

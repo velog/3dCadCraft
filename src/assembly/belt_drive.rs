@@ -7,6 +7,7 @@
 //! a belt or chain, the other way for a back-side idler). Everything is
 //! created where the parts already stand, so the first solve moves nothing.
 
+use super::GeomRef;
 use super::elements::{self, seat, ucs_seat};
 use super::motion::{LinkKind, MotionLink};
 use crate::design::belt_model::Drive;
@@ -72,8 +73,9 @@ pub fn rotation_link(
 /// Places `drive` in assembly `asm_id` of `project` with the drive's plane
 /// at `frame` (its XY plane, centres in its coordinates): `parts[i]` is
 /// member i's part (`None`: Virtual, only a place), `belt` the belt's part,
-/// `names` the base names (pulley, belt). On an error the project may be
-/// half changed: call it on a copy (rule 5).
+/// `names` the base names (pulley, belt). Every pulley is seated on a
+/// coordinate system of the assembly made where it stands. On an error the
+/// project may be half changed: call it on a copy (rule 5).
 pub fn place(
     project: &mut Project,
     asm_id: DocumentId,
@@ -82,6 +84,29 @@ pub fn place(
     parts: Vec<Option<PartDocument>>,
     belt: Option<PartDocument>,
     names: (&str, &str),
+) -> Result<Placed, String> {
+    place_on(project, asm_id, frame, drive, parts, belt, names, &[])
+}
+
+/// A pulley's picked seat: its shaft's axis (a cylindrical face, an axis or
+/// a circular edge) and the drive's plane; `None` takes a coordinate system
+/// of the assembly made where the pulley stands.
+pub type Seat = (Option<GeomRef>, Option<GeomRef>);
+
+/// [`place`] with the picks: pulley `i` is seated on `seats[i]` where it has
+/// one (its axis Mate on the picked shaft, its XY plane held to the picked
+/// plane at the offset where it stands), so it follows the shaft when that
+/// moves (audit 2026-12-11: pulleys on coordinate systems stayed behind).
+#[allow(clippy::too_many_arguments)]
+pub fn place_on(
+    project: &mut Project,
+    asm_id: DocumentId,
+    frame: &Transform3,
+    drive: &Drive,
+    parts: Vec<Option<PartDocument>>,
+    belt: Option<PartDocument>,
+    names: (&str, &str),
+    seats: &[Seat],
 ) -> Result<Placed, String> {
     if parts.len() != drive.members.len() {
         return Err("one part per pulley".into());
@@ -104,8 +129,17 @@ pub fn place(
         };
         let name = project.free_name(base);
         let doc = project.add_document(name.clone(), DocumentData::Part(part));
+        // The bore is nominal; its fit is a note in the Properties.
+        crate::design::fit_note::write(project, doc, drive.members[i].bore);
         let occ = asm_mut(project, asm_id)?.place(DocRef::local(doc), &name, at, false);
-        let (ax, st) = ucs_seat(project, asm_id, &at)?;
+        let (pa, ps) = seats.get(i).cloned().unwrap_or((None, None));
+        let (ax, st) = match (pa, ps) {
+            (Some(a), Some(s)) => (a, s),
+            (a, s) => {
+                let (ua, us) = ucs_seat(project, asm_id, &at)?;
+                (a.unwrap_or(ua), s.unwrap_or(us))
+            }
+        };
         let q = project.clone();
         let s = seat(&q, asm_mut(project, asm_id)?, occ, ax, st)?;
         out.pulleys.push(occ);

@@ -35,7 +35,7 @@ use crate::design::shaft_calc::{
     calculate,
 };
 use crate::document::{DocRef, DocumentData};
-use crate::kernel::{Point3, Transform3, Vector3};
+use crate::kernel::{Point3, Transform3};
 use crate::part::PartDocument;
 
 /// The generator window's tab.
@@ -2991,41 +2991,7 @@ impl CadCraftApp {
                 g.moved(&o.transform)
             }))
         };
-        let mut radius = None;
-        let axis = match geom(axis_key)? {
-            Some(Geom::Cylinder { p, d, r }) => {
-                radius = Some(r);
-                Some((p, d))
-            }
-            Some(Geom::Axis { p, d }) => Some((p, d)),
-            Some(Geom::Circle { c, n, r }) => {
-                radius = Some(r);
-                Some((c, n))
-            }
-            Some(_) => return Err("the axis must be a cylindrical face, an axis or an edge".into()),
-            None => None,
-        };
-        let plane = match geom(start_key)? {
-            Some(Geom::Plane { p, n }) => Some((p, n)),
-            Some(_) => return Err("the start must be a planar face or a plane".into()),
-            None => None,
-        };
-        let (o, dir): (Point3, Vector3) = match (axis, plane) {
-            (Some((p, dv)), Some((q, n))) => {
-                let den = dv.dot(&n);
-                if den.abs() < 1e-9 {
-                    return Err("the axis lies in the start plane".into());
-                }
-                let t = (q - p).dot(&n) / den;
-                let dir = if den < 0.0 { -dv } else { dv };
-                (p + dv * t, dir)
-            }
-            (Some((p, dv)), None) => (p, dv),
-            (None, Some((q, n))) => (q, n),
-            (None, None) => (Point3::origin(), Vector3::z()),
-        };
-        let dir = if flip { -dir } else { dir };
-        Ok((crate::assembly::create::frame_on(o, dir), radius))
+        crate::assembly::elements::axis_frame(geom(axis_key)?, geom(start_key)?, flip)
     }
 
     /// Places `part` as a new document of the design file in the active
@@ -3040,7 +3006,12 @@ impl CadCraftApp {
     ) -> Result<u32, String> {
         let asm = self.part_id;
         let name = trial.free_name(base);
+        let bore = crate::design::fit_note::bore_of(&part);
         let id = trial.add_document(name.clone(), DocumentData::Part(part));
+        // A hub's bore is nominal; its fit is a note in the Properties.
+        if let Some(b) = bore {
+            crate::design::fit_note::write(trial, id, b);
+        }
         let Some(DocumentData::Assembly(a)) = trial.document_mut(asm).map(|x| &mut x.data) else {
             return Err("no assembly is open".into());
         };
