@@ -1195,7 +1195,7 @@ impl PartDocument {
             .fold(places, |h, m| {
                 let n = m.positions.len();
                 (0..8usize.min(n)).fold(h, |mut x, k| {
-                    let c = m.positions[k * (n - 1) / 7.max(1)].coords;
+                    let c = m.positions[k * (n - 1) / 7].coords;
                     for v in [c.x, c.y, c.z] {
                         x = x.rotate_left(7) ^ v.to_bits();
                     }
