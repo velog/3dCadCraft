@@ -1159,7 +1159,8 @@ impl PartDocument {
     }
 
     /// A cheap signature of the body (no walk over face meshes): the
-    /// vertices' box, the element counts, the mesh sizes and the hidden
+    /// vertices' box, the element counts, the mesh sizes, eight sampled
+    /// points of each face mesh (a mesh body has no vertices) and the hidden
     /// bodies. It changes on every rebuild; caches of display or picking
     /// data are keyed by it.
     pub fn body_signature(&self) -> String {
@@ -1186,6 +1187,21 @@ impl PartDocument {
             }
             x
         });
+        // A mesh body has no B-rep vertices: a few of its own points stand
+        // for them (a stretched spring keeps its point count).
+        let places = body
+            .faces()
+            .filter_map(|(_, f)| f.mesh.as_ref())
+            .fold(places, |h, m| {
+                let n = m.positions.len();
+                (0..8usize.min(n)).fold(h, |mut x, k| {
+                    let c = m.positions[k * (n - 1) / 7].coords;
+                    for v in [c.x, c.y, c.z] {
+                        x = x.rotate_left(7) ^ v.to_bits();
+                    }
+                    x
+                })
+            });
         format!(
             "{}|{}|{}|{mesh}|{places:x}|{bbox:?}|{:?}",
             body.edges().count(),

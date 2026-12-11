@@ -1857,6 +1857,9 @@ impl Planned {
                     | super::asm_planned::AsmPlanned::Key
                     | super::asm_planned::AsmPlanned::Bearing
                     | super::asm_planned::AsmPlanned::CompressionSpring
+                    | super::asm_planned::AsmPlanned::ExtensionSpring
+                    | super::asm_planned::AsmPlanned::TorsionSpring
+                    | super::asm_planned::AsmPlanned::BellevilleSpring
                     | super::asm_planned::AsmPlanned::DiscCam
                     | super::asm_planned::AsmPlanned::LinearCam
                     | super::asm_planned::AsmPlanned::CylindricalCam
@@ -4151,6 +4154,9 @@ impl CadCraftApp {
                         .or_else(|| {
                             super::pin_window::which_of(&d).and_then(|_| Self::pin_preview_state())
                         })
+                })
+                .or_else(|| {
+                    super::spring_window::which_of(&d).and_then(|_| Self::spring_preview_state())
                 });
             self.layout
                 .place("design_generator", ctx.content_rect(), true, w)
@@ -4226,6 +4232,7 @@ impl CadCraftApp {
                                 super::cam_picture::picture(&mut d, ui);
                                 super::pin_picture::picture(&mut d, ui);
                                 super::belt_picture::picture(&mut d, ui);
+                                super::spring_picture::picture(&mut d, ui);
                                 super::gear_key::results_pane(&mut d, ui);
                             });
                     });
@@ -4478,7 +4485,12 @@ impl CadCraftApp {
                     self.part_planned = None;
                 }
             }
-            Planned::Asm(super::asm_planned::AsmPlanned::CompressionSpring) => {
+            Planned::Asm(
+                super::asm_planned::AsmPlanned::CompressionSpring
+                | super::asm_planned::AsmPlanned::ExtensionSpring
+                | super::asm_planned::AsmPlanned::TorsionSpring
+                | super::asm_planned::AsmPlanned::BellevilleSpring,
+            ) => {
                 if self.design_ok(&d) {
                     self.part_planned = None;
                 }

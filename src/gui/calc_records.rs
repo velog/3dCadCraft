@@ -96,6 +96,9 @@ fn planned_of(command: &str) -> Option<AsmPlanned> {
         explain::KEY => AsmPlanned::Key,
         explain::BEARING => AsmPlanned::Bearing,
         explain::SPRING => AsmPlanned::CompressionSpring,
+        crate::design::explain_springs::EXTENSION => AsmPlanned::ExtensionSpring,
+        crate::design::explain_springs::TORSION => AsmPlanned::TorsionSpring,
+        crate::design::explain_springs::BELLEVILLE => AsmPlanned::BellevilleSpring,
         crate::design::explain_cams::DISC => AsmPlanned::DiscCam,
         crate::design::explain_cams::LINEAR => AsmPlanned::LinearCam,
         crate::design::explain_cams::CYLINDRICAL => AsmPlanned::CylindricalCam,
@@ -221,6 +224,9 @@ fn kind_icon(kind: &str) -> Icon {
         explain::KEY => Icon::KeyJoint,
         explain::BEARING => Icon::Bearing,
         explain::SPRING => Icon::CompSpring,
+        crate::design::explain_springs::EXTENSION => Icon::ExtSpring,
+        crate::design::explain_springs::TORSION => Icon::TorsionSpring,
+        crate::design::explain_springs::BELLEVILLE => Icon::Belleville,
         record::BOLTED => Icon::Bolt,
         record::FRAME_ANALYSIS => Icon::BeamColumn,
         _ => Icon::CalcReport,
@@ -1308,6 +1314,11 @@ impl CadCraftApp {
             super::part_planned::Planned::Asm(AsmPlanned::Key) => self.key_ok(d),
             super::part_planned::Planned::Asm(AsmPlanned::Bearing) => self.bearing_ok(d),
             super::part_planned::Planned::Asm(AsmPlanned::CompressionSpring) => self.spring_ok(d),
+            super::part_planned::Planned::Asm(
+                AsmPlanned::ExtensionSpring
+                | AsmPlanned::TorsionSpring
+                | AsmPlanned::BellevilleSpring,
+            ) => self.spring_kind_ok(d),
             super::part_planned::Planned::Asm(
                 AsmPlanned::DiscCam | AsmPlanned::LinearCam | AsmPlanned::CylindricalCam,
             ) => self.cam_ok(d),
