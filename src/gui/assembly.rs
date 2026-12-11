@@ -2383,6 +2383,9 @@ impl CadCraftApp {
         self.shaft_preview_scene(g);
         self.gear_preview_scene(g);
         self.more_preview_scene(g);
+        self.cam_preview_scene(g);
+        self.pin_preview_scene(g);
+        self.belt_preview_scene(g);
     }
 
     /// The cosmetic threads of occurrence `o` at `place`, a subassembly's parts
@@ -2869,6 +2872,10 @@ impl CadCraftApp {
         self.shaft_follow(&ctx);
         self.gear_follow(&ctx);
         self.more_follow(&ctx);
+        self.cam_follow(&ctx);
+        self.pin_follow();
+        self.pin_preview_follow(&ctx);
+        self.belt_follow(&ctx);
         self.design_follow();
         self.bolt_preview(&painter, rect, pointer.filter(|_| on_view));
         self.pattern_place_overlay(&painter, rect, pointer.filter(|_| on_view));
@@ -3479,11 +3486,12 @@ impl CadCraftApp {
             self.shaft_edit(ids[0]);
             ui.close();
         }
-        if ids.len() == 1
-            && let Some(label) = self.element_menu_label(ids[0])
+        // A generated element, or the set its OK selected (both gears).
+        if let Some(first) = self.element_set(ids)
+            && let Some(label) = self.element_menu_label(first)
             && ui.button(label).clicked()
         {
-            self.element_edit(ids[0]);
+            self.element_edit(first);
             ui.close();
         }
         if ids.len() == 1

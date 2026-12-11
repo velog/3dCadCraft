@@ -27,7 +27,9 @@ use super::valuefield::ExprValue;
 use crate::assembly::relation::{ASSEMBLY, Geom};
 use crate::design::explain::SHAFT;
 use crate::design::key;
-use crate::design::shaft::{Bore, EdgeFeature, RingGroove, Section, SectionShape, ShaftDesign};
+use crate::design::shaft::{
+    Bore, EdgeFeature, RingGroove, Section, SectionKind, SectionShape, ShaftDesign, Wrench,
+};
 use crate::design::shaft_calc::{
     Load, Material, ReducedStress, Reliability, ShaftLoads, ShaftResults, Support, SupportKind,
     calculate,
@@ -67,6 +69,10 @@ pub enum Dim {
     BoreD(bool),
     /// A bore's depth.
     BoreDepth(bool),
+    /// The width across a section's wrench flats.
+    WrenchWidth(usize),
+    /// The through hole's diameter.
+    ThroughD,
 }
 
 /// The in-place edit box of a dimension.
@@ -131,6 +137,13 @@ pub struct ShaftPanel {
     /// The view was framed on a preview (it stands above the window; framed
     /// again when a later preview no longer fits there).
     pub framed: bool,
+    /// The shaft's length the supports and loads were last placed for
+    /// (`ShaftLoads::follow_length` when it changes).
+    pub last_len: f64,
+    /// The picks the diameter was last proposed from.
+    pub picks: String,
+    /// A note for the window's messages (the diameter taken from a pick).
+    pub note: Option<String>,
 }
 
 impl Default for ShaftPanel {
@@ -182,6 +195,9 @@ impl Default for ShaftPanel {
             edge_menu: None,
             editing: None,
             framed: false,
+            last_len: len,
+            picks: String::new(),
+            note: None,
         }
     }
 }
@@ -261,6 +277,12 @@ pub(super) fn sections_ui(d: &mut PartDialog, ui: &mut egui::Ui) {
 fn window(d: &mut PartDialog, ctx: &egui::Context) {
     let busy = d.busy;
     let p = &mut d.shaft;
+    // The calculation's places follow a shorter or longer shaft at once.
+    let len = p.design.length();
+    if (len - p.last_len).abs() > 1e-9 {
+        p.loads.follow_length(p.last_len, len);
+        p.last_len = len;
+    }
     p.follow_preview();
     p.follow_results();
     if !p.open {
@@ -273,7 +295,7 @@ fn window(d: &mut PartDialog, ctx: &egui::Context) {
         .id(egui::Id::new("shaft_generator_window"))
         .open(&mut open)
         .default_size(size)
-        .max_width(size.x)
+        .min_size([420.0, 260.0])
         .default_pos(pos)
         .resizable(true)
         .collapsible(false)
@@ -289,6 +311,8 @@ fn window(d: &mut PartDialog, ctx: &egui::Context) {
             });
             ui.separator();
             egui::Panel::bottom("shaft_generator_footer").show(ui, |ui| {
+                let invalid = p.design.validate().err().map(|e| format!("Shaft: {e}"));
+                super::gear_key::messages_strip(ui, invalid.as_deref(), p.note.as_deref(), None);
                 ui.horizontal(|ui| {
                     let ok = ui
                         .add_enabled(!busy, super::theme::ok_button("OK"))
@@ -314,13 +338,25 @@ fn window(d: &mut PartDialog, ctx: &egui::Context) {
                     );
                 });
             });
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| match p.tab {
-                    Tab::Design => design_tab(p, ui),
-                    Tab::Calculation => calculation_tab(p, ui),
-                    Tab::Graphs => graphs_tab(p, ui),
-                });
+            // What the footer left, as a rectangle: content wider than the
+            // window is clipped and scrolls instead of widening the window
+            // over Properties (the user widens it from any edge).
+            let rest = ui.available_rect_before_wrap();
+            ui.scope_builder(egui::UiBuilder::new().max_rect(rest), |ui| {
+                ui.set_clip_rect(rest.intersect(ui.clip_rect()));
+                egui::ScrollArea::both()
+                    .id_salt("shaft_generator_content")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.set_max_width(rest.width() - 14.0);
+                        match p.tab {
+                            Tab::Design => design_tab(p, ui),
+                            Tab::Calculation => calculation_tab(p, ui),
+                            Tab::Graphs => graphs_tab(p, ui),
+                        }
+                    });
+            });
+            ui.advance_cursor_after_rect(rest);
         });
     if !open {
         p.open = false;
@@ -427,6 +463,12 @@ pub enum Glyph {
     BoreLeft,
     /// A bore into the right end.
     BoreRight,
+    /// Wrench flats.
+    Wrench,
+    /// A hole through the whole shaft.
+    ThroughHole,
+    /// A lock nut's groove (shown, not built).
+    LockNut,
 }
 
 /// Draws glyph `g` in `r`.
@@ -541,6 +583,43 @@ fn glyph(p: &egui::Painter, r: Rect, g: Glyph, col: Color32) {
             };
             p.rect_filled(Rect::from_two_pos(at(a, 0.42), at(b, 0.58)), 0.0, accent);
         }
+        Glyph::Wrench => {
+            // A cylinder whose middle is narrowed by two flats, and a spanner's jaw.
+            line(&[
+                (0.05, 0.3),
+                (0.3, 0.3),
+                (0.3, 0.4),
+                (0.7, 0.4),
+                (0.7, 0.3),
+                (0.95, 0.3),
+            ]);
+            line(&[
+                (0.05, 0.7),
+                (0.3, 0.7),
+                (0.3, 0.6),
+                (0.7, 0.6),
+                (0.7, 0.7),
+                (0.95, 0.7),
+            ]);
+            p.line_segment([at(0.3, 0.4), at(0.7, 0.4)], Stroke::new(2.0, accent));
+            p.line_segment([at(0.3, 0.6), at(0.7, 0.6)], Stroke::new(2.0, accent));
+        }
+        Glyph::ThroughHole => {
+            cyl();
+            p.rect_filled(
+                Rect::from_two_pos(at(0.0, 0.44), at(1.0, 0.56)),
+                0.0,
+                accent,
+            );
+        }
+        Glyph::LockNut => {
+            cyl();
+            for k in 0..4 {
+                let x = 0.5 + 0.11 * k as f32;
+                line(&[(x, 0.7), (x + 0.08, 0.3)]);
+            }
+            p.rect_filled(Rect::from_two_pos(at(0.12, 0.3), at(0.4, 0.4)), 1.0, accent);
+        }
         Glyph::Flip => {
             line(&[(0.1, 0.35), (0.9, 0.35)]);
             line(&[(0.7, 0.18), (0.9, 0.35), (0.7, 0.52)]);
@@ -638,6 +717,9 @@ fn flip(p: &mut ShaftPanel) {
         for g in &mut s.grooves {
             g.at = l - g.at - g.width;
         }
+        if let Some(w) = s.wrench.as_mut() {
+            w.at = l - w.at - w.length;
+        }
     }
     std::mem::swap(&mut p.design.bore_left, &mut p.design.bore_right);
     let n = p.design.sections.len();
@@ -665,6 +747,7 @@ fn add_feature(p: &mut ShaftPanel, k: usize, g: Glyph, right: bool) {
         }
         Glyph::Keyway if cylinder => s.keyway = Some((len * 0.8).floor()),
         Glyph::Thread if cylinder => s.thread = true,
+        Glyph::Wrench if cylinder => s.wrench = Some(Wrench::proposed(d0, len)),
         Glyph::RingGroove if cylinder => s.grooves.push(RingGroove {
             at: len / 2.0,
             width: (d0 / 25.0).clamp(0.8, 4.2),
@@ -731,10 +814,17 @@ fn design_tab(p: &mut ShaftPanel, ui: &mut egui::Ui) {
         ui.colored_label(super::theme::tokens().error, format!("Shaft: {e}"));
     }
     ui.add_space(4.0);
-    ui.columns(2, |c| {
-        section_list(p, &mut c[0]);
-        section_editor(p, &mut c[1]);
-    });
+    // Side by side in a wide window, one under the other in a narrow one.
+    if ui.available_width() >= NARROW {
+        ui.columns(2, |c| {
+            section_list(p, &mut c[0]);
+            section_editor(p, &mut c[1]);
+        });
+    } else {
+        section_list(p, ui);
+        ui.separator();
+        section_editor(p, ui);
+    }
     edge_menu(p, ui.ctx());
 }
 
@@ -845,6 +935,11 @@ fn toolbar(p: &mut ShaftPanel, ui: &mut egui::Ui) {
                 "Thread (ISO metric) on the selected section",
                 false,
             ),
+            (
+                Glyph::Wrench,
+                "Wrench: two flats across the selected section for a spanner",
+                false,
+            ),
         ] {
             let ok = cylinder || matches!(g, Glyph::Chamfer | Glyph::Fillet);
             let r = icon_button(ui, g, name, ok, p.edge_menu.is_some_and(|m| m.0 == g));
@@ -863,6 +958,7 @@ fn toolbar(p: &mut ShaftPanel, ui: &mut egui::Ui) {
             false,
             false,
         );
+        icon_button(ui, Glyph::LockNut, LOCK_NUT_OFF, false, false);
         ui.separator();
         for (g, end, name) in [
             (Glyph::BoreLeft, false, "Bore on the Left"),
@@ -878,6 +974,17 @@ fn toolbar(p: &mut ShaftPanel, ui: &mut egui::Ui) {
             if icon_button(ui, g, &tip, n > 0, on).clicked() {
                 toggle_bore(&mut p.design, end);
             }
+        }
+        if icon_button(
+            ui,
+            Glyph::ThroughHole,
+            "Through Hole: a hole on the axis through the whole shaft (click again to remove it)",
+            n > 0,
+            p.design.through_hole.is_some(),
+        )
+        .clicked()
+        {
+            toggle_through(&mut p.design);
         }
         if ui
             .button("Split")
@@ -942,6 +1049,28 @@ fn edge_menu(p: &mut ShaftPanel, ctx: &egui::Context) {
     }
 }
 
+/// Why Lock Nut Groove is shown but off (spec 6.2-design-calculators §3.1).
+const LOCK_NUT_OFF: &str = "Lock Nut Groove: its sizes come from DIN 981 / ISO 2982-2 (lock nuts and \
+     their tab washers), which are not free; spec 6.2-design-calculators §3.1";
+
+/// Adds a through hole (a third of the thinnest place along the shaft,
+/// rounded down to a whole millimetre), or takes it away.
+fn toggle_through(d: &mut ShaftDesign) {
+    if d.through_hole.take().is_some() {
+        return;
+    }
+    let len = d.length();
+    let thinnest = (0..=200)
+        .map(|i| d.diameter_at(len * f64::from(i) / 200.0))
+        .fold(f64::INFINITY, f64::min);
+    let mut t = (thinnest / 3.0).floor().max(1.0);
+    // Under the bores, which must stay wider.
+    for (_, b) in d.bores() {
+        t = t.min((b.d - 1.0).floor().max(0.5));
+    }
+    d.through_hole = Some(t);
+}
+
 /// Adds a bore at one end (a third of the end section's diameter, half its
 /// length deep), or takes it away.
 fn toggle_bore(d: &mut ShaftDesign, end: bool) {
@@ -1000,6 +1129,18 @@ fn bore_rows(p: &mut ShaftPanel, ui: &mut egui::Ui) {
             }
         }
     }
+    if let Some(t) = p.design.through_hole.as_mut() {
+        let mut gone = false;
+        ui.horizontal_wrapped(|ui| {
+            glyph_label(ui, Glyph::ThroughHole);
+            label_help(ui, SHAFT, "Through Hole Diameter");
+            mm(ui, t);
+            gone = ui.small_button("Delete").clicked();
+        });
+        if gone {
+            p.design.through_hole = None;
+        }
+    }
 }
 
 fn section_list(p: &mut ShaftPanel, ui: &mut egui::Ui) {
@@ -1028,6 +1169,9 @@ fn section_list(p: &mut ShaftPanel, ui: &mut egui::Ui) {
             if s.thread {
                 glyph_label(ui, Glyph::Thread);
             }
+            if s.wrench.is_some() {
+                glyph_label(ui, Glyph::Wrench);
+            }
             for g in &s.grooves {
                 glyph_label(
                     ui,
@@ -1055,6 +1199,21 @@ fn section_editor(p: &mut ShaftPanel, ui: &mut egui::Ui) {
         return;
     };
     ui.label(RichText::new(format!("Section {}: {}", sel + 1, s.label())).strong());
+    // The section's kind: the rows below change with it at once (wrapped:
+    // the column may be narrow).
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Type");
+        let mut kind = s.kind();
+        for (k, g, name) in [
+            (SectionKind::Cylinder, Glyph::Cylinder, "Cylinder"),
+            (SectionKind::Cone, Glyph::Cone, "Cone"),
+            (SectionKind::Polygon, Glyph::Polygon, "Polygon"),
+        ] {
+            glyph_label(ui, g);
+            ui.radio_value(&mut kind, k, name);
+        }
+        s.set_kind(kind);
+    });
     egui::Grid::new("shaft_section_grid")
         .num_columns(2)
         .show(ui, |ui| {
@@ -1124,11 +1283,40 @@ fn section_editor(p: &mut ShaftPanel, ui: &mut egui::Ui) {
             ui.label(RichText::new(format!("ISO metric M{}", num(d0))).weak());
         }
     });
+    ui.horizontal(|ui| {
+        let mut on = s.wrench.is_some();
+        if ui
+            .add_enabled(cylinder, egui::Checkbox::new(&mut on, "Wrench"))
+            .on_hover_text("Two flats across the section for a spanner, cut into the model")
+            .on_disabled_hover_text("Wrench flats go on cylinders")
+            .changed()
+        {
+            s.wrench = on.then(|| Wrench::proposed(d0, s.length));
+        }
+        help_for(ui, SHAFT, "Wrench");
+    });
+    if let Some(w) = s.wrench.as_mut() {
+        egui::Grid::new("shaft_wrench_grid")
+            .num_columns(2)
+            .show(ui, |ui| {
+                label_help(ui, SHAFT, "Width Across Flats s");
+                mm(ui, &mut w.width);
+                ui.end_row();
+                label_help(ui, SHAFT, "Flats Distance x");
+                mm(ui, &mut w.at);
+                ui.end_row();
+                label_help(ui, SHAFT, "Flats Length l");
+                mm(ui, &mut w.length);
+                ui.end_row();
+            });
+    }
     ui.add_enabled(
         false,
         egui::Checkbox::new(&mut false, "Splines (ISO 14 / DIN 5480)"),
     )
     .on_disabled_hover_text("Spec 6.2-design-calculators §3.1: the spline tables come later");
+    ui.add_enabled(false, egui::Checkbox::new(&mut false, "Lock Nut Groove"))
+        .on_disabled_hover_text(LOCK_NUT_OFF);
     let mut gone = None;
     for (g, gr) in s.grooves.iter_mut().enumerate() {
         ui.horizontal_wrapped(|ui| {
@@ -1354,6 +1542,39 @@ fn profile(p: &mut ShaftPanel, ui: &mut egui::Ui) {
             );
             dims.push((r, Dim::Keyway(k)));
         }
+        if let Some(w) = s.wrench {
+            // The flats seen across: the outline narrowed to the width
+            // between them, its ends drawn down from the cylinder.
+            let (za, zb) = (z0 + w.at, z0 + w.at + w.length);
+            let h = w.width / 2.0;
+            let st = Stroke::new(1.4, t.accent);
+            for r in [h, -h] {
+                painter.line_segment([pt(za, r), pt(zb, r)], st);
+            }
+            for z in [za, zb] {
+                painter.line_segment([pt(z, r1), pt(z, h)], st);
+                painter.line_segment([pt(z, -r1), pt(z, -h)], st);
+            }
+            painter.add(egui::Shape::convex_polygon(
+                vec![pt(za, r1), pt(zb, r1), pt(zb, h), pt(za, h)],
+                t.accent.gamma_multiply(0.25),
+                Stroke::NONE,
+            ));
+            painter.add(egui::Shape::convex_polygon(
+                vec![pt(za, -h), pt(zb, -h), pt(zb, -r1), pt(za, -r1)],
+                t.accent.gamma_multiply(0.25),
+                Stroke::NONE,
+            ));
+            let r = dim_text(
+                &painter,
+                // Below the shaft, on the grooves' row (flats never overlap a
+                // groove): readable whatever the section's fill.
+                Pos2::new((pt(za, 0.0).x + pt(zb, 0.0).x) / 2.0, pt(0.0, -r1).y + 21.0),
+                &format!("s {}", num(w.width)),
+                t.accent,
+            );
+            dims.push((r, Dim::WrenchWidth(k)));
+        }
         if resp.clicked() && hot {
             clicked_section = Some(k);
         }
@@ -1454,6 +1675,32 @@ fn profile(p: &mut ShaftPanel, ui: &mut egui::Ui) {
             t.accent,
         );
         dims.push((rl, Dim::BoreDepth(end)));
+    }
+    // The through hole: dashed along the whole shaft, its diameter clickable.
+    if let Some(th) = p.design.through_hole {
+        let r = th / 2.0;
+        let dash = Stroke::new(1.2, t.accent);
+        for q in [r, -r] {
+            painter.add(egui::Shape::dashed_line(
+                &[pt(0.0, q), pt(len, q)],
+                dash,
+                5.0,
+                3.0,
+            ));
+        }
+        // On a box of the picture's ground: readable over any section's fill.
+        let galley = painter.layout_no_wrap(
+            format!("Ø{} through", num(th)),
+            egui::FontId::proportional(12.0),
+            t.accent,
+        );
+        let rd = Rect::from_center_size(
+            Pos2::new(pt(len * 0.12, 0.0).x, pt(0.0, 0.0).y),
+            galley.size(),
+        );
+        painter.rect_filled(rd.expand(2.0), 2.0, t.field);
+        painter.galley(rd.min, galley, t.accent);
+        dims.push((rd, Dim::ThroughD));
     }
     // Overall length.
     let y = bottom + 60.0;
@@ -1693,6 +1940,7 @@ fn dim_section(d: &Dim, n: usize) -> usize {
         | Dim::Edge(k, _)
         | Dim::Keyway(k)
         | Dim::GrooveWidth(k, _) => k,
+        Dim::WrenchWidth(k) => k,
         Dim::BoreD(end) | Dim::BoreDepth(end) => {
             if end {
                 n.saturating_sub(1)
@@ -1700,6 +1948,7 @@ fn dim_section(d: &Dim, n: usize) -> usize {
                 0
             }
         }
+        Dim::ThroughD => 0,
     }
 }
 
@@ -1729,6 +1978,7 @@ fn dim_value(design: &mut ShaftDesign, dim: Dim) -> Option<&mut f64> {
                 &mut b.depth
             });
         }
+        Dim::ThroughD => return design.through_hole.as_mut(),
         _ => {}
     }
     let n = design.sections.len();
@@ -1749,7 +1999,8 @@ fn dim_value(design: &mut ShaftDesign, dim: Dim) -> Option<&mut f64> {
         },
         Dim::Keyway(_) => s.keyway.as_mut(),
         Dim::GrooveWidth(_, g) => s.grooves.get_mut(g).map(|g| &mut g.width),
-        Dim::BoreD(_) | Dim::BoreDepth(_) => None,
+        Dim::WrenchWidth(_) => s.wrench.as_mut().map(|w| &mut w.width),
+        Dim::BoreD(_) | Dim::BoreDepth(_) | Dim::ThroughD => None,
     }
 }
 
@@ -1824,13 +2075,24 @@ fn angle_field(ui: &mut egui::Ui, a: &mut f64) {
     }
 }
 
+/// Below this width the window's two columns go one under the other.
+const NARROW: f32 = 760.0;
+
 fn calculation_tab(p: &mut ShaftPanel, ui: &mut egui::Ui) {
-    ui.columns(2, |c| {
-        calc_inputs(p, &mut c[0]);
-        calc_results(p, &mut c[1]);
-        c[1].add_space(6.0);
-        super::explain::pane(&mut c[1], SHAFT);
-    });
+    if ui.available_width() >= NARROW {
+        ui.columns(2, |c| {
+            calc_inputs(p, &mut c[0]);
+            calc_results(p, &mut c[1]);
+            c[1].add_space(6.0);
+            super::explain::pane(&mut c[1], SHAFT);
+        });
+    } else {
+        calc_inputs(p, ui);
+        ui.separator();
+        calc_results(p, ui);
+        ui.add_space(6.0);
+        super::explain::pane(ui, SHAFT);
+    }
 }
 
 /// The material's strengths and moduli on the Calculation tab (MPa).
@@ -2370,6 +2632,44 @@ impl CadCraftApp {
             }
             return;
         };
+        // A newly picked cylinder, hole or circular edge as the axis: the
+        // shaft's first section takes its diameter (the steps keep theirs).
+        let picks = format!("{:?}", d.refs.get("axis"));
+        if picks != d.shaft.picks {
+            let d2 = d.clone();
+            let radius = if d2.shaft.editing.is_none() {
+                self.axis_placement(&d2, "axis", "start", false)
+                    .ok()
+                    .and_then(|(_, r)| r)
+            } else {
+                None
+            };
+            let Some(d) = self.part_planned.as_mut() else {
+                return;
+            };
+            d.shaft.picks = picks;
+            if let Some(r) = radius {
+                let dia = (2.0 * r * 1000.0).round() / 1000.0;
+                match d.shaft.design.fitted_to(dia) {
+                    Ok(f) => {
+                        d.shaft.design = f;
+                        d.shaft.note = Some(format!(
+                            "Diameter Ø{} taken from the picked axis for section 1",
+                            num(dia)
+                        ));
+                    }
+                    Err(e) => {
+                        d.shaft.note = Some(format!(
+                            "Shaft: the picked Ø{} does not fit the sections ({e})",
+                            num(dia)
+                        ));
+                    }
+                }
+            }
+        }
+        let Some(d) = self.part_planned.as_mut() else {
+            return;
+        };
         let rev = d.shaft.preview.lock().map_or(0, |s| s.rev);
         let mut frame = None;
         if rev != d.shaft.seen {
@@ -2553,6 +2853,7 @@ impl CadCraftApp {
                 .unwrap_or(usize::MAX);
         }
         d.shaft.editing = Some((doc, occ));
+        d.shaft.last_len = d.shaft.design.length();
         d.active = None;
         self.part_planned = Some(d);
     }

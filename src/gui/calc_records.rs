@@ -90,7 +90,7 @@ fn kind_of(d: &PartDialog) -> Option<&'static str> {
     }
 }
 
-fn planned_of(command: &str) -> Option<AsmPlanned> {
+pub(super) fn planned_of(command: &str) -> Option<AsmPlanned> {
     Some(match command {
         explain::GEARS => AsmPlanned::SpurGear,
         explain::KEY => AsmPlanned::Key,
@@ -98,6 +98,15 @@ fn planned_of(command: &str) -> Option<AsmPlanned> {
         explain::SPRING => AsmPlanned::CompressionSpring,
         explain::BEVEL => AsmPlanned::BevelGear,
         explain::WORM => AsmPlanned::WormGear,
+        crate::design::explain_cams::DISC => AsmPlanned::DiscCam,
+        crate::design::explain_cams::LINEAR => AsmPlanned::LinearCam,
+        crate::design::explain_cams::CYLINDRICAL => AsmPlanned::CylindricalCam,
+        crate::design::explain_cams::CLEVIS => AsmPlanned::ClevisPin,
+        crate::design::explain_cams::SECURE => AsmPlanned::SecurePin,
+        crate::design::explain_cams::RADIAL => AsmPlanned::RadialPin,
+        crate::design::explain_belts::V_BELTS => AsmPlanned::VBelts,
+        crate::design::explain_belts::SYNC_BELTS => AsmPlanned::SyncBelts,
+        crate::design::explain_belts::CHAINS => AsmPlanned::RollerChains,
         _ => return None,
     })
 }
@@ -1306,6 +1315,15 @@ impl CadCraftApp {
             super::part_planned::Planned::Asm(AsmPlanned::BevelGear | AsmPlanned::WormGear) => {
                 self.more_ok(d)
             }
+            super::part_planned::Planned::Asm(
+                AsmPlanned::DiscCam | AsmPlanned::LinearCam | AsmPlanned::CylindricalCam,
+            ) => self.cam_ok(d),
+            super::part_planned::Planned::Asm(
+                AsmPlanned::ClevisPin | AsmPlanned::SecurePin | AsmPlanned::RadialPin,
+            ) => self.pin_ok(d),
+            super::part_planned::Planned::Asm(
+                AsmPlanned::VBelts | AsmPlanned::SyncBelts | AsmPlanned::RollerChains,
+            ) => self.belt_ok(d),
             _ => return false,
         };
         if done {

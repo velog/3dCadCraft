@@ -208,6 +208,15 @@ pub(super) fn generator_of(d: &super::part_planned::PartDialog) -> Option<&'stat
         Planned::Asm(A::CompressionSpring) => Some(explain::SPRING),
         Planned::Asm(A::BevelGear) => Some(explain::BEVEL),
         Planned::Asm(A::WormGear) => Some(explain::WORM),
+        Planned::Asm(A::DiscCam) => Some(crate::design::explain_cams::DISC),
+        Planned::Asm(A::LinearCam) => Some(crate::design::explain_cams::LINEAR),
+        Planned::Asm(A::CylindricalCam) => Some(crate::design::explain_cams::CYLINDRICAL),
+        Planned::Asm(A::ClevisPin) => Some(crate::design::explain_cams::CLEVIS),
+        Planned::Asm(A::SecurePin) => Some(crate::design::explain_cams::SECURE),
+        Planned::Asm(A::RadialPin) => Some(crate::design::explain_cams::RADIAL),
+        Planned::Asm(A::VBelts) => Some(crate::design::explain_belts::V_BELTS),
+        Planned::Asm(A::SyncBelts) => Some(crate::design::explain_belts::SYNC_BELTS),
+        Planned::Asm(A::RollerChains) => Some(crate::design::explain_belts::CHAINS),
         _ => None,
     }
 }
@@ -231,6 +240,15 @@ mod tests {
             (A::CompressionSpring, SPRING),
             (A::BevelGear, explain::BEVEL),
             (A::WormGear, explain::WORM),
+            (A::DiscCam, crate::design::explain_cams::DISC),
+            (A::LinearCam, crate::design::explain_cams::LINEAR),
+            (A::CylindricalCam, crate::design::explain_cams::CYLINDRICAL),
+            (A::ClevisPin, crate::design::explain_cams::CLEVIS),
+            (A::SecurePin, crate::design::explain_cams::SECURE),
+            (A::RadialPin, crate::design::explain_cams::RADIAL),
+            (A::VBelts, crate::design::explain_belts::V_BELTS),
+            (A::SyncBelts, crate::design::explain_belts::SYNC_BELTS),
+            (A::RollerChains, crate::design::explain_belts::CHAINS),
         ] {
             for page in kind.pages() {
                 for r in page.1 {

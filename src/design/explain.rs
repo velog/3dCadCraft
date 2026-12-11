@@ -32,6 +32,8 @@ fn shared(generator: &str) -> Option<&'static str> {
     matches!(generator, BEVEL | WORM).then_some(GEARS)
 }
 
+use super::explain_belts as belts;
+
 /// What a field is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Entry {
@@ -75,6 +77,8 @@ pub fn input(generator: &str, id: &str) -> Option<&'static Entry> {
     INPUTS
         .iter()
         .find(|e| e.generator == generator && e.id == id)
+        .or_else(|| cams::find(cams::INPUTS, generator, id))
+        .or_else(|| belts::find(belts::INPUTS, generator, id))
         .or_else(|| {
             let g = shared(generator)?;
             INPUTS.iter().find(|e| e.generator == g && e.id == id)
@@ -86,6 +90,8 @@ pub fn result(generator: &str, id: &str) -> Option<&'static Entry> {
     RESULTS
         .iter()
         .find(|e| e.generator == generator && e.id == id)
+        .or_else(|| cams::find(cams::RESULTS, generator, id))
+        .or_else(|| belts::find(belts::RESULTS, generator, id))
 }
 
 /// The formula of result `id` of `generator`.
@@ -93,11 +99,25 @@ pub fn formula(generator: &str, id: &str) -> Option<&'static Formula> {
     FORMULAS
         .iter()
         .find(|f| f.generator == generator && f.id == id)
+        .or_else(|| cams::formula(generator, id))
+        .or_else(|| {
+            belts::FORMULAS.iter().find(|f| {
+                f.id == id
+                    && (f.generator == generator
+                        || belts::is_drive(generator) && f.generator == belts::ANY)
+            })
+        })
 }
 
 /// Every formula of `generator`, in the order of its results.
 pub fn formulas(generator: &str) -> impl Iterator<Item = &'static Formula> + '_ {
-    FORMULAS.iter().filter(move |f| f.generator == generator)
+    FORMULAS
+        .iter()
+        .filter(move |f| f.generator == generator)
+        .chain(belts::FORMULAS.iter().filter(move |f| {
+            belts::is_drive(generator) && (f.generator == generator || f.generator == belts::ANY)
+        }))
+        .chain(cams::formulas_of(generator))
 }
 
 /// The calculation's assumptions and limits as a whole.
@@ -140,9 +160,13 @@ pub fn method(generator: &str) -> &'static str {
             "Round wire in torsion only (Kimball and Barr §43): the direct shear and the curvature of the wire are left out, as \
              the source does. For a spring index below about 5 the true stress is markedly higher (Wahl's later correction)."
         }
+        g if cams::is_cam(g) => cams::method(g),
+        g if belts::is_drive(g) => belts::method(g),
         _ => "",
     }
 }
+
+use super::explain_cams as cams;
 
 macro_rules! e {
     ($g:expr, $id:expr, $sym:expr, $unit:expr, $what:expr, $typ:expr, $low:expr, $high:expr) => {
@@ -249,6 +273,56 @@ pub const INPUTS: &[Entry] = &[
         "On for quenched and tempered or case-hardened shafts; off for annealed, normalised or plain carbon steel bars.",
         "Off on a hardened shaft: the keyway's effect is understated.",
         "On on a soft shaft: conservative."
+    ),
+    e!(
+        SHAFT,
+        "Wrench",
+        "",
+        "",
+        "Two flats across a cylinder section, parallel to each other, so a spanner can hold or turn the shaft; cut into the model as an Extrude Cut through both sides.",
+        "On a section next to a shaft end or a nut; the width across the flats a standard spanner size a little below the diameter.",
+        "Off: nothing to hold the shaft by while a nut on it is tightened.",
+        "Flats on a loaded section: they thin it; the calculation takes the circle between the flats."
+    ),
+    e!(
+        SHAFT,
+        "Width Across Flats s",
+        "s",
+        "mm",
+        "The distance between the two flats (the spanner size); the calculation takes the circle of this diameter where the flats are.",
+        "About 0.8 to 0.9 of the diameter, rounded to a spanner size the workshop has.",
+        "Too small: the section is weakened more than needed and the flats are long chords.",
+        "Too close to the diameter: the flats are too narrow for a spanner to bear on; it must stay below the diameter."
+    ),
+    e!(
+        SHAFT,
+        "Flats Distance x",
+        "x",
+        "mm",
+        "Where the flats begin, measured from the section's start (its left end in the picture).",
+        "0 at a shaft end; elsewhere so the flats stay clear of grooves, keyways and the chamfers at the ends.",
+        "Negative: refused, the flats must start inside the section.",
+        "Too large: the flats would run past the section's end; refused."
+    ),
+    e!(
+        SHAFT,
+        "Flats Length l",
+        "l",
+        "mm",
+        "How long the flats are along the axis.",
+        "At least the thickness of the spanner's jaw, usually about half the diameter or more.",
+        "Too short: the spanner bears on a narrow strip and slips.",
+        "Too long: more of the section is weakened than the spanner needs; it must fit the section."
+    ),
+    e!(
+        SHAFT,
+        "Through Hole Diameter",
+        "di",
+        "mm",
+        "A hole on the axis through the whole shaft (for oil, a pull rod, wiring or less weight); the calculation takes the hollow section, as for the bores (RP-1123 eq. 4).",
+        "Up to about half the thinnest diameter; a bore at an end must be wider than it.",
+        "Very small: hard to drill as long as the shaft; it hardly lightens it.",
+        "Too large: the thinnest place (a groove, a keyway or the flats) breaks through; refused."
     ),
     e!(
         SHAFT,

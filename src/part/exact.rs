@@ -2929,11 +2929,18 @@ fn special_fillet(
                 continue;
             }
             let here: Vec<&SetbackCorner> = corners.iter().filter(|c| c.solid == i).collect();
-            out[i] = if !here.is_empty() {
+            let smooth = bl.continuity == super::blend::FilletContinuity::Smooth;
+            out[i] = if here.iter().any(|c| c.mixed) {
+                // A corner whose edges are in sets of different radii: every
+                // edge of the solid in one call, each with its own radius (the
+                // kernel sets back a corner only within one call).
+                let mine: Vec<(Point3, Real, &super::blend::CornerSetback)> =
+                    here.iter().map(|c| (c.at, c.radius, c.setback)).collect();
+                setback_round(&out[i], &pts[i], &radii[i], &mine, false, &bl.id).map_err(cannot)?
+            } else if !here.is_empty() {
                 // One kernel call per radius (it rounds every edge of a call
                 // with one radius); each corner goes with the radius of its
                 // edges, so setbacks work in every set.
-                let smooth = bl.continuity == super::blend::FilletContinuity::Smooth;
                 let mut s = out[i].clone();
                 let mut groups: Vec<(Real, Vec<Point3>)> = Vec::new();
                 for (p, r) in pts[i].iter().zip(&radii[i]) {
@@ -2943,13 +2950,14 @@ fn special_fillet(
                     }
                 }
                 for (r, at) in &groups {
-                    let mine: Vec<(Point3, &super::blend::CornerSetback)> = here
+                    let mine: Vec<(Point3, Real, &super::blend::CornerSetback)> = here
                         .iter()
                         .filter(|c| c.radius == *r)
-                        .map(|c| (c.at, c.setback))
+                        .map(|c| (c.at, c.radius, c.setback))
                         .collect();
                     s = if !mine.is_empty() {
-                        setback_round(&s, at, *r, &mine, smooth, &bl.id).map_err(cannot)?
+                        let rs = vec![*r; at.len()];
+                        setback_round(&s, at, &rs, &mine, smooth, &bl.id).map_err(cannot)?
                     } else if smooth {
                         exact::fillet_g2(&s, at, *r, &bl.id).map_err(cannot)?
                     } else {
@@ -3041,8 +3049,11 @@ struct SetbackCorner<'a> {
     solid: usize,
     /// The vertex.
     at: Point3,
-    /// The radius of the corner's rounded edges (their set's).
+    /// The radius of the corner's rounded edges (their set's; the largest
+    /// when they are in sets of different radii).
     radius: Real,
+    /// The corner's edges are in sets of different radii.
+    mixed: bool,
     /// The setback.
     setback: &'a super::blend::CornerSetback,
 }
@@ -3051,8 +3062,8 @@ struct SetbackCorner<'a> {
 /// feature): per setback its vertex, the solid (index into `pts`, the
 /// solids' pick points, `radii` their radii) whose picked edges meet there
 /// and their radius. A corner that is gone is the feature's error (rule 8),
-/// and so is one whose edges belong to sets of different radii (the kernel
-/// sets back a corner whose edges are rounded in one call, at one radius).
+/// and so is one whose edges belong to sets of different radii with Smooth
+/// (G2): the kernel's G2 corners take one radius.
 fn setback_corners<'a>(
     bl: &'a BlendFeature,
     body: &BRep,
@@ -3112,40 +3123,56 @@ fn setback_corners<'a>(
             };
             on.push((i, r));
         }
-        let (i, r) = on[0];
-        if on.iter().any(|(_, x)| *x != r) {
+        let (i, r0) = on[0];
+        let mixed = on.iter().any(|(_, x)| *x != r0);
+        if mixed && bl.continuity == super::blend::FilletContinuity::Smooth {
             return Err(User(format!(
-                "setback {}: the corner's edges are in sets of different radii (a corner is set back at one radius)",
+                "setback {}: with Smooth (G2) a corner is set back at one radius, and its edges are in sets of different radii",
                 n + 1
             )));
         }
         out.push(SetbackCorner {
             solid: i,
             at: p,
-            radius: r,
+            radius: on.iter().map(|(_, x)| *x).fold(r0, Real::max),
+            mixed,
             setback: c,
         });
     }
     Ok(out)
 }
 
-/// A constant fillet of the edges at `points` with its corners set back
-/// (`corners`: the vertex and its setback). A Minimal corner takes the least
-/// setback the kernel names for it, a little more; when the corner's fill
-/// needs more than that the kernel's refusal names the least that builds and
-/// it is tried once with that.
+/// A constant fillet of the edges at `points` (`radii[k]` for `points[k]`)
+/// with its corners set back (`corners`: the vertex, the largest radius of its
+/// edges and its setback). Edges of different radii go to the kernel in one
+/// call, each with its own (circular sections only: `smooth` needs one
+/// radius). A Minimal corner takes the least setback the kernel names for it
+/// (at its largest radius), a little more; when the corner's fill needs more
+/// than that the kernel's refusal names the least that builds and it is tried
+/// once with that.
 fn setback_round(
     s: &ExactSolid,
     points: &[Point3],
-    radius: Real,
-    corners: &[(Point3, &super::blend::CornerSetback)],
+    radii: &[Real],
+    corners: &[(Point3, Real, &super::blend::CornerSetback)],
     smooth: bool,
     prefix: &str,
 ) -> Result<ExactSolid, String> {
+    let radius = radii.first().copied().unwrap_or(0.0);
+    let one = radii.iter().all(|r| *r == radius);
+    let build = |sb: &[(Point3, Real)]| {
+        if one {
+            exact::fillet_setback(s, points, radius, sb, smooth, prefix)
+        } else if smooth {
+            Err("with Smooth (G2) the set-back edges must have one radius".to_string())
+        } else {
+            exact::fillet_setback_each(s, points, radii, sb, prefix)
+        }
+    };
     let mut sb: Vec<(Point3, Real)> = Vec::with_capacity(corners.len());
-    for (p, c) in corners {
+    for (p, radius, c) in corners {
         let d = if c.minimal {
-            let least = exact::fillet_least_setback(s, *p, radius)?.ok_or_else(|| {
+            let least = exact::fillet_least_setback(s, *p, *radius)?.ok_or_else(|| {
                 "Minimal setback: the corner is not where three rounded edges meet".to_string()
             })?;
             least * 1.01 + 1e-4
@@ -3154,17 +3181,17 @@ fn setback_round(
         };
         sb.push((*p, d));
     }
-    match exact::fillet_setback(s, points, radius, &sb, smooth, prefix) {
-        Err(e) if corners.iter().any(|(_, c)| c.minimal) => {
+    match build(&sb) {
+        Err(e) if corners.iter().any(|(_, _, c)| c.minimal) => {
             let Some(least) = exact::setback_named_in(&e) else {
                 return Err(e);
             };
-            for ((_, c), (_, d)) in corners.iter().zip(sb.iter_mut()) {
+            for ((_, _, c), (_, d)) in corners.iter().zip(sb.iter_mut()) {
                 if c.minimal && *d < least {
                     *d = least * 1.001;
                 }
             }
-            exact::fillet_setback(s, points, radius, &sb, smooth, prefix)
+            build(&sb)
         }
         r => r,
     }

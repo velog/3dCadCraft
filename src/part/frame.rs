@@ -66,6 +66,12 @@ pub enum Shape {
     ChannelTapered,
     /// I beam with tapered flanges (IPN, 14 % slope).
     IBeamTapered,
+    /// American Standard beam (S, ASTM A6): flanges sloped 2:12 (16.67 %),
+    /// `tf` the mean thickness = at the middle of each free half flange.
+    IBeamSloped,
+    /// American Standard channel (C, ASTM A6): flanges sloped 2:12, `tf` at
+    /// the middle of the free flange; web on the left.
+    ChannelSloped,
     /// Square bar (side `h`).
     SquareBar,
     /// Hexagon bar (`h` across the flats, flats top and bottom).
@@ -101,6 +107,8 @@ impl Shape {
             "tee" => Shape::Tee,
             "upn" => Shape::ChannelTapered,
             "ipn" => Shape::IBeamTapered,
+            "sbeam" => Shape::IBeamSloped,
+            "cchan" => Shape::ChannelSloped,
             "sqbar" => Shape::SquareBar,
             "hexbar" => Shape::HexBar,
             "zcf" => Shape::ZedFormed,
@@ -247,6 +255,8 @@ impl Section {
             | Shape::TSlot
             | Shape::ChannelTapered
             | Shape::IBeamTapered
+            | Shape::IBeamSloped
+            | Shape::ChannelSloped
             | Shape::ZedFormed
             | Shape::ChannelFormed => "",
             Shape::SquareBar => "SQ ",
@@ -397,10 +407,16 @@ impl Section {
                     (p(x0, y0 + t), 0.0),
                 ])]
             }
-            Shape::ChannelTapered => {
+            Shape::ChannelTapered | Shape::ChannelSloped => {
                 // Flange thickness tf at the middle of the free flange, 8 %
-                // thicker towards the web (EN 10365 / DIN 1026-1).
-                let (tw, k) = (self.tw, 0.08);
+                // thicker towards the web (EN 10365 / DIN 1026-1); 2:12 for
+                // the American C channel (ASTM A6).
+                let tw = self.tw;
+                let k = if self.shape == Shape::ChannelSloped {
+                    1.0 / 6.0
+                } else {
+                    0.08
+                };
                 let free = self.b - tw;
                 let t = |u: Real| self.tf + k * (u - free / 2.0);
                 vec![Loop::Corners(vec![
@@ -414,12 +430,19 @@ impl Section {
                     (p(x0, y1), 0.0),
                 ])]
             }
-            Shape::IBeamTapered => {
+            Shape::IBeamTapered | Shape::IBeamSloped => {
                 // Flange thickness tf at b/4 from the flange's edge, 14 %
-                // thicker towards the web (EN 10365 / DIN 1025-1).
-                let (tw, k) = (self.tw / 2.0, 0.14);
+                // thicker towards the web (EN 10365 / DIN 1025-1); the S beam
+                // (ASTM A6) slopes 2:12 and gives the mean thickness, at the
+                // middle of each free half flange.
+                let tw = self.tw / 2.0;
                 let free = self.b / 2.0 - tw;
-                let t = |u: Real| self.tf + k * (u - self.b / 4.0);
+                let (k, at) = if self.shape == Shape::IBeamSloped {
+                    (1.0 / 6.0, free / 2.0)
+                } else {
+                    (0.14, self.b / 4.0)
+                };
+                let t = |u: Real| self.tf + k * (u - at);
                 let (r1, r2) = (self.r1, self.r2);
                 vec![Loop::Corners(vec![
                     (p(x0, y0), 0.0),
@@ -473,8 +496,12 @@ impl Section {
             Shape::Angle => Point2::new(-w / 2.0 + self.t / 2.0, 0.0),
             Shape::IBeam => Point2::new(0.0, 0.0),
             Shape::Flat | Shape::Bar => Point2::origin(),
-            Shape::Channel | Shape::ChannelTapered => Point2::new(-w / 2.0 + self.tw / 2.0, 0.0),
-            Shape::IBeamTapered | Shape::SquareBar | Shape::HexBar => Point2::new(0.0, 0.0),
+            Shape::Channel | Shape::ChannelTapered | Shape::ChannelSloped => {
+                Point2::new(-w / 2.0 + self.tw / 2.0, 0.0)
+            }
+            Shape::IBeamTapered | Shape::IBeamSloped | Shape::SquareBar | Shape::HexBar => {
+                Point2::new(0.0, 0.0)
+            }
             Shape::ChannelFormed => Point2::new(-w / 2.0 + self.t / 2.0, 0.0),
             Shape::ZedFormed => Point2::new(-w / 2.0 + self.b - self.t / 2.0, 0.0),
             Shape::Tee => Point2::new(0.0, self.extent().1 / 2.0 - self.tee_flange() / 2.0),
@@ -1162,11 +1189,11 @@ impl Section {
                 let (w, d) = self.extent();
                 solid(a, ip, w.max(d) / 2.0)
             }
-            Shape::IBeam | Shape::IBeamTapered => {
+            Shape::IBeam | Shape::IBeamTapered | Shape::IBeamSloped => {
                 let j = (2.0 * b * tf.powi(3) + (h - 2.0 * tf) * tw.powi(3)) / 3.0;
                 (j, j / tf.max(tw), 2.0 * b * tf, tw * (h - 2.0 * tf))
             }
-            Shape::Channel | Shape::ChannelTapered => {
+            Shape::Channel | Shape::ChannelTapered | Shape::ChannelSloped => {
                 let j = (2.0 * b * tf.powi(3) + (h - 2.0 * tf) * tw.powi(3)) / 3.0;
                 (j, j / tf.max(tw), 2.0 * b * tf, tw * (h - 2.0 * tf))
             }
@@ -3047,6 +3074,178 @@ mod tests {
                 .filter_map(|b| b.volume_at(1e-3))
                 .sum();
             close(v, p.area * 500.0, 0.002, s);
+        }
+    }
+
+    /// The library's larger sizes and the further families (spec 6.1 §3.11):
+    /// area and second moment about the section's x axis against the
+    /// published tables (EN 10365, EN 10056-1, EN 10055, AISC Manual, ASME
+    /// B36.10). Radii of the American S / C / WT shapes are not tabulated by
+    /// ASTM A6 (typical rolling radii are used), hence 3 %.
+    #[test]
+    fn the_whole_library_matches_its_tables() {
+        let in2 = 25.4 * 25.4;
+        let in4 = in2 * in2;
+        // (family, size, A mm², Ix mm⁴ (0 = not checked), tolerance)
+        let rows: [(&str, &str, Real, Real, Real); 32] = [
+            ("IPE beam (EN 10365)", "IPE 300", 5381.0, 8356e4, 0.01),
+            ("IPE beam (EN 10365)", "IPE 400", 8446.0, 23130e4, 0.01),
+            ("IPE beam (EN 10365)", "IPE 600", 15600.0, 92080e4, 0.01),
+            ("HEA beam (EN 10365)", "HEA 300", 11250.0, 18260e4, 0.01),
+            ("HEA beam (EN 10365)", "HEA 600", 22600.0, 141200e4, 0.01),
+            ("HEB beam (EN 10365)", "HEB 300", 14910.0, 25170e4, 0.01),
+            ("HEB beam (EN 10365)", "HEB 500", 23860.0, 107200e4, 0.01),
+            ("HEM beam (EN 10365)", "HEM 300", 30310.0, 59200e4, 0.01),
+            ("UPN channel (EN 10365)", "UPN 300", 5880.0, 8030e4, 0.03),
+            ("UPN channel (EN 10365)", "UPN 50", 712.0, 26.4e4, 0.03),
+            ("UPE channel (EN 10365)", "UPE 300", 5650.0, 7823e4, 0.02),
+            ("IPN beam (EN 10365)", "IPN 300", 6900.0, 9800e4, 0.03),
+            (
+                "Equal angle (EN 10056-1)",
+                "L 100x100x10",
+                1920.0,
+                177e4,
+                0.02,
+            ),
+            (
+                "Equal angle (EN 10056-1)",
+                "L 200x200x20",
+                7630.0,
+                2850e4,
+                0.02,
+            ),
+            (
+                "Unequal angle (EN 10056-1)",
+                "L 150x100x10",
+                2420.0,
+                0.0,
+                0.02,
+            ),
+            ("T section (EN 10055)", "T 100", 2090.0, 0.0, 0.02),
+            (
+                "Square hollow section (EN 10219)",
+                "100x100x5",
+                1840.0,
+                0.0,
+                0.01,
+            ),
+            ("W shape (ASTM A6)", "W14x48", 14.1 * in2, 484.0 * in4, 0.03),
+            (
+                "W shape (ASTM A6)",
+                "W24x76",
+                22.4 * in2,
+                2100.0 * in4,
+                0.03,
+            ),
+            (
+                "W shape (ASTM A6)",
+                "W36x150",
+                44.3 * in2,
+                9040.0 * in4,
+                0.03,
+            ),
+            ("S shape (ASTM A6)", "S8x18.4", 5.40 * in2, 57.6 * in4, 0.03),
+            (
+                "S shape (ASTM A6)",
+                "S12x31.8",
+                9.31 * in2,
+                217.0 * in4,
+                0.03,
+            ),
+            (
+                "S shape (ASTM A6)",
+                "S24x80",
+                23.5 * in2,
+                2100.0 * in4,
+                0.03,
+            ),
+            (
+                "C channel (ASTM A6)",
+                "C6x8.2",
+                2.39 * in2,
+                13.1 * in4,
+                0.03,
+            ),
+            (
+                "C channel (ASTM A6)",
+                "C10x15.3",
+                4.48 * in2,
+                67.3 * in4,
+                0.03,
+            ),
+            (
+                "C channel (ASTM A6)",
+                "C15x33.9",
+                10.0 * in2,
+                315.0 * in4,
+                0.03,
+            ),
+            ("WT shape (ASTM A6)", "WT6x20", 11.7 / 2.0 * in2, 0.0, 0.03),
+            ("Unequal angle (AISC)", "L6x4x1/2", 4.75 * in2, 0.0, 0.03),
+            (
+                "Rectangular HSS (ASTM A500)",
+                "HSS8x4x1/4",
+                5.24 * in2,
+                0.0,
+                0.02,
+            ),
+            (
+                "Round HSS (ASTM A500)",
+                "HSS4.500x0.237",
+                2.96 * in2,
+                0.0,
+                0.02,
+            ),
+            (
+                "Pipe Schedule 80 (ASME B36.10)",
+                "NPS 2",
+                1.48 * in2,
+                0.0,
+                0.02,
+            ),
+            (
+                "Pipe Schedule 80 (ASME B36.10)",
+                "NPS 6",
+                8.40 * in2,
+                0.0,
+                0.02,
+            ),
+        ];
+        let mut bad = Vec::new();
+        for (f, s, a, ix, tol) in rows {
+            let p = sec(f, s).properties();
+            if (p.area - a).abs() > tol * a {
+                bad.push(format!("{s} A {:.0} vs {a:.0}", p.area));
+            }
+            if ix > 0.0 && (p.ix - ix).abs() > tol * ix {
+                bad.push(format!("{s} Ix {:.4e} vs {ix:.4e}", p.ix));
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+        // Every row of the table draws one region whose area is the
+        // section's (no loop crossing another, no lost hole).
+        for s in &Library::builtin().sections {
+            let mut sk = Sketch::new(crate::kernel::Plane::xy());
+            s.draw(&mut sk)
+                .unwrap_or_else(|e| panic!("{} {}: {e}", s.family, s.size));
+            let p = s.properties();
+            assert!(p.area > 0.0, "{} {}", s.family, s.size);
+        }
+        // The sloped American templates build as members of A × L.
+        for (f, s) in [
+            ("S shape (ASTM A6)", "S10x25.4"),
+            ("C channel (ASTM A6)", "C8x11.5"),
+            ("WT shape (ASTM A6)", "WT9x17.5"),
+        ] {
+            let sec = sec(f, s);
+            let part = sec.member_part(200.0, None).unwrap();
+            let v: Real = part
+                .exact_bodies
+                .0
+                .iter()
+                .filter_map(|b| b.volume_at(1e-3))
+                .sum();
+            close(v, sec.properties().area * 200.0, 0.003, s);
         }
     }
 

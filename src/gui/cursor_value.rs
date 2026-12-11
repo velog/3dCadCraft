@@ -28,6 +28,23 @@ pub(super) struct PanelField {
     pub name: Option<String>,
     /// Its equation.
     pub expr: Option<String>,
+    /// A quantity other than a length or an angle (`mm/s²`, `N·m`): shown
+    /// with its label, typed values converted (`ExprValue::unit`).
+    pub quantity: Option<valuefield::Quantity>,
+}
+
+impl PanelField {
+    /// The value as the panel shows it: its equation, else the number with
+    /// its unit (a quantity's own label, as in the panel: `9806.65 mm/s²`).
+    pub fn shown(&self) -> String {
+        if let Some(e) = &self.expr {
+            return e.clone();
+        }
+        match &self.quantity {
+            Some(q) => q.format(self.value),
+            None => crate::part::params::format_value(self.value, self.unit),
+        }
+    }
 }
 
 /// The editor's state.
@@ -126,7 +143,7 @@ impl CadCraftApp {
             && !self
                 .part_planned
                 .as_ref()
-                .is_some_and(super::gear_key::in_window)
+                .is_some_and(|d| super::gear_key::in_window(d) || super::shaft::is_shaft(d))
     }
 
     /// Opens the editor on field `k` at the cursor.
@@ -265,7 +282,7 @@ impl CadCraftApp {
                             name: f.name.as_deref(),
                             expr: f.expr.as_deref(),
                             table: &table,
-                            quantity: None,
+                            quantity: f.quantity,
                         };
                         commit = valuefield::value_field(ui, &spec);
                         if flip
@@ -285,12 +302,7 @@ impl CadCraftApp {
             });
         if std::mem::take(&mut self.cv.focus) {
             let typed: Option<String> = ctx.data(|d| d.get_temp(id.with("buf")));
-            let n = typed
-                .clone()
-                .or_else(|| f.expr.clone())
-                .unwrap_or_else(|| crate::part::params::format_value(f.value, f.unit))
-                .chars()
-                .count();
+            let n = typed.clone().unwrap_or_else(|| f.shown()).chars().count();
             let mut st = egui::TextEdit::load_state(ctx, te).unwrap_or_default();
             // A digit typed goes on; a field reached by Next is replaced.
             let from = if typed.is_some() { n } else { 0 };
@@ -336,11 +348,7 @@ fn value_label(painter: &egui::Painter, rect: Rect, pos: Pos2, f: &PanelField) {
     if !rect.contains(pos) {
         return;
     }
-    let value = f
-        .expr
-        .clone()
-        .unwrap_or_else(|| crate::part::params::format_value(f.value, f.unit));
-    let text = format!("{}: {value}", f.label);
+    let text = format!("{}: {}", f.label, f.shown());
     let galley = painter.layout_no_wrap(
         text,
         egui::FontId::proportional(12.0),
@@ -412,6 +420,7 @@ mod tests {
                         unit: Unit::Mm,
                         name: Some("d0".into()),
                         expr: Some("width / 2".into()),
+                        quantity: None,
                     },
                 );
             }

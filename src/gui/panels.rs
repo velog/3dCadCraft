@@ -6748,6 +6748,7 @@ fn field_widget(ui: &mut egui::Ui, fx: &mut Fields, label: &str, f: &Feature, fi
             unit: spec.unit,
             name: spec.name.map(str::to_owned),
             expr: spec.expr.map(str::to_owned),
+            quantity: spec.quantity,
         },
     );
     if let Some(t) = super::valuefield::value_field(ui, &spec) {

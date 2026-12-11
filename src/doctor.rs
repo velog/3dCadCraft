@@ -9,8 +9,10 @@
 //! treatments the GUI can offer; the safe ones are Sketch Doctor's (applied through
 //! [`Sketch::treat`](crate::sketch::Sketch::treat), checked like a constraint commit).
 //!
-//! [`quick_count`] is the cheap count for the status-bar marker: cached health only, no
-//! diagnosis (rule 20).
+//! The status-bar marker counts the same rows as the window: [`sketch_health_count`] (Sketch
+//! Doctor on every sketch, `feature_health`) and [`body_issues`], which the GUI caches by the
+//! document's state and the body's signature (rule 20: computed when they change, never per frame).
+//! [`quick_count`] is the health-only count (no diagnosis).
 
 use std::collections::HashMap;
 
@@ -549,8 +551,17 @@ pub fn annotation_issues(orphans: &[(u32, String, String)]) -> Vec<Issue> {
         .collect()
 }
 
-/// The cheap count for the status bar's marker: sick sketches and `feature_health` entries
-/// (no Sketch Doctor run).
+/// How many rows [`part_issues`] gives for the sketches and `feature_health` (Sketch Doctor runs on
+/// every sketch: call it when the part changed, not every frame). With `body_issues(part).len()` it
+/// is the window's row count.
+pub fn sketch_health_count(part: &PartDocument) -> usize {
+    (0..part.sketches.len())
+        .map(|i| sketch_issues(part, i).len())
+        .sum::<usize>()
+        + health_issues(part).len()
+}
+
+/// The health-only count: sick sketches and `feature_health` entries (no Sketch Doctor run).
 pub fn quick_count(part: &PartDocument) -> usize {
     part.sketches.iter().filter(|s| s.health.is_some()).count() + part.feature_health.len()
 }
@@ -696,6 +707,12 @@ mod tests {
                     && x.title == "Sick sketch")
         );
         assert_eq!(quick_count(&part), 3);
+        // The marker counts what the window lists, Sketch Doctor's rows included.
+        assert_eq!(
+            sketch_health_count(&part) + body_issues(&part).len(),
+            issues.len()
+        );
+        assert!(sketch_health_count(&part) > quick_count(&part));
     }
 
     #[test]

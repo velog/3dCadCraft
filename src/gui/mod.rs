@@ -38,6 +38,8 @@ mod asm_select;
 mod asm_select_modes;
 mod assembly;
 mod background;
+mod belt_picture;
+mod belt_window;
 mod blend;
 mod bolted;
 mod bolted_ok;
@@ -46,6 +48,8 @@ mod bom_thumbs;
 mod breadcrumb;
 mod browser_edit;
 mod calc_records;
+mod cam_picture;
+mod cam_window;
 mod camera;
 mod cmd_search;
 mod coil_rib;
@@ -150,6 +154,8 @@ mod part_family;
 mod part_planned;
 mod pattern_dialog;
 mod pattern_feature;
+mod pin_picture;
+mod pin_window;
 mod place;
 mod plastic;
 mod plastic_diagram;
@@ -1133,6 +1139,8 @@ struct CadCraftApp {
     alias: alias_input::AliasInput,
     /// Letters of a multi-letter alias typed with the field off.
     alias_buf: alias_input::AliasBuffer,
+    /// The rest of an alias whose command started from a unique prefix.
+    alias_tail: alias_input::AliasTail,
     /// The user's aliases and keys (Tools → Customize → Keyboard).
     keymap: keymap::Keymap,
     /// The Customize window.
@@ -1668,6 +1676,7 @@ impl CadCraftApp {
             alias_input: true,
             alias: Default::default(),
             alias_buf: Default::default(),
+            alias_tail: Default::default(),
             keymap: Default::default(),
             customize: Default::default(),
             keymap_tips_dirty: true,

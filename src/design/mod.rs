@@ -9,12 +9,20 @@
 //! Units: N, mm, MPa (N/mm²), N·mm, radians, unless a function says otherwise.
 
 pub mod bearing;
+pub mod belt;
+pub mod belt_model;
 pub mod bevel;
+pub mod cam;
+pub mod cam_model;
+pub mod chain;
 pub mod explain;
+pub mod explain_belts;
+pub mod explain_cams;
 pub mod gear;
 pub mod gear_mesh;
 pub mod gear_model;
 pub mod key;
+pub mod pin;
 pub mod rack;
 pub mod record;
 pub mod reference;

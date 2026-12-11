@@ -1595,6 +1595,25 @@ pub fn fillet_setback(
     Ok(blend_result(s, body, prefix, "Round"))
 }
 
+/// [`fillet_setback`] with a radius per edge (`radii[i]` for `points[i]`): a
+/// corner whose edges are rounded at different radii is set back too (the
+/// kernel's setback fill takes rounds of unequal radii). Circular sections
+/// only; still one distance per corner.
+pub fn fillet_setback_each(
+    s: &ExactSolid,
+    points: &[Point3],
+    radii: &[Real],
+    setbacks: &[(Point3, Real)],
+    prefix: &str,
+) -> Result<ExactSolid, String> {
+    let pts: Vec<sg::Vec3> = points.iter().map(v3).collect();
+    let sb: Vec<(sg::Vec3, f64)> = setbacks.iter().map(|(p, d)| (v3(p), *d)).collect();
+    let body = guarded("fillet", || {
+        sk::fillet_setback_each(&s.body, &pts, radii, &sb)
+    })?;
+    Ok(blend_result(s, body, prefix, "Round"))
+}
+
 /// The least setback the corner at the vertex nearest `at` takes with
 /// rounds of `radius` on all its edges (where their contact lines meet), or
 /// `None` where the kernel names none (not a corner of three edges).

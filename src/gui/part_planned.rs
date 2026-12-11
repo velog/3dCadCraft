@@ -1859,6 +1859,15 @@ impl Planned {
                     | super::asm_planned::AsmPlanned::Key
                     | super::asm_planned::AsmPlanned::Bearing
                     | super::asm_planned::AsmPlanned::CompressionSpring
+                    | super::asm_planned::AsmPlanned::DiscCam
+                    | super::asm_planned::AsmPlanned::LinearCam
+                    | super::asm_planned::AsmPlanned::CylindricalCam
+                    | super::asm_planned::AsmPlanned::ClevisPin
+                    | super::asm_planned::AsmPlanned::SecurePin
+                    | super::asm_planned::AsmPlanned::RadialPin
+                    | super::asm_planned::AsmPlanned::VBelts
+                    | super::asm_planned::AsmPlanned::SyncBelts
+                    | super::asm_planned::AsmPlanned::RollerChains
                     | super::asm_planned::AsmPlanned::Simplify
             ) | Planned::Part(
                 PartPlanned::Emboss
@@ -3591,9 +3600,10 @@ impl PartDialog {
                     self.places_list_ui(ui);
                 }
             }
-            Check(label, _) | Num(label, ..)
+            Check(label, _) | Num(label, ..) | Combo(label, ..)
                 if super::bolted::row_hidden(self, at.0, label)
-                    || super::gear_window::row_hidden(self, at.0, label) => {}
+                    || super::gear_window::row_hidden(self, at.0, label)
+                    || super::cam_window::row_hidden(self, at.0, label) => {}
             Check(label, on) => {
                 let off = self
                     .kind
@@ -3668,16 +3678,40 @@ impl PartDialog {
                 let list: Vec<String> = super::frame::frame_combo(self, at.0, label)
                     .or_else(|| super::bolted::combo(self, at.0, label))
                     .unwrap_or_else(|| opts.iter().map(|o| (*o).to_owned()).collect());
+                // Frame panels: each section row with its outline (rule 23).
+                let icons: Vec<Option<crate::part::frame::Section>> =
+                    if matches!(label, "Family" | "Size") {
+                        list.iter()
+                            .map(|o| super::frame_anchor::row_section(self, at.0, label, o))
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
                 let v = self.indices.entry(at).or_insert(def);
                 *v = (*v).min(list.len().saturating_sub(1));
                 let r = ui.add_enabled_ui(off.is_none(), |ui| {
-                    egui::ComboBox::from_id_salt(("part_planned_combo", self.kind.title(), at))
-                        .selected_text(list.get(*v).map_or("", String::as_str))
-                        .show_ui(ui, |ui| {
-                            for (i, o) in list.iter().enumerate() {
-                                ui.selectable_value(v, i, o.as_str());
-                            }
-                        });
+                    ui.horizontal(|ui| {
+                        if let Some(Some(s)) = icons.get(*v) {
+                            super::frame_anchor::section_icon(ui, s, 18.0);
+                        }
+                        egui::ComboBox::from_id_salt(("part_planned_combo", self.kind.title(), at))
+                            .selected_text(list.get(*v).map_or("", String::as_str))
+                            .show_ui(ui, |ui| {
+                                for (i, o) in list.iter().enumerate() {
+                                    match icons.get(i) {
+                                        Some(Some(s)) => {
+                                            ui.horizontal(|ui| {
+                                                super::frame_anchor::section_icon(ui, s, 16.0);
+                                                ui.selectable_value(v, i, o.as_str());
+                                            });
+                                        }
+                                        _ => {
+                                            ui.selectable_value(v, i, o.as_str());
+                                        }
+                                    }
+                                }
+                            });
+                    });
                 });
                 if let Some(t) = off {
                     r.response.on_disabled_hover_text(t);
@@ -4103,8 +4137,22 @@ impl CadCraftApp {
                 .default_pos(pos)
                 .default_size(size);
             let gears = super::gear_key::is_spur(&d) || super::gear_more::is_more(&d);
-            let note = d.gear.note.clone().filter(|_| gears);
-            let preview = Self::gear_preview_state(&d).filter(|_| gears);
+            let note = d
+                .gear
+                .note
+                .clone()
+                .filter(|_| gears)
+                .or_else(|| super::belt_window::first_warning(&d));
+            let preview = Self::gear_preview_state(&d).filter(|_| gears).or_else(|| {
+                super::belt_window::which_of(&d)
+                    .and_then(|_| Self::belt_preview_state())
+                    .or_else(|| {
+                        super::cam_window::which_of(&d).and_then(|_| Self::cam_preview_state())
+                    })
+                    .or_else(|| {
+                        super::pin_window::which_of(&d).and_then(|_| Self::pin_preview_state())
+                    })
+            });
             self.layout
                 .place("design_generator", ctx.content_rect(), true, w)
                 .show(&ctx, |ui| {
@@ -4159,6 +4207,9 @@ impl CadCraftApp {
                                     } else {
                                         super::elem_picture::picture(&mut d, ui);
                                     }
+                                    super::cam_picture::picture(&mut d, ui);
+                                    super::pin_picture::picture(&mut d, ui);
+                                    super::belt_picture::picture(&mut d, ui);
                                     let r = d.ui(ui);
                                     res.0 |= r.0;
                                     res.1 |= r.1;
@@ -4207,6 +4258,9 @@ impl CadCraftApp {
                                 } else {
                                     super::elem_picture::picture(&mut d, ui);
                                 }
+                                super::cam_picture::picture(&mut d, ui);
+                                super::pin_picture::picture(&mut d, ui);
+                                super::belt_picture::picture(&mut d, ui);
                                 super::gear_key::results_pane(&mut d, ui);
                             });
                     });
@@ -4290,6 +4344,13 @@ impl CadCraftApp {
         let Some(d) = self.part_planned.clone() else {
             return;
         };
+        let change = d.kind == Planned::Asm(super::asm_planned::AsmPlanned::FrameChange);
+        // Change renames its members (SHS 40x40x3-3:1 → HEB 200-1:1): the ids stay.
+        let changed = if change {
+            self.picked_members(&d, "members")
+        } else {
+            Vec::new()
+        };
         let done = match d.kind {
             Planned::Asm(super::asm_planned::AsmPlanned::InsertFrame) => self.frame_ok(&d),
             Planned::Asm(super::asm_planned::AsmPlanned::FrameChange) => self.change_ok(&d),
@@ -4305,8 +4366,19 @@ impl CadCraftApp {
         }
         if done && let Some(p) = self.part_planned.as_mut() {
             p.applied();
-            if p.kind == Planned::Asm(super::asm_planned::AsmPlanned::FrameChange) {
+            if change {
                 p.change_base = super::frame::insert_options(p);
+            }
+        }
+        // The member selector shows the members by their new names, and a
+        // second Apply still finds them.
+        if done && change {
+            let labels: Vec<String> = changed
+                .iter()
+                .filter_map(|&id| self.frame_label(id))
+                .collect();
+            if let Some(p) = self.part_planned.as_mut() {
+                p.picks.insert("members", labels);
             }
         }
     }
@@ -4446,6 +4518,21 @@ impl CadCraftApp {
                 }
             }
             Planned::Asm(super::asm_planned::AsmPlanned::CompressionSpring) => {
+                if self.design_ok(&d) {
+                    self.part_planned = None;
+                }
+            }
+            Planned::Asm(
+                super::asm_planned::AsmPlanned::DiscCam
+                | super::asm_planned::AsmPlanned::LinearCam
+                | super::asm_planned::AsmPlanned::CylindricalCam
+                | super::asm_planned::AsmPlanned::ClevisPin
+                | super::asm_planned::AsmPlanned::SecurePin
+                | super::asm_planned::AsmPlanned::RadialPin
+                | super::asm_planned::AsmPlanned::VBelts
+                | super::asm_planned::AsmPlanned::SyncBelts
+                | super::asm_planned::AsmPlanned::RollerChains,
+            ) => {
                 if self.design_ok(&d) {
                     self.part_planned = None;
                 }

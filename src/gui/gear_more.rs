@@ -473,42 +473,41 @@ impl CadCraftApp {
         let (base, r1) =
             self.axis_placement(d, GEAR_KEYS[0].0, GEAR_KEYS[0].1, d.check(0, "Flip 1"))?;
         let bore = |r: Option<f64>| r.map_or(0.0, |r| 2.0 * r);
-        let (drive, local2, ratio_of): (Drive, Transform3, RatioOf) =
-            if is_bevel(d) {
-                let p = bevel_of(d);
-                let g = p.geometry()?;
-                let s = p.shaft_angle;
-                let apex = Point3::new(0.0, 0.0, g.apex[0]);
-                let a2 = Vector3::new(-s.sin(), 0.0, s.cos());
-                let o2 = apex - a2 * g.apex[1];
-                let pp = Point3::new(g.pitch[0] / 2.0, 0.0, 0.0);
-                let x2 = turn((pp - o2).normalize(), a2, PI / f64::from(p.teeth[1]));
-                let local2 = frame(o2, x2, a2);
-                let pw = base * pp;
-                let ratio: RatioOf = Box::new(move |t2: &Transform3| {
-                    let (a1, a2) = (base * Vector3::z(), t2 * Vector3::z());
-                    let c1 = a1.cross(&(pw - base * Point3::origin()));
-                    let c2 = a2.cross(&(pw - t2 * Point3::origin()));
-                    c1.dot(&c2) / c2.norm_squared()
-                });
-                (Drive::Bevel(p, g), local2, ratio)
-            } else {
-                let p = worm_of(d);
-                let g = p.geometry()?;
-                let zc = g.length / 2.0;
-                let o2 = Point3::new(g.center_distance, -p.face / 2.0, zc);
-                let x2 = turn(-Vector3::x(), Vector3::y(), PI / f64::from(p.teeth));
-                let local2 = frame(o2, x2, Vector3::y());
-                let pw = base * Point3::new(g.pitch[0] / 2.0, 0.0, zc);
-                let hand = if p.right_hand { 1.0 } else { -1.0 };
-                let lead = g.lead;
-                let ratio: RatioOf = Box::new(move |t2: &Transform3| {
-                    let (a1, a2) = (base * Vector3::z(), t2 * Vector3::z());
-                    let c2 = a2.cross(&(pw - t2 * Point3::origin()));
-                    -hand * lead / TAU * a1.dot(&c2) / c2.norm_squared()
-                });
-                (Drive::Worm(p, g), local2, ratio)
-            };
+        let (drive, local2, ratio_of): (Drive, Transform3, RatioOf) = if is_bevel(d) {
+            let p = bevel_of(d);
+            let g = p.geometry()?;
+            let s = p.shaft_angle;
+            let apex = Point3::new(0.0, 0.0, g.apex[0]);
+            let a2 = Vector3::new(-s.sin(), 0.0, s.cos());
+            let o2 = apex - a2 * g.apex[1];
+            let pp = Point3::new(g.pitch[0] / 2.0, 0.0, 0.0);
+            let x2 = turn((pp - o2).normalize(), a2, PI / f64::from(p.teeth[1]));
+            let local2 = frame(o2, x2, a2);
+            let pw = base * pp;
+            let ratio: RatioOf = Box::new(move |t2: &Transform3| {
+                let (a1, a2) = (base * Vector3::z(), t2 * Vector3::z());
+                let c1 = a1.cross(&(pw - base * Point3::origin()));
+                let c2 = a2.cross(&(pw - t2 * Point3::origin()));
+                c1.dot(&c2) / c2.norm_squared()
+            });
+            (Drive::Bevel(p, g), local2, ratio)
+        } else {
+            let p = worm_of(d);
+            let g = p.geometry()?;
+            let zc = g.length / 2.0;
+            let o2 = Point3::new(g.center_distance, -p.face / 2.0, zc);
+            let x2 = turn(-Vector3::x(), Vector3::y(), PI / f64::from(p.teeth));
+            let local2 = frame(o2, x2, Vector3::y());
+            let pw = base * Point3::new(g.pitch[0] / 2.0, 0.0, zc);
+            let hand = if p.right_hand { 1.0 } else { -1.0 };
+            let lead = g.lead;
+            let ratio: RatioOf = Box::new(move |t2: &Transform3| {
+                let (a1, a2) = (base * Vector3::z(), t2 * Vector3::z());
+                let c2 = a2.cross(&(pw - t2 * Point3::origin()));
+                -hand * lead / TAU * a1.dot(&c2) / c2.norm_squared()
+            });
+            (Drive::Worm(p, g), local2, ratio)
+        };
         let place2 = base * local2;
         let mut items = Vec::new();
         let models = if is_bevel(d) {
@@ -724,7 +723,12 @@ impl CadCraftApp {
     /// placed, seated and linked as one Undo step. Returns false: the job
     /// closes the panel.
     pub(super) fn more_ok(&mut self, d: &PartDialog) -> bool {
-        if let Err(e) = self.more_make(d) {
+        let r = if d.element_edit.is_empty() {
+            self.more_make(d)
+        } else {
+            self.more_rebuild(d)
+        };
+        if let Err(e) = r {
             self.file_status = Some(Err(format!("{}: {e}", d.kind.title())));
         }
         false
@@ -733,7 +737,9 @@ impl CadCraftApp {
     fn more_make(&mut self, d: &PartDialog) -> Result<(), String> {
         let layout = self.more_layout(d)?;
         if layout.items.is_empty() {
-            return Err("both parts are set to No Model or Feature".into());
+            return Err(
+                "both parts are set to No Model (Feature is for Spur Gears only yet)".into(),
+            );
         }
         let id = if is_bevel(d) { BEVEL_ID } else { WORM_ID };
         let mut todo: Vec<Recipe> = Vec::new();
@@ -782,7 +788,18 @@ impl CadCraftApp {
         let mut occs = Vec::new();
         let mut mates = Vec::new();
         let bevel = is_bevel(d);
-        for (part, place, k) in parts {
+        // Nothing picked: both parts sit on one free carrier (the pair moves
+        // as one, each turns about its axis as the link lets it).
+        let carrier = if parts.len() == 2
+            && super::gear_key::nothing_picked(d, &[GEAR_KEYS[0], ("cyl2", "start2")])
+        {
+            let places: Vec<Transform3> = parts.iter().map(|p| p.1).collect();
+            let name = format!("{} Carrier", d.kind.title());
+            Some(elements::carrier_seats(&mut trial, asm_id, &name, &places)?.1)
+        } else {
+            None
+        };
+        for (i, (part, place, k)) in parts.into_iter().enumerate() {
             // Document names take a number after them (`Bevel Pinion1`).
             let name = match (bevel, k) {
                 (true, 0) => "Bevel Pinion",
@@ -792,12 +809,19 @@ impl CadCraftApp {
             }
             .to_owned();
             let occ = self.place_generated(&mut trial, part, &name, place)?;
-            let (axis, start) = if k == 0 {
-                GEAR_KEYS[0]
+            let seat = if let Some((z, xy)) = carrier.as_ref().and_then(|c| c.get(i)).cloned() {
+                let mut a = super::gear_key::asm_copy(&trial, asm_id)?;
+                let s = elements::seat(&trial, &mut a, occ, z, xy)?;
+                super::gear_key::put_asm(&mut trial, asm_id, a);
+                s
             } else {
-                (layout.seat2, "")
+                let (axis, start) = if k == 0 {
+                    GEAR_KEYS[0]
+                } else {
+                    (layout.seat2, "")
+                };
+                super::gear_key::seat_on(&mut trial, asm_id, d, occ, axis, start, &place)?
             };
-            let seat = super::gear_key::seat_on(&mut trial, asm_id, d, occ, axis, start, &place)?;
             mates.push(seat.axis);
             occs.push(occ);
         }
@@ -836,5 +860,113 @@ impl CadCraftApp {
             text.push_str(&format!(" (Warning: {w})"));
         }
         Ok(text)
+    }
+}
+
+impl CadCraftApp {
+    /// Edit Bevel Gears / Worm Gears' OK: each edited part rebuilt from the
+    /// panel on a worker (its document, name and occurrence stay), then
+    /// `more_replace`.
+    fn more_rebuild(&mut self, d: &PartDialog) -> Result<(), String> {
+        let layout = self.more_layout(d)?;
+        let mut todo: Vec<Recipe> = Vec::new();
+        for &(_, doc) in &d.element_edit {
+            let old = super::gear_key::element_in(&self.project, doc)
+                .ok_or("the part no longer exists")?;
+            let k = old.index.min(1);
+            let bore = old.extra.get("bore").copied().unwrap_or(0.0);
+            let element = crate::design::Element {
+                values: d.values(),
+                ..old
+            };
+            let l = layout.clone();
+            todo.push(Box::new(move || {
+                let mut part = build(&l, k, bore)?;
+                part.element = Some(element);
+                regenerated(part)
+            }));
+        }
+        self.generator_job(
+            d.kind.title(),
+            d,
+            move || build_all(todo),
+            Self::more_replace,
+        );
+        Ok(())
+    }
+
+    /// The rest of the Edit's OK once the parts are rebuilt (`parts` in the
+    /// order of `d.element_edit`): the documents replaced; a pair seated on a
+    /// coordinate system (nothing picked) has gear 2 moved where it meshes
+    /// with gear 1 as it stands, and the link takes the new ratio. One Undo
+    /// step.
+    fn more_replace(&mut self, d: &PartDialog, parts: Vec<PartDocument>) -> Result<String, String> {
+        use super::gear_key::{asm_copy, put_asm};
+        let layout = self.more_layout(d)?;
+        let asm_id = self.part_id;
+        let mut trial = self.project.clone();
+        let mut by_index: [Option<u32>; 2] = [None, None];
+        for (&(occ, doc), part) in d.element_edit.iter().zip(parts) {
+            let k = part.element.as_ref().map_or(0, |e| e.index.min(1));
+            if let Some(x) = trial.document_mut(doc) {
+                x.data = crate::document::DocumentData::Part(part);
+            }
+            by_index[k] = Some(occ);
+        }
+        if let [Some(o1), Some(o2)] = by_index {
+            let a = asm_copy(&trial, asm_id)?;
+            let t1 = a.find(o1).ok_or("gear 1 is gone")?.transform;
+            let base = layout
+                .items
+                .iter()
+                .find(|i| i.0 == 0)
+                .map(|i| i.1)
+                .unwrap_or_else(Transform3::identity);
+            let place2 = layout
+                .items
+                .iter()
+                .find(|i| i.0 == 1)
+                .map(|i| i.1)
+                .ok_or("gear 2 has no model")?;
+            let (m1, m2) = (elements::axis_mate(&a, o1), elements::axis_mate(&a, o2));
+            // From gear 1's seat (its place without its turn), else gear 1.
+            let f1 = m1
+                .and_then(|m| elements::seat_frame(&trial, &a, m))
+                .unwrap_or(t1);
+            let t2 = f1 * base.inverse() * place2;
+            if let Some((seat, ucs)) = m2.and_then(|m| elements::seat_ucs(&trial, &a, m)) {
+                elements::move_seat_ucs(&mut trial, asm_id, seat, &ucs, &t2)?;
+                let mut a = asm_copy(&trial, asm_id)?;
+                // Both at the layout's turn, so the teeth mesh as they stand.
+                if let Some(o) = a.find_mut(o1) {
+                    o.transform = f1;
+                }
+                if let Some(o) = a.find_mut(o2) {
+                    o.transform = t2;
+                }
+                put_asm(&mut trial, asm_id, a);
+            }
+            let mut a = asm_copy(&trial, asm_id)?;
+            if let (Some(m1), Some(m2)) = (m1, m2) {
+                a.motion
+                    .links
+                    .retain(|l| !(l.driver == m1 && l.driven == m2));
+                let t1 = a.find(o1).map_or(t1, |o| o.transform);
+                let t2 = a.find(o2).map_or(t2, |o| o.transform);
+                let axes = [t1 * Vector3::z(), t2 * Vector3::z()];
+                elements::rotation_link(&trial, &mut a, m1, m2, layout.ratio, axes)?;
+            }
+            put_asm(&mut trial, asm_id, a);
+        }
+        let title = d.kind.title();
+        self.history.break_coalescing();
+        self.checkpoint(&format!("Edit {title}"));
+        self.project = trial;
+        self.history.break_coalescing();
+        self.asm_solve(None);
+        self.asm.sel = d.element_edit.iter().map(|e| e.0).collect();
+        self.asm.sub.clear();
+        self.scene_dirty = true;
+        Ok(format!("{title}: rebuilt"))
     }
 }
