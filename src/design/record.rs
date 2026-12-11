@@ -204,6 +204,9 @@ pub fn kind_title(kind: &str) -> String {
         super::explain_cams::CLEVIS => "Clevis Pins".into(),
         super::explain_cams::SECURE => "Secure Pins".into(),
         super::explain_cams::RADIAL => "Radial Pins".into(),
+        super::explain_belts::V_BELTS => "V-Belts".into(),
+        super::explain_belts::SYNC_BELTS => "Synchronous Belts".into(),
+        super::explain_belts::CHAINS => "Roller Chains".into(),
         other => other.rsplit('.').next().unwrap_or(other).replace('_', " "),
     }
 }

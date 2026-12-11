@@ -212,6 +212,9 @@ pub(super) fn generator_of(d: &super::part_planned::PartDialog) -> Option<&'stat
         Planned::Asm(A::ClevisPin) => Some(crate::design::explain_cams::CLEVIS),
         Planned::Asm(A::SecurePin) => Some(crate::design::explain_cams::SECURE),
         Planned::Asm(A::RadialPin) => Some(crate::design::explain_cams::RADIAL),
+        Planned::Asm(A::VBelts) => Some(crate::design::explain_belts::V_BELTS),
+        Planned::Asm(A::SyncBelts) => Some(crate::design::explain_belts::SYNC_BELTS),
+        Planned::Asm(A::RollerChains) => Some(crate::design::explain_belts::CHAINS),
         _ => None,
     }
 }
@@ -239,6 +242,9 @@ mod tests {
             (A::ClevisPin, crate::design::explain_cams::CLEVIS),
             (A::SecurePin, crate::design::explain_cams::SECURE),
             (A::RadialPin, crate::design::explain_cams::RADIAL),
+            (A::VBelts, crate::design::explain_belts::V_BELTS),
+            (A::SyncBelts, crate::design::explain_belts::SYNC_BELTS),
+            (A::RollerChains, crate::design::explain_belts::CHAINS),
         ] {
             for page in kind.pages() {
                 for r in page.1 {

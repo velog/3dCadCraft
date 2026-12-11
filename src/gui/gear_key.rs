@@ -191,6 +191,9 @@ pub(super) fn row_later(d: &PartDialog, label: &str) -> Option<&'static str> {
             &["Method of Calculation", "Operating Temperature (°C)"]
         }
         Planned::Asm(AsmPlanned::CompressionSpring) => &["Type of Strength Calculation"],
+        Planned::Asm(AsmPlanned::VBelts | AsmPlanned::SyncBelts | AsmPlanned::RollerChains) => {
+            super::belt_window::ROWS_LATER
+        }
         _ => &[],
     };
     if let Some(why) = super::gear_window::rack_off(d, label) {
@@ -301,7 +304,10 @@ pub(super) fn lines_of(d: &PartDialog) -> Option<Lines> {
     } else if is_spring(d) {
         Some(spring_lines(d))
     } else {
-        super::cam_window::lines_of(d).or_else(|| super::pin_window::lines_of(d))
+        super::belt_window::which_of(d)
+            .map(|w| super::belt_window::lines(w, d))
+            .or_else(|| super::cam_window::lines_of(d))
+            .or_else(|| super::pin_window::lines_of(d))
     }
 }
 

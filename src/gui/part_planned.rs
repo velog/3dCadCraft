@@ -1863,6 +1863,9 @@ impl Planned {
                     | super::asm_planned::AsmPlanned::ClevisPin
                     | super::asm_planned::AsmPlanned::SecurePin
                     | super::asm_planned::AsmPlanned::RadialPin
+                    | super::asm_planned::AsmPlanned::VBelts
+                    | super::asm_planned::AsmPlanned::SyncBelts
+                    | super::asm_planned::AsmPlanned::RollerChains
                     | super::asm_planned::AsmPlanned::Simplify
             ) | Planned::Part(
                 PartPlanned::Emboss
@@ -4135,7 +4138,11 @@ impl CadCraftApp {
             let preview = Self::gear_preview_state(&d)
                 .filter(|_| super::gear_key::is_spur(&d))
                 .or_else(|| {
-                    super::cam_window::which_of(&d).and_then(|_| Self::cam_preview_state())
+                    super::belt_window::which_of(&d)
+                        .and_then(|_| Self::belt_preview_state())
+                        .or_else(|| {
+                            super::cam_window::which_of(&d).and_then(|_| Self::cam_preview_state())
+                        })
                 });
             self.layout
                 .place("design_generator", ctx.content_rect(), true, w)
@@ -4209,6 +4216,7 @@ impl CadCraftApp {
                                     super::gear_picture::picture(&mut d, ui);
                                 }
                                 super::cam_picture::picture(&mut d, ui);
+                                super::belt_picture::picture(&mut d, ui);
                                 super::gear_key::results_pane(&mut d, ui);
                             });
                     });
@@ -4472,7 +4480,10 @@ impl CadCraftApp {
                 | super::asm_planned::AsmPlanned::CylindricalCam
                 | super::asm_planned::AsmPlanned::ClevisPin
                 | super::asm_planned::AsmPlanned::SecurePin
-                | super::asm_planned::AsmPlanned::RadialPin,
+                | super::asm_planned::AsmPlanned::RadialPin
+                | super::asm_planned::AsmPlanned::VBelts
+                | super::asm_planned::AsmPlanned::SyncBelts
+                | super::asm_planned::AsmPlanned::RollerChains,
             ) => {
                 if self.design_ok(&d) {
                     self.part_planned = None;

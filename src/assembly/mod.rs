@@ -10,6 +10,7 @@
 use std::sync::Arc;
 
 pub mod adapt;
+pub mod belt_drive;
 pub mod bolted;
 pub mod cam_drive;
 pub mod bom;

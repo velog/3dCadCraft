@@ -1332,6 +1332,211 @@ const TABLE: &[(&str, &str)] = &[
         "Left: orbit · Right/Middle: pan · Wheel: zoom · Double-click: fit",
         "Ляв: завъртане · десен/среден: местене · колелце: мащаб · двоен клик: всичко",
     ),
+    // ---- belt and chain generators (design::explain_belts inputs)
+    (
+        "Moves the belt's plane off the picked plane, along its normal.",
+        "Отмества равнината на ремъка от избраната равнина по нейната нормала.",
+    ),
+    (
+        "The driving pulley's bore (0: none). A picked cylinder gives it.",
+        "Отворът на задвижващата шайба (0: без). Избран цилиндър го задава.",
+    ),
+    (
+        "The second pulley's bore (0: none).",
+        "Отворът на втората шайба (0: без).",
+    ),
+    (
+        "The distance between the two pulleys' axes before the belt's length is met; pulley 2 then slides along the line of centres to the standard length. Two picked axes give it.",
+        "Разстоянието между осите на двете шайби преди да се спази дължината на ремъка; после шайба 2 се плъзга по линията на центровете до стандартната дължина. Две избрани оси го задават.",
+    ),
+    (
+        "Adds a flat idler pressing on a span; it increases the wrap or takes up slack.",
+        "Добавя гладка обтегачна ролка, която натиска клон на ремъка; тя увеличава обхвата или поема хлабината.",
+    ),
+    (
+        "When on, the idler presses the upper span from outside (on the belt's back); when off, it runs inside the loop on the lower span.",
+        "Включено: ролката натиска горния клон отвън (по гърба на ремъка); изключено: тя е вътре в контура, на долния клон.",
+    ),
+    (
+        "The idler's outside diameter.",
+        "Външният диаметър на ролката.",
+    ),
+    (
+        "Where along the line of centres, from pulley 1, the idler presses.",
+        "Къде по линията на центровете, от шайба 1, натиска ролката.",
+    ),
+    (
+        "How far the idler pushes the span past its straight line.",
+        "Колко ролката избутва клона от правата му линия.",
+    ),
+    (
+        "When on, the belt keeps its length and only a typed length changes it (Inventor); when off, the nearest standard length is taken as the pulleys change.",
+        "Включено: ремъкът пази дължината си и само въведена дължина я променя (Inventor); изключено: взема се най-близката стандартна дължина при промяна на шайбите.",
+    ),
+    (
+        "Solid makes a band round the pulleys (no teeth), Sketch only the pitch line.",
+        "Solid прави лента около шайбите (без зъби), Sketch само делителната линия.",
+    ),
+    (
+        "Solid makes a band of the plates' height round the sprockets, Sketch only the pitch line.",
+        "Solid прави лента с височината на плочките около зъбните колела, Sketch само делителната линия.",
+    ),
+    (
+        "Which two of power, speed and torque are given; the third follows (T = P / ω).",
+        "Кои две от мощност, обороти и въртящ момент са дадени; третото следва (T = P / ω).",
+    ),
+    (
+        "The power at the driving pulley (pulley 1).",
+        "Мощността на задвижващата шайба (шайба 1).",
+    ),
+    (
+        "The driving pulley's speed.",
+        "Оборотите на задвижващата шайба.",
+    ),
+    (
+        "The torque at the driving pulley.",
+        "Въртящият момент на задвижващата шайба.",
+    ),
+    (
+        "Multiplies the power for shocks and daily hours; the drive is sized for P·Ks.",
+        "Умножава мощността за удари и часове работа на ден; предавката се оразмерява за P·Ks.",
+    ),
+    (
+        "When on, the allowed tension and the mass below are typed (the belt maker's values); when off, the typical values of the section are used.",
+        "Включено: допустимото опъване и масата по-долу се въвеждат (стойностите на производителя); изключено: типичните стойности на сечението.",
+    ),
+    (
+        "Teeth of the driving pulley or sprocket.",
+        "Зъбите на задвижващата шайба или верижно колело.",
+    ),
+    (
+        "Teeth of the second pulley or sprocket; z2 / z1 is the ratio.",
+        "Зъбите на втората шайба или верижно колело; z2 / z1 е предавателното отношение.",
+    ),
+    (
+        "The V-belt section (ISO 4184): narrow SPZ … SPC or classical Z … E. It sets the groove, the smallest pulley and the belt's strength.",
+        "Сечението на клиновидния ремък (ISO 4184): тесни SPZ … SPC или класически Z … E. То задава канала, най-малката шайба и якостта на ремъка.",
+    ),
+    (
+        "Belts side by side in grooves of the same pulleys.",
+        "Ремъци един до друг в каналите на едни и същи шайби.",
+    ),
+    (
+        "The belt's length on the datum line (0: the standard length nearest to the drawn drive). Pulley 2 slides to meet it.",
+        "Дължината на ремъка по изчислителната линия (0: стандартната дължина, най-близка до начертаната предавка). Шайба 2 се плъзга, за да я спази.",
+    ),
+    (
+        "The driving pulley's datum diameter, where the belt's datum width lies (0: a default above the section's smallest).",
+        "Изчислителният диаметър на задвижващата шайба, където лежи изчислителната ширина на ремъка (0: подразбиране над най-малкия за сечението).",
+    ),
+    (
+        "The driven pulley's datum diameter; dd2 / dd1 is the ratio (slip of 1–2 % left out).",
+        "Изчислителният диаметър на задвижваната шайба; dd2 / dd1 е предавателното отношение (хлъзгането от 1–2 % не се отчита).",
+    ),
+    (
+        "Strength Check checks the given belts against the load; Design Number of Belts finds how many belts the load needs.",
+        "Strength Check проверява дадените ремъци спрямо товара; Design Number of Belts намира колко ремъка са нужни.",
+    ),
+    (
+        "Friction between belt and pulley on a flat face; the groove raises it to μ / sin(θg/2).",
+        "Триенето между ремък и шайба при плоска повърхнина; каналът го повишава до μ / sin(θg/2).",
+    ),
+    (
+        "The tight side's tension one belt may carry (the maker's rating): the pull is limited by it less the centrifugal tension.",
+        "Опъването на опънатия клон, което един ремък може да носи (по данни на производителя); тягата е ограничена от него минус центробежното опъване.",
+    ),
+    (
+        "One belt's mass per metre: its centrifugal tension q·v² takes part of the allowed tension.",
+        "Масата на един метър ремък; центробежното му опъване q·v² отнема част от допустимото опъване.",
+    ),
+    (
+        "The tooth profile; HTD round teeth 3M … 14M or the inch series MXL … XH. It sets the pitch, the teeth and the belt's strength.",
+        "Профилът на зъбите; HTD кръгли зъби 3M … 14M или инчовата серия MXL … XH. Той задава стъпката, зъбите и якостта на ремъка.",
+    ),
+    (
+        "The belt's width (a standard width of the profile); the pulleys are 2 mm wider.",
+        "Ширината на ремъка (стандартна за профила); шайбите са с 2 mm по-широки.",
+    ),
+    (
+        "The belt's number of teeth (0: the nearest to the drawn drive); its length is zb × pitch.",
+        "Броят зъби на ремъка (0: най-близкият до начертаната предавка); дължината му е zb × стъпката.",
+    ),
+    (
+        "Strength Check checks the given width against the load; Design Belt Width finds the narrowest width that carries it.",
+        "Strength Check проверява дадената ширина спрямо товара; Design Belt Width намира най-тясната ширина, която го носи.",
+    ),
+    (
+        "The installation tension; the slack side keeps (f − 1) × the effective pull, so the teeth do not jump.",
+        "Монтажното опъване; ненатоварният клон пази (f − 1) × полезната тяга, за да не прескачат зъбите.",
+    ),
+    (
+        "The pull one mm of the belt's width carries with six or more teeth in mesh (the maker's rating at the speed).",
+        "Тягата, която един mm ширина на ремъка носи при шест или повече зъба в зацепване (по данни на производителя при тези обороти).",
+    ),
+    (
+        "The belt's mass per metre and mm of width, for its centrifugal tension.",
+        "Масата на ремъка на метър и на mm ширина, за центробежното му опъване.",
+    ),
+    (
+        "The roller chain (ISO 606): B series (European) or A series (ANSI 40 … 120). It sets the pitch, roller, strength and mass.",
+        "Ролковата верига (ISO 606): серия B (европейска) или серия A (ANSI 40 … 120). Тя задава стъпката, ролката, якостта и масата.",
+    ),
+    (
+        "Simplex, duplex or triplex: the strands share the load.",
+        "Едноредова, двуредова или триредова; редовете си поделят товара.",
+    ),
+    (
+        "How the number of links is rounded (Even Only needs no offset link; Odd or Even; Custom is typed).",
+        "Как се закръгля броят звена (Even Only не иска преходно звено; Odd or Even; Custom се въвежда).",
+    ),
+    (
+        "The chain's links when Chain Links is Custom; the second sprocket slides to fit them.",
+        "Звената на веригата при Chain Links = Custom; второто колело се плъзга, за да ги побере.",
+    ),
+    (
+        "The power the chain delivers over what it takes.",
+        "Мощността, която веригата предава, спрямо тази, която получава.",
+    ),
+    (
+        "The life the drive should reach (Inventor rates wear with it; no free source gives that rating, so it is not used yet).",
+        "Животът, който предавката трябва да достигне (Inventor оценява износването с него; свободен източник за тази оценка няма, затова още не се използва).",
+    ),
+    (
+        "The stretch by wear the drive allows, as a fraction (not used yet).",
+        "Удължението от износване, което предавката допуска, като дял (още не се използва).",
+    ),
+    (
+        "Clean or soiled (abrasive dust) surroundings (not used yet).",
+        "Чиста или замърсена (абразивен прах) среда (още не се използва).",
+    ),
+    (
+        "How the chain is oiled (not used yet).",
+        "Как се смазва веригата (още не се използва).",
+    ),
+    (
+        "When on, the tensile strength and mass below are typed (the maker's); when off, the ISO 606 values are used.",
+        "Включено: якостта на опън и масата по-долу се въвеждат (на производителя); изключено: стойностите по ISO 606.",
+    ),
+    (
+        "One strand's minimum breaking load.",
+        "Минималната разрушаваща сила на един ред.",
+    ),
+    (
+        "One strand's mass per metre, for the centrifugal force q·v².",
+        "Масата на метър на един ред, за центробежната сила q·v².",
+    ),
+    (
+        "The least breaking load over the greatest span tension accepted.",
+        "Най-малкото приемливо отношение на разрушаващата сила към най-голямото опъване в клона.",
+    ),
+    (
+        "When on, the pins' bearing pressure is checked against the permissible value; when off, it is only shown.",
+        "Включено: натискът в шарнирите се проверява спрямо допустимия; изключено: само се показва.",
+    ),
+    (
+        "The pressure the pins may bear on their projected area (pin diameter × bush length).",
+        "Натискът, който шарнирите могат да понесат върху проекционната си площ (диаметър на болта × дължина на втулката).",
+    ),
 ];
 
 #[cfg(test)]
