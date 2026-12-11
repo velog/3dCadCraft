@@ -478,7 +478,7 @@ pub fn cylindrical_mesh(
     // Quad a0-a1 / b0-b1 strip between two rows (a, b), wound so that
     // a(i) → a(i+1) → b(i+1) → b(i) is counter-clockwise seen from outside
     // when `flip` is false.
-    let mut strip = |tri: &mut Vec<[u32; 3]>, a: u32, b: u32, flip: bool| {
+    let strip = |tri: &mut Vec<[u32; 3]>, a: u32, b: u32, flip: bool| {
         for i in 0..nn {
             let (a0, a1, b0, b1) = (a + i, a + nx(i), b + i, b + nx(i));
             if flip {
@@ -754,7 +754,7 @@ mod tests {
         p.regenerate().unwrap();
         // A groove off the cylinder is refused.
         let mut bad = cam.clone();
-        bad.start = 10.0;
+        bad.start = 3.0;
         assert!(cylindrical_mesh(&bad, 0.0, 360).is_err());
     }
 }

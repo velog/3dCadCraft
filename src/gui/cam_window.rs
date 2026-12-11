@@ -175,7 +175,7 @@ const CYL_DESIGN: &[Row] = &{
             PLANE,
         ),
         Head("Cylinder"),
-        Num("Cylinder Radius", 40.0, " mm"),
+        Num("Cylinder Radius", 45.0, " mm"),
         Num("Cylinder Length", 80.0, " mm"),
         Num("Bore", 20.0, " mm"),
         Head("Groove"),
@@ -421,7 +421,7 @@ pub(super) fn cam_of(which: Which, v: &dyn Values) -> Result<AnyCam, String> {
         }
         Which::Cylindrical => {
             let c = CylindricalCam {
-                radius: n("Cylinder Radius", 40.0),
+                radius: n("Cylinder Radius", 45.0),
                 depth: n("Groove Depth", 8.0),
                 roller: n("Roller Radius", 6.0),
                 start: n("Groove Start", 30.0),

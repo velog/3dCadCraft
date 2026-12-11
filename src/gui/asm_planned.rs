@@ -81,13 +81,6 @@ const ALIGN: &[PickKind] = &[
 const END_FACE: &[PickKind] = &[PickKind::PlanarFace];
 /// A face trimming members (planar or curved).
 const TOOL_FACE: &[PickKind] = &[PickKind::Face, PickKind::PlanarFace];
-const GEOMETRY: &[PickKind] = &[
-    PickKind::Face,
-    PickKind::PlanarFace,
-    PickKind::Edge,
-    PickKind::StraightEdge,
-];
-
 const BOM: &[&str] = &["Normal", "Phantom", "Reference", "Purchased", "Inseparable"];
 const PLACEMENT: &[&str] = &["Linear", "Concentric", "On Point", "By Hole", "Circular"];
 const MODEL: &[&str] = &["Component", "Feature", "No Model"];

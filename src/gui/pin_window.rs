@@ -99,7 +99,7 @@ const CLEVIS_CALC: &[super::part_planned::Row] = &{
 
 const SECURE_CALC: &[super::part_planned::Row] = &{
     let a = ALLOWED;
-    [Num("Torque (N·m)", 50.0, " N·m"), a[0], a[1], a[2]]
+    [Num("Torque (N·m)", 40.0, " N·m"), a[0], a[1], a[2]]
 };
 
 const RADIAL_CALC: &[super::part_planned::Row] = &{

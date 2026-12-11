@@ -166,7 +166,9 @@ pub(super) fn picture(d: &mut PartDialog, ui: &mut egui::Ui) {
                     let w = d.num(0, "Face Width").unwrap_or(40.0) / 2.0;
                     painter.line_segment([m.to(-w, p[1]), m.to(w, p[1])], Stroke::new(1.8, amber));
                 }
-                Follower::Knife => painter.circle_filled(m.to(p[0], p[1]), 3.0, amber),
+                Follower::Knife => {
+                    painter.circle_filled(m.to(p[0], p[1]), 3.0, amber);
+                }
             }
             painter.line_segment(
                 [m.to(p[0], p[1] + f.radius()), m.to(p[0], top)],
