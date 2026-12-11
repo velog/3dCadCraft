@@ -702,6 +702,17 @@ fn thicken_once(b: &Body, thickness: f64, symmetric: bool) -> Result<Body> {
     // One side: SMLib's thicken, or the hollow of a closed sheet.
     let one_side = |s: &Brep, t: f64| if closed { s.thicken_closed(t, false) } else { s.thicken(t, false) };
     let (r, h) = run("thicken", b, Some(thickness.abs()), |s| {
+        // 3DCadCraft: a closed sheet's symmetric thicken is built from its two halves first.
+        // `thicken_closed(t, true)` shells a copy of the surface moved half way, and on a
+        // revolved spline egg that copy comes back too small past a wall of 1 mm with no error
+        // (T 3: 11078 mm³, where the halves and Steiner's formula give 12309).
+        if closed && symmetric {
+            if let (Ok(out), Ok(inn)) = (one_side(s, 0.5 * thickness), one_side(s, -0.5 * thickness)) {
+                if let Ok(Some(joined)) = out.boolean(&inn, solidcraft_smlib::BooleanOp::Union) {
+                    return Ok(joined);
+                }
+            }
+        }
         let made = if closed { s.thicken_closed(thickness, symmetric) } else { s.thicken(thickness, symmetric) };
         match made {
             // 3DCadCraft: a symmetric thicken moves the surface half way first; that fitted copy

@@ -336,8 +336,13 @@ fn lines_body(ui: &mut egui::Ui, generator: &str, l: &Lines) {
         let tok = super::theme::tokens();
         let units = super::calc_records::units(ui.ctx());
         for r in &l.rows {
+            // Shown in the interface's language; records keep the English.
             let value = crate::design::record::convert_text(&r.value, units);
-            let text = RichText::new(format!("{}: {value}", r.label));
+            let text = RichText::new(format!(
+                "{}: {}",
+                super::i18n::tr(&r.label),
+                super::i18n::tr_value(&value)
+            ));
             let text = match r.status {
                 Status::Ok => text.color(tok.ok),
                 Status::Fail => text.color(tok.error),
@@ -348,13 +353,13 @@ fn lines_body(ui: &mut egui::Ui, generator: &str, l: &Lines) {
             result_row(ui, generator, &r.label, text, f);
         }
         for w in &l.warnings {
-            ui.colored_label(tok.warning, w);
+            ui.colored_label(tok.warning, super::i18n::tr_value(w));
         }
         if let Some(e) = &l.error {
-            ui.colored_label(tok.error, e);
+            ui.colored_label(tok.error, super::i18n::tr_value(e));
         }
         if !l.note.is_empty() {
-            ui.label(RichText::new(l.note).weak());
+            ui.label(RichText::new(super::i18n::tr(l.note)).weak());
         }
     }
 }
@@ -1120,7 +1125,65 @@ impl super::CadCraftApp {
             }
         }
         d.active = None;
+        let occs: Vec<u32> = d.element_edit.iter().map(|e| e.0).collect();
+        self.seat_picks(&mut d, &occs);
+        if kind == AsmPlanned::SpurGear {
+            super::gear_window::picks_seen(&mut d);
+        } else {
+            super::spring_window::picks_seen(&d);
+        }
         self.part_planned = Some(d);
+    }
+
+    /// Edit: the selectors show what the element was seated on, read back from
+    /// its relationships (its Z axis with the picked axis, its XY plane with
+    /// the start plane). A hidden coordinate system of an element placed
+    /// without picks shows nothing; a key's shaft is held by its frame, not by
+    /// a pick, so only its start plane shows.
+    pub(super) fn seat_picks(&self, d: &mut PartDialog, occs: &[u32]) {
+        use crate::assembly::relation::OriginItem;
+        let Some(a) = self.assembly() else {
+            return;
+        };
+        let tools = a.features.as_ref().map(|f| f.occurrence);
+        for &occ in occs {
+            let (axis, start): (Option<&'static str>, &'static str) = match d.kind {
+                Planned::Asm(AsmPlanned::SpurGear) => {
+                    let k = self.element_of(occ).map_or(0, |(_, e)| e.index.min(1));
+                    let (c, s) = super::gear_window::GEAR_KEYS[k];
+                    (Some(c), s)
+                }
+                Planned::Asm(AsmPlanned::Bearing) => (Some("cyl"), "start"),
+                Planned::Asm(AsmPlanned::Key) => (None, "start"),
+                // Pulleys keep their shafts and plane through `belt_old_drive`.
+                Planned::Asm(
+                    AsmPlanned::VBelts | AsmPlanned::SyncBelts | AsmPlanned::RollerChains,
+                ) => return,
+                _ => (Some("axis"), "start"),
+            };
+            for (item, key) in [
+                (OriginItem::ZAxis, axis),
+                (OriginItem::XyPlane, Some(start)),
+            ] {
+                let Some(key) = key else { continue };
+                let me = elements::origin(occ, item);
+                let other = a.constraints.iter().find_map(|c| {
+                    if c.a == me {
+                        Some(c.b.clone())
+                    } else if c.b == me {
+                        Some(c.a.clone())
+                    } else {
+                        None
+                    }
+                });
+                if let Some(g) =
+                    other.filter(|g| g.occurrence() != occ && Some(g.occurrence()) != tools)
+                {
+                    let label = self.geom_label(&g);
+                    d.set_ref(key, label, g);
+                }
+            }
+        }
     }
 
     /// Key OK: the DIN 6885 key for the shaft (the picked cylinder, else the

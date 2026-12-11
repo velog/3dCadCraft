@@ -18,7 +18,7 @@
 //! | Parallel          | `sin ∠(d₁, d₂) = (d₁ × d₂) / (‖d₁‖‖d₂‖)`        |
 //! | Perpendicular     | `cos ∠(d₁, d₂) = (d₁ · d₂) / (‖d₁‖‖d₂‖)`        |
 //! | Tangent (line, ○) | `dist(centre, line) − r`                        |
-//! | Tangent (○, ○)    | `‖c₁ − c₂‖ − (r₁ + r₂)` or `− |r₁ − r₂|`        |
+//! | Tangent (○, ○)    | `‖c₁ − c₂‖ − (r₁ + r₂)` or `− abs(r₁ − r₂)`     |
 //!
 //! Solving the sketch means driving the residual vector `F(x)` to zero, which
 //! the solver does with Levenberg–Marquardt (a damped Gauss–Newton method).

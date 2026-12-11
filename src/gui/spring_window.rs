@@ -926,7 +926,7 @@ const BELL_NO_SOURCE: &str = "No free source gives a coned disc's load and stres
 
 fn bell_lines(d: &PartDialog) -> Lines {
     let mut l = Lines {
-        note: "Geometry only: the disc's load–deflection relation is in no free source, so no force or stress is calculated",
+        note: "Geometry only; the disc's load–deflection relation is in no free source, so no force or stress is calculated",
         ..Lines::default()
     };
     let set = disc_set_of(d);
@@ -990,7 +990,7 @@ fn bell_lines(d: &PartDialog) -> Lines {
     .status = if ok { Status::Ok } else { Status::Fail };
     if s > h0 {
         l.warnings.push(
-            "The washer deflection is more than the cone height: the disc would be past flat"
+            "The washer deflection is more than the cone height; the disc would be past flat"
                 .into(),
         );
     }
@@ -1344,6 +1344,25 @@ fn preview() -> &'static Mutex<Preview> {
     P.get_or_init(Default::default)
 }
 
+/// What the springs' proposals follow: the panel's kind and picks.
+fn picks_key(d: &PartDialog) -> String {
+    format!(
+        "{:?}|{:?}|{:?}|{:?}",
+        d.kind,
+        d.ref_of("axis"),
+        d.ref_of("start"),
+        d.ref_of("end")
+    )
+}
+
+/// Edit: the picks read back from the spring's relationships count as seen,
+/// so they propose nothing over the stored values.
+pub(super) fn picks_seen(d: &PartDialog) {
+    if let Ok(mut slot) = preview().lock() {
+        slot.picks = picks_key(d);
+    }
+}
+
 impl super::CadCraftApp {
     /// Where a spring stands: on its picked axis from its start plane, else
     /// at the assembly's origin with Z up.
@@ -1432,13 +1451,7 @@ impl super::CadCraftApp {
         let Some(d) = self.part_planned.as_ref() else {
             return;
         };
-        let key = format!(
-            "{:?}|{:?}|{:?}|{:?}",
-            d.kind,
-            d.ref_of("axis"),
-            d.ref_of("start"),
-            d.ref_of("end")
-        );
+        let key = picks_key(d);
         {
             let Ok(mut slot) = preview().lock() else {
                 return;
@@ -1510,7 +1523,15 @@ impl super::CadCraftApp {
                         num(r)
                     ));
                 }
-                Which::Extension => {}
+                Which::Extension => {
+                    // Its coils clear the rod or guide it hangs on by 5 %.
+                    set_inner(d, r * 1.05);
+                    said.push(format!(
+                        "inner diameter {} over the Ø{} rod",
+                        num(round2(r * 1.05)),
+                        num(r)
+                    ));
+                }
             }
         }
         if let Some(l) = length {
