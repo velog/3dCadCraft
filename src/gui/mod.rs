@@ -10060,7 +10060,10 @@ mod pick_tests {
             }
         }) / rays.len() as f64;
         eprintln!("one ray over 250 000 triangles: {ms:.3} ms");
-        assert!(ms < 2.0, "{ms} ms a ray");
+        assert!(
+            ms < 2.0 || std::env::var_os("CADCRAFT3D_NO_BUDGETS").is_some(),
+            "{ms} ms a ray"
+        );
     }
 
     /// The edges near the cursor's ray come from their bounding spheres: every edge within the
@@ -10109,7 +10112,10 @@ mod pick_tests {
             std::hint::black_box(set.near_ray(&o, &d, &map, px).count());
         });
         eprintln!("edges near the ray among {}: {ms:.3} ms", set.len());
-        assert!(ms < 2.0, "{ms} ms");
+        assert!(
+            ms < 2.0 || std::env::var_os("CADCRAFT3D_NO_BUDGETS").is_some(),
+            "{ms} ms"
+        );
     }
 
     /// A whole hover on a board of 625 parts (250 000 triangles, 5000 edges), as

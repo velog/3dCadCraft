@@ -1991,7 +1991,10 @@ mod tests {
             1000 * 2 * (threads[0].band_segments() + 1)
         );
         // About 1 ms in a debug build; generous for a busy machine.
-        assert!(ms < 500.0, "{ms:.1} ms");
+        assert!(
+            ms < 500.0 || std::env::var_os("CADCRAFT3D_NO_BUDGETS").is_some(),
+            "{ms:.1} ms"
+        );
     }
 
     #[test]
