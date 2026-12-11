@@ -58,7 +58,7 @@ impl CadCraftApp {
                 && !self
                     .part_planned
                     .as_ref()
-                    .is_some_and(super::gear_key::in_window)
+                    .is_some_and(|d| super::gear_key::in_window(d) || super::shaft::is_shaft(d))
         });
         if command != self.mini_bar.command {
             self.mini_bar = MiniBarState {
