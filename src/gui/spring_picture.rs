@@ -188,15 +188,19 @@ fn coiled(
             hi[k] = hi[k].max(v + wire / 2.0);
         }
     }
-    let margin = 34.0;
+    // Room on the sides, above for the header (d, n) and the hooks' lengths
+    // under it, below for the length: a short, wide spring's hook dimensions
+    // ran into the header.
+    let (margin, top_room, bottom_room) = (34.0, 50.0f32, 48.0f32);
     let sx = (f64::from(side.width()) - 2.0 * margin) / (hi[0] - lo[0]).max(1e-6);
-    let sy = (f64::from(side.height()) - 2.0 * margin - 14.0) / (hi[1] - lo[1]).max(1e-6);
+    let sy = f64::from(side.height() - top_room - bottom_room) / (hi[1] - lo[1]).max(1e-6);
     let s = sx.min(sy).max(1e-6);
     let mid = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+    let cy = side.top() + top_room + (side.height() - top_room - bottom_room) / 2.0;
     let to = |z: f64, x: f64| -> Pos2 {
         Pos2::new(
             side.center().x + ((z - mid[0]) * s) as f32,
-            side.center().y - 7.0 - ((x - mid[1]) * s) as f32,
+            cy - ((x - mid[1]) * s) as f32,
         )
     };
     let line: Vec<Pos2> = pts.iter().map(|q| to(q[2], q[0])).collect();
