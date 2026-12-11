@@ -317,6 +317,7 @@ pub(super) fn lines_of(d: &PartDialog) -> Option<Lines> {
             .or_else(|| super::cam_window::lines_of(d))
             .or_else(|| super::pin_window::lines_of(d))
             .or_else(|| super::beam_window::lines_of(d))
+            .or_else(|| super::calc_window::lines_of(d))
     }
 }
 

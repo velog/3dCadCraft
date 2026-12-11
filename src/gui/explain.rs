@@ -221,6 +221,15 @@ pub(super) fn generator_of(d: &super::part_planned::PartDialog) -> Option<&'stat
         Planned::Asm(A::SyncBelts) => Some(crate::design::explain_belts::SYNC_BELTS),
         Planned::Asm(A::RollerChains) => Some(crate::design::explain_belts::CHAINS),
         Planned::Asm(A::BeamColumn) => Some(crate::design::explain_beam::BEAM),
+        Planned::Asm(A::ButtWeld) => Some(crate::design::explain_calcs::BUTT),
+        Planned::Asm(A::FilletWeldPlane) => Some(crate::design::explain_calcs::FILLET_PLANE),
+        Planned::Asm(A::FilletWeldSpatial) => Some(crate::design::explain_calcs::FILLET_SPATIAL),
+        Planned::Asm(A::PlugWeld) => Some(crate::design::explain_calcs::PLUG),
+        Planned::Asm(A::SpotWeld) => Some(crate::design::explain_calcs::SPOT),
+        Planned::Asm(A::PressFit) => Some(crate::design::explain_calcs::PRESS),
+        Planned::Asm(A::ConeJoint) => Some(crate::design::explain_calcs::CONE),
+        Planned::Asm(A::PowerScrew) => Some(crate::design::explain_calcs::SCREW),
+        Planned::Asm(A::LimitsFits) => Some(crate::design::explain_calcs::FITS),
         _ => None,
     }
 }
@@ -263,6 +272,21 @@ mod tests {
             (A::SyncBelts, crate::design::explain_belts::SYNC_BELTS),
             (A::RollerChains, crate::design::explain_belts::CHAINS),
             (A::BeamColumn, crate::design::explain_beam::BEAM),
+            (A::ButtWeld, crate::design::explain_calcs::BUTT),
+            (
+                A::FilletWeldPlane,
+                crate::design::explain_calcs::FILLET_PLANE,
+            ),
+            (
+                A::FilletWeldSpatial,
+                crate::design::explain_calcs::FILLET_SPATIAL,
+            ),
+            (A::PlugWeld, crate::design::explain_calcs::PLUG),
+            (A::SpotWeld, crate::design::explain_calcs::SPOT),
+            (A::PressFit, crate::design::explain_calcs::PRESS),
+            (A::ConeJoint, crate::design::explain_calcs::CONE),
+            (A::PowerScrew, crate::design::explain_calcs::SCREW),
+            (A::LimitsFits, crate::design::explain_calcs::FITS),
         ] {
             for page in kind.pages() {
                 for r in page.1 {

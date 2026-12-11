@@ -2876,6 +2876,7 @@ impl CadCraftApp {
         self.cam_follow(&ctx);
         self.pin_follow();
         self.beam_follow();
+        self.calc_follow();
         self.pin_preview_follow(&ctx);
         self.belt_follow(&ctx);
         self.spring_follow(&ctx);

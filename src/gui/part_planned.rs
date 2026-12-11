@@ -1872,6 +1872,15 @@ impl Planned {
                     | super::asm_planned::AsmPlanned::VBelts
                     | super::asm_planned::AsmPlanned::SyncBelts
                     | super::asm_planned::AsmPlanned::RollerChains
+                    | super::asm_planned::AsmPlanned::ButtWeld
+                    | super::asm_planned::AsmPlanned::FilletWeldPlane
+                    | super::asm_planned::AsmPlanned::FilletWeldSpatial
+                    | super::asm_planned::AsmPlanned::PlugWeld
+                    | super::asm_planned::AsmPlanned::SpotWeld
+                    | super::asm_planned::AsmPlanned::PressFit
+                    | super::asm_planned::AsmPlanned::ConeJoint
+                    | super::asm_planned::AsmPlanned::PowerScrew
+                    | super::asm_planned::AsmPlanned::LimitsFits
                     | super::asm_planned::AsmPlanned::Simplify
             ) | Planned::Part(
                 PartPlanned::Emboss
@@ -3623,13 +3632,15 @@ impl PartDialog {
                 if super::bolted::row_hidden(self, at.0, label)
                     || super::gear_window::row_hidden(self, at.0, label)
                     || super::cam_window::row_hidden(self, at.0, label)
-                    || super::beam_window::row_hidden(self, at.0, label) => {}
+                    || super::beam_window::row_hidden(self, at.0, label)
+                    || super::calc_window::row_hidden(self, at.0, label) => {}
             Check(label, on) => {
                 let off = self
                     .kind
                     .option_off(label, None)
                     .or_else(|| super::bolted::row_off(self, at.0, label))
-                    .or_else(|| super::gear_key::row_later(self, label));
+                    .or_else(|| super::gear_key::row_later(self, label))
+                    .or_else(|| super::calc_window::row_off(self, label));
                 let g = super::explain::generator_of(self);
                 let v = self.bools.entry(at).or_insert(on);
                 let mut changed = None;
@@ -3692,7 +3703,8 @@ impl PartDialog {
                     .kind
                     .option_off(label, None)
                     .or_else(|| super::bolted::row_off(self, at.0, label))
-                    .or_else(|| super::gear_key::row_later(self, label));
+                    .or_else(|| super::gear_key::row_later(self, label))
+                    .or_else(|| super::calc_window::row_off(self, label));
                 // Frame panels: the section table's lists (gui/frame.rs); Bolted
                 // Connection: the thread and library lists (gui/bolted.rs).
                 let list: Vec<String> = super::frame::frame_combo(self, at.0, label)
@@ -3755,7 +3767,8 @@ impl PartDialog {
                         if super::plastic::row_off(self, k, at.0, label))
                     || super::gear_key::guide_computes(self, at.0, label);
                 let why = super::bolted::row_off(self, at.0, label)
-                    .or_else(|| super::gear_key::row_later(self, label));
+                    .or_else(|| super::gear_key::row_later(self, label))
+                    .or_else(|| super::calc_window::row_off(self, label));
                 let calculator = super::explain::generator_of(self).is_some();
                 let v = self.nums.entry(at).or_insert(def);
                 let on = !off && why.is_none();
@@ -3763,12 +3776,12 @@ impl PartDialog {
                     // A disabled field is no input of the value next to the cursor.
                     // A calculator's quantity (N, MPa, kg/m³) is shown with
                     // its unit and converts what is typed in another one;
-                    // lengths and angles keep the suffix.
+                    // lengths and angles keep the suffix (" °C" is no angle).
                     let unit_label = unit.trim();
                     let quantity = calculator
                         && !unit_label.is_empty()
                         && unit_label != "mm"
-                        && !unit_label.contains('°');
+                        && unit_label != "°";
                     let field = if quantity {
                         ExprValue::new(v).unit(unit_label)
                     } else {
@@ -4302,6 +4315,7 @@ impl CadCraftApp {
                                 super::beam_picture::picture(&mut d, ui);
                                 super::belt_picture::picture(&mut d, ui);
                                 super::spring_picture::picture(&mut d, ui);
+                                super::calc_picture::picture(&mut d, ui);
                                 super::gear_key::results_pane(&mut d, ui);
                             });
                     });
@@ -4585,6 +4599,21 @@ impl CadCraftApp {
                 | super::asm_planned::AsmPlanned::RollerChains,
             ) => {
                 if self.design_ok(&d) {
+                    self.part_planned = None;
+                }
+            }
+            Planned::Asm(
+                super::asm_planned::AsmPlanned::ButtWeld
+                | super::asm_planned::AsmPlanned::FilletWeldPlane
+                | super::asm_planned::AsmPlanned::FilletWeldSpatial
+                | super::asm_planned::AsmPlanned::PlugWeld
+                | super::asm_planned::AsmPlanned::SpotWeld
+                | super::asm_planned::AsmPlanned::PressFit
+                | super::asm_planned::AsmPlanned::ConeJoint
+                | super::asm_planned::AsmPlanned::PowerScrew
+                | super::asm_planned::AsmPlanned::LimitsFits,
+            ) => {
+                if self.calc_ok(&d) {
                     self.part_planned = None;
                 }
             }
