@@ -90,6 +90,13 @@ fn kind_of(d: &PartDialog) -> Option<&'static str> {
     }
 }
 
+/// The bolted connection owning record `rec` (`bolt:<id>`).
+fn bolt_of(rec: &CalcRecord) -> Option<u32> {
+    rec.owners
+        .iter()
+        .find_map(|o| o.item.as_deref()?.strip_prefix("bolt:")?.parse().ok())
+}
+
 fn planned_of(command: &str) -> Option<AsmPlanned> {
     Some(match command {
         explain::GEARS => AsmPlanned::SpurGear,
@@ -185,6 +192,11 @@ pub(super) fn revision_from_inputs(
     }
     if kind == record::FRAME_ANALYSIS {
         return Err("Simulate the simulation again, then Publish › Report adds a revision".into());
+    }
+    if kind == record::BOLTED {
+        let c: crate::design::bolt::BoltCase = serde_json::from_value(inputs.clone())
+            .map_err(|e| format!("the stored connection: {e}"))?;
+        return Ok(super::bolted_calc::revision(&c));
     }
     let Some(p) = planned_of(kind) else {
         return Err(format!(
@@ -320,6 +332,12 @@ impl CadCraftApp {
         }
         if doc != self.part_id {
             return stored();
+        }
+        // A bolted connection's calculation reads the connection's inputs.
+        if rec.kind == record::BOLTED {
+            let id = bolt_of(rec)?;
+            let b = self.assembly()?.bolts.iter().find(|b| b.id == id)?;
+            return serde_json::to_value(b.calc.as_ref()?).ok();
         }
         for o in &rec.owners {
             if let Some(occ) = o.occurrence {
@@ -640,6 +658,22 @@ impl CadCraftApp {
         let Some(rec) = self.calcs(doc).and_then(|c| c.get(id)).cloned() else {
             return;
         };
+        if rec.kind == record::BOLTED {
+            match bolt_of(&rec).filter(|b| {
+                doc == self.part_id
+                    && self
+                        .assembly()
+                        .is_some_and(|a| a.bolts.iter().any(|x| x.id == *b))
+            }) {
+                Some(b) => self.bolt_edit(b),
+                None => {
+                    self.file_status = Some(Err(
+                        "Edit in Generator: the bolted connection is gone".into()
+                    ))
+                }
+            }
+            return;
+        }
         if doc == self.part_id
             && let Some(occ) = rec.owners.iter().find_map(|o| o.occurrence)
             && self.assembly().and_then(|a| a.find(occ)).is_some()

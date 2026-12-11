@@ -3503,6 +3503,9 @@ impl PartDialog {
             Button("Insert Cylinder") if super::shaft::is_shaft(self) => {
                 super::shaft::sections_ui(self, ui);
             }
+            Button("Calculate") if super::bolted::is_bolted(self) => {
+                super::bolted_calc::calc_ui(self, ui);
+            }
             // In the generator's window the results have their own pane.
             Button("Calculate") if super::gear_key::in_window(self) => {}
             Button("Calculate") if super::gear_key::is_spur(self) => {

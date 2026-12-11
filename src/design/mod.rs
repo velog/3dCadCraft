@@ -11,12 +11,14 @@
 pub mod bearing;
 pub mod belt;
 pub mod belt_model;
+pub mod bolt;
 pub mod cam;
 pub mod cam_model;
 pub mod chain;
 pub mod disc_spring;
 pub mod explain;
 pub mod explain_belts;
+pub mod explain_bolts;
 pub mod explain_cams;
 pub mod explain_springs;
 pub mod extension_spring;

@@ -42,6 +42,7 @@ mod belt_picture;
 mod belt_window;
 mod blend;
 mod bolted;
+mod bolted_calc;
 mod bolted_ok;
 mod bom;
 mod bom_thumbs;

@@ -108,6 +108,10 @@ const FILES: &[(&str, &str)] = &[
         SPRING,
         include_str!("../../tests/data/calc_reference/spring.json"),
     ),
+    (
+        super::record::BOLTED,
+        include_str!("../../tests/data/calc_reference/bolted.json"),
+    ),
 ];
 
 /// The reference file of `calculator` (None: it has none).
@@ -495,6 +499,44 @@ pub fn evaluate(calculator: &str, c: &Case) -> Out {
             );
             put("mean_radius", r);
             put("active", n);
+        }
+        (super::record::BOLTED, "nut_factor") => put(
+            "k",
+            super::bolt::nut_factor(
+                i("d")?,
+                i("p")?,
+                i("mu")?,
+                i("mu_c")?,
+                i("bearing")?,
+                i("hole")?,
+            ),
+        ),
+        (super::record::BOLTED, "preload") => {
+            let t = super::bolt::thread(i("d")?, i("p")?, o("unified", 0.0) > 0.5);
+            let nominal = i("fraction")? * i("fty")? * t.at;
+            let (min, max) = super::bolt::preload_bounds(nominal, i("scatter")?);
+            put("at", t.at);
+            put("nominal", nominal);
+            put("min", min);
+            put("max", max);
+        }
+        (super::record::BOLTED, "joint_stiffness") => put(
+            "kj",
+            super::bolt::joint_stiffness(
+                i("d")?,
+                i("e")?,
+                i("grip")?,
+                i("bearing")?,
+                i("hole")?,
+                0.0,
+            ),
+        ),
+        (super::record::BOLTED, "pullout") => {
+            let t = super::bolt::thread(i("d")?, i("p")?, false);
+            put(
+                "load",
+                super::bolt::pullout(t.d2, 0.577 * i("fty")?, i("engagement")?),
+            );
         }
         (SPRING, "safe_stress") => put("stress", super::spring::safe_stress(i("wire")?)),
         _ => {

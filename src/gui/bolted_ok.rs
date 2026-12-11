@@ -119,6 +119,11 @@ fn member_name(c: &Catalog, f: usize, m: usize) -> String {
         .unwrap_or_default()
 }
 
+/// The owner item of connection `id`'s calculation record.
+pub(super) fn bolt_owner(id: u32) -> String {
+    format!("bolt:{id}")
+}
+
 impl CadCraftApp {
     /// OK of Bolted Connection: `true` when the connection was made.
     pub(super) fn bolted_ok(&mut self, d: &PartDialog) -> bool {
@@ -136,6 +141,7 @@ impl CadCraftApp {
                 // What it is made from now: a later change of its holes or
                 // plates is told from this.
                 self.bolts_remember();
+                self.bolt_save_calc(d.bolt.editing);
                 self.file_status = Some(Ok(msg));
                 self.scene_dirty = true;
                 true
@@ -145,6 +151,30 @@ impl CadCraftApp {
                 false
             }
         }
+    }
+
+    /// The calculation of the connection OK just made (`editing`: the one it
+    /// replaced) as a record of the Calculations folder, owned by
+    /// `bolt:<id>`: a new revision when it has one.
+    fn bolt_save_calc(&mut self, editing: Option<u32>) {
+        let doc = self.part_id;
+        let Some(b) = self.assembly().and_then(|a| match editing {
+            Some(id) => a.bolts.iter().find(|b| b.id == id).cloned(),
+            None => a.bolts.last().cloned(),
+        }) else {
+            return;
+        };
+        let Some(case) = &b.calc else {
+            return;
+        };
+        let mut rec = crate::design::record::CalcRecord::new(
+            crate::design::record::BOLTED,
+            &b.name,
+            super::bolted_calc::revision(case),
+        );
+        rec.owners
+            .push(crate::design::record::Owner::item(bolt_owner(b.id)));
+        self.calc_save(doc, rec);
     }
 
     /// Makes the connection of panel `d` (Edit: the old one goes first and
@@ -643,6 +673,7 @@ impl CadCraftApp {
                 .collect(),
             holes: Vec::new(),
             drilled: Vec::new(),
+            calc: super::bolted_calc::case_of(d).ok().map(Box::new),
         };
         Ok(Plan {
             kind,
@@ -963,6 +994,9 @@ impl CadCraftApp {
         }
         d.bolt.head = head;
         d.bolt.nut = nut;
+        if let Some(c) = &b.calc {
+            super::bolted_calc::load(d, c);
+        }
         d.bolt.editing = Some(id);
         d.active = None;
         self.file_status = Some(Ok(format!(
