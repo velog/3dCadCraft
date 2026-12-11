@@ -196,6 +196,9 @@ pub(super) fn row_later(d: &PartDialog, label: &str) -> Option<&'static str> {
         }
         _ => &[],
     };
+    if let Some(why) = super::spring_window::row_off(d, label) {
+        return Some(why);
+    }
     if let Some(why) = super::gear_window::rack_off(d, label) {
         return Some(why);
     }
@@ -655,7 +658,8 @@ fn bearing_lines(d: &PartDialog) -> Lines {
 
 /// A spring panel's Calculate row: rate, deflection, stress and lengths.
 pub(super) fn spring_ui(d: &mut PartDialog, ui: &mut egui::Ui) {
-    draw_lines(ui, crate::design::explain::SPRING, &spring_lines(d));
+    let g = super::explain::generator_of(d).unwrap_or(crate::design::explain::SPRING);
+    draw_lines(ui, g, &spring_lines(d));
 }
 
 /// The spring's results.
@@ -665,9 +669,8 @@ fn spring_lines(d: &PartDialog) -> Lines {
                curvature correction); allowed stress by eq. 12 unless typed",
         ..Lines::default()
     };
-    if d.kind != Planned::Asm(AsmPlanned::CompressionSpring) {
-        l.note = "The calculation covers compression springs yet";
-        return l;
+    if let Some(other) = super::spring_window::lines(d) {
+        return other;
     }
     let n1 = |lb: &str, def: f64| d.num(1, lb).unwrap_or(def);
     let s = spring_of(d);
@@ -1149,19 +1152,23 @@ impl super::CadCraftApp {
             ..Default::default()
         };
         element.extra.insert("dia".into(), dia);
-        let shaft_occ = d
+        // The key's X along the shaft part's X (inside a subassembly too): a
+        // generated shaft's keyway lies on its +X side.
+        if let Some(r) = d
             .refs
             .get("shaft")
             .and_then(|v| v.first())
-            .map(|r| r.occurrence())
-            .filter(|&o| o != ASSEMBLY);
-        // The key's X along the shaft part's X: a generated shaft's keyway
-        // lies on its +X side.
-        if let Some(o) = shaft_occ.and_then(|o| self.assembly()?.find(o)) {
-            let n = place * Vector3::z();
-            let sx = o.transform * Vector3::x();
-            if let Some(x) = (sx - n * n.dot(&sx)).try_normalize(1e-9) {
-                place = frame_zx(place * Point3::origin(), n, x);
+            .filter(|r| r.occurrence() != ASSEMBLY)
+            && let Some(a) = self.assembly()
+            && let Some(o) = a.find(r.occurrence())
+        {
+            let x_ref = crate::assembly::GeomRef::Origin {
+                occurrence: r.occurrence(),
+                sub: r.sub().to_vec(),
+                item: crate::assembly::relation::OriginItem::XAxis,
+            };
+            if let Ok(g) = self.asm_local_in(a, &x_ref) {
+                place = elements::align_x(&place, g.moved(&o.transform).direction());
             }
         }
         // The hub's groove, built with the key.
@@ -1238,14 +1245,14 @@ impl super::CadCraftApp {
         }
         // Held in the shaft's frame, its start on the start plane.
         let mut notes = Vec::new();
-        if let Some(shaft) = shaft_occ {
+        if let Some(shaft) = shaft_ref.clone().filter(|r| r.occurrence() != ASSEMBLY) {
             let start = match start_ref {
                 Some(s) => s,
                 None => elements::ucs_seat(&mut trial, asm_id, &place)?.1,
             };
             let mut a = asm_copy(&trial, asm_id)?;
             for &o in &occs {
-                if elements::hold_key(&trial, &mut a, o, shaft, start.clone())?.is_none() {
+                if elements::hold_key(&trial, &mut a, o, &shaft, start.clone())?.is_none() {
                     notes.push("the shaft's axis is not its own Z: the key is placed without relationships");
                     break;
                 }
@@ -1511,12 +1518,7 @@ fn key_ends(d: &PartDialog) -> Ends {
 /// The generator whose OK rebuilds what it made (Edit) for an element's
 /// command; belts and chains have no Edit yet.
 pub(super) fn editable(command: &str) -> Option<AsmPlanned> {
-    super::calc_records::planned_of(command).filter(|k| {
-        !matches!(
-            k,
-            AsmPlanned::VBelts | AsmPlanned::SyncBelts | AsmPlanned::RollerChains
-        )
-    })
+    super::calc_records::planned_of(command)
 }
 
 pub(super) const GEAR_ID: &str = "design.spur_gear";
@@ -1567,18 +1569,6 @@ fn part_doc_of(
         return Err("the component is a library part".into());
     }
     Ok(o.component.base().document)
-}
-
-/// A frame at `p` whose Z is `z` and X is `x` (square to each other).
-fn frame_zx(p: Point3, z: Vector3, x: Vector3) -> Transform3 {
-    let z = z.normalize();
-    let x = (x - z * z.dot(&x)).normalize();
-    let y = z.cross(&x);
-    let r = nalgebra::Rotation3::from_basis_unchecked(&[x, y, z]);
-    Transform3::from_parts(
-        p.coords.into(),
-        nalgebra::UnitQuaternion::from_rotation_matrix(&r),
-    )
 }
 
 /// Whether none of the selectors `keys` (axis, start plane) holds a pick.
@@ -1911,7 +1901,7 @@ pub(super) fn spring_model_of(d: &PartDialog) -> crate::design::spring_model::Sp
     model_of(d)
 }
 
-fn model_of(d: &PartDialog) -> crate::design::spring_model::SpringModel {
+pub(super) fn model_of(d: &PartDialog) -> crate::design::spring_model::SpringModel {
     use crate::design::spring_model::{End, EndType, SpringModel};
     let n0 = |l: &str, def: f64| d.num(0, l).unwrap_or(def);
     let wire = n0("Wire Diameter", 2.0);

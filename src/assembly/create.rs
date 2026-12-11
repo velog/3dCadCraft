@@ -74,11 +74,9 @@ pub fn create_in_place(
     let Some(DocumentData::Assembly(a)) = project.document(asm).map(|d| &d.data) else {
         return Err("no assembly is open".into());
     };
+    // The first component is grounded: a picked plane (an origin plane of
+    // the assembly) only places its XY plane there, with no relationship.
     let first = a.occurrences.is_empty();
-    if first && o.on.is_some() {
-        // Inventor: the first component cannot be constrained.
-        return Err("the first component is placed at the origin: pick no plane".into());
-    }
     let data = match o.template {
         Template::Part => DocumentData::Part(PartDocument::default()),
         Template::SheetMetal => DocumentData::Part(PartDocument {
@@ -105,7 +103,7 @@ pub fn create_in_place(
         return Err("no assembly is open".into());
     };
     let occurrence = a.place(DocRef::local(id), &name, place, first);
-    let constraint = o.on.as_ref().map(|(g, _, _)| {
+    let constraint = o.on.as_ref().filter(|_| !first).map(|(g, _, _)| {
         let xy = GeomRef::Origin {
             occurrence,
             sub: Vec::new(),
@@ -283,6 +281,28 @@ mod tests {
             p.document(c.document).map(|d| &d.data),
             Some(DocumentData::Assembly(_))
         ));
+        // A plane picked for the first component places it there, grounded,
+        // with no relationship.
+        let mut q = Project::new("T");
+        let qa = q.add_document("Asm", DocumentData::Assembly(AssemblyDocument::default()));
+        let on = CreateOptions {
+            on: Some((
+                GeomRef::Origin {
+                    occurrence: 0,
+                    sub: Vec::new(),
+                    item: OriginItem::XzPlane,
+                },
+                Point3::origin(),
+                -Vector3::y(),
+            )),
+            ..o.clone()
+        };
+        let c = create_in_place(&mut q, qa, &on).unwrap();
+        assert!(c.constraint.is_none());
+        let occ = asm(&q, qa).find(c.occurrence).unwrap();
+        assert!(occ.grounded);
+        let z = occ.transform.transform_vector(&Vector3::z());
+        assert!((z + Vector3::y()).norm() < 1e-12, "{z:?}");
         // A sheet metal part carries the sheet rule.
         o.template = Template::SheetMetal;
         let c = create_in_place(&mut p, aid, &o).unwrap();

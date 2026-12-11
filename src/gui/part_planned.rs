@@ -1859,6 +1859,9 @@ impl Planned {
                     | super::asm_planned::AsmPlanned::Key
                     | super::asm_planned::AsmPlanned::Bearing
                     | super::asm_planned::AsmPlanned::CompressionSpring
+                    | super::asm_planned::AsmPlanned::ExtensionSpring
+                    | super::asm_planned::AsmPlanned::TorsionSpring
+                    | super::asm_planned::AsmPlanned::BellevilleSpring
                     | super::asm_planned::AsmPlanned::DiscCam
                     | super::asm_planned::AsmPlanned::LinearCam
                     | super::asm_planned::AsmPlanned::CylindricalCam
@@ -2367,7 +2370,7 @@ pub(super) type PickedItem = (SelItem, Option<[f64; 3]>);
 /// Selectors that take one input: a new pick replaces the old one.
 // (Trim's Remove takes several areas, as Inventor's does.)
 const SINGLE_KEYS: &[&str] = &[
-    "tool", "vector", "to", "new", "land", "locate", "from", "snap", "parallel",
+    "tool", "vector", "to", "new", "land", "locate", "from", "snap", "parallel", "plane",
 ];
 
 /// Selectors where one item picked in another place is a new pick (Trim's areas, a sketch's
@@ -4143,16 +4146,21 @@ impl CadCraftApp {
                 .clone()
                 .filter(|_| gears)
                 .or_else(|| super::belt_window::first_warning(&d));
-            let preview = Self::gear_preview_state(&d).filter(|_| gears).or_else(|| {
-                super::belt_window::which_of(&d)
-                    .and_then(|_| Self::belt_preview_state())
-                    .or_else(|| {
-                        super::cam_window::which_of(&d).and_then(|_| Self::cam_preview_state())
-                    })
-                    .or_else(|| {
-                        super::pin_window::which_of(&d).and_then(|_| Self::pin_preview_state())
-                    })
-            });
+            let preview = Self::gear_preview_state(&d)
+                .filter(|_| gears)
+                .or_else(|| {
+                    super::belt_window::which_of(&d)
+                        .and_then(|_| Self::belt_preview_state())
+                        .or_else(|| {
+                            super::cam_window::which_of(&d).and_then(|_| Self::cam_preview_state())
+                        })
+                        .or_else(|| {
+                            super::pin_window::which_of(&d).and_then(|_| Self::pin_preview_state())
+                        })
+                })
+                .or_else(|| {
+                    super::spring_window::which_of(&d).and_then(|_| Self::spring_preview_state())
+                });
             self.layout
                 .place("design_generator", ctx.content_rect(), true, w)
                 .show(&ctx, |ui| {
@@ -4210,6 +4218,7 @@ impl CadCraftApp {
                                     super::cam_picture::picture(&mut d, ui);
                                     super::pin_picture::picture(&mut d, ui);
                                     super::belt_picture::picture(&mut d, ui);
+                                    super::spring_picture::picture(&mut d, ui);
                                     let r = d.ui(ui);
                                     res.0 |= r.0;
                                     res.1 |= r.1;
@@ -4261,6 +4270,7 @@ impl CadCraftApp {
                                 super::cam_picture::picture(&mut d, ui);
                                 super::pin_picture::picture(&mut d, ui);
                                 super::belt_picture::picture(&mut d, ui);
+                                super::spring_picture::picture(&mut d, ui);
                                 super::gear_key::results_pane(&mut d, ui);
                             });
                     });
@@ -4517,7 +4527,12 @@ impl CadCraftApp {
                     self.part_planned = None;
                 }
             }
-            Planned::Asm(super::asm_planned::AsmPlanned::CompressionSpring) => {
+            Planned::Asm(
+                super::asm_planned::AsmPlanned::CompressionSpring
+                | super::asm_planned::AsmPlanned::ExtensionSpring
+                | super::asm_planned::AsmPlanned::TorsionSpring
+                | super::asm_planned::AsmPlanned::BellevilleSpring,
+            ) => {
                 if self.design_ok(&d) {
                     self.part_planned = None;
                 }

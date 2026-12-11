@@ -98,6 +98,9 @@ pub(super) fn planned_of(command: &str) -> Option<AsmPlanned> {
         explain::SPRING => AsmPlanned::CompressionSpring,
         explain::BEVEL => AsmPlanned::BevelGear,
         explain::WORM => AsmPlanned::WormGear,
+        crate::design::explain_springs::EXTENSION => AsmPlanned::ExtensionSpring,
+        crate::design::explain_springs::TORSION => AsmPlanned::TorsionSpring,
+        crate::design::explain_springs::BELLEVILLE => AsmPlanned::BellevilleSpring,
         crate::design::explain_cams::DISC => AsmPlanned::DiscCam,
         crate::design::explain_cams::LINEAR => AsmPlanned::LinearCam,
         crate::design::explain_cams::CYLINDRICAL => AsmPlanned::CylindricalCam,
@@ -225,6 +228,9 @@ fn kind_icon(kind: &str) -> Icon {
         explain::SPRING => Icon::CompSpring,
         explain::BEVEL => Icon::BevelGear,
         explain::WORM => Icon::WormGear,
+        crate::design::explain_springs::EXTENSION => Icon::ExtSpring,
+        crate::design::explain_springs::TORSION => Icon::TorsionSpring,
+        crate::design::explain_springs::BELLEVILLE => Icon::Belleville,
         record::BOLTED => Icon::Bolt,
         record::FRAME_ANALYSIS => Icon::BeamColumn,
         _ => Icon::CalcReport,
@@ -1315,6 +1321,11 @@ impl CadCraftApp {
             super::part_planned::Planned::Asm(AsmPlanned::BevelGear | AsmPlanned::WormGear) => {
                 self.more_ok(d)
             }
+            super::part_planned::Planned::Asm(
+                AsmPlanned::ExtensionSpring
+                | AsmPlanned::TorsionSpring
+                | AsmPlanned::BellevilleSpring,
+            ) => self.spring_kind_ok(d),
             super::part_planned::Planned::Asm(
                 AsmPlanned::DiscCam | AsmPlanned::LinearCam | AsmPlanned::CylindricalCam,
             ) => self.cam_ok(d),
