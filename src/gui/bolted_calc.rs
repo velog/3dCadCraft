@@ -100,7 +100,7 @@ pub(super) fn case_of(d: &PartDialog) -> Result<BoltCase, String> {
         .plates
         .first()
         .filter(|p| !p.is_empty())
-        .ok_or("pick the start plane: the plates along the bolt give the joint")?;
+        .ok_or("pick the placement: the plates along the bolt give the joint")?;
     let blind = bolted::kind(d) == crate::assembly::bolted::BoltKind::Blind;
     let chosen = d.index(CALC, "Material");
     let library_choice = (chosen > 0)

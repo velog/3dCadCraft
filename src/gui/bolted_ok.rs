@@ -160,7 +160,8 @@ impl CadCraftApp {
         let doc = self.part_id;
         let Some(b) = self.assembly().and_then(|a| match editing {
             Some(id) => a.bolts.iter().find(|b| b.id == id).cloned(),
-            None => a.bolts.last().cloned(),
+            // Ids are never reused: the new connection has the largest.
+            None => a.bolts.iter().max_by_key(|b| b.id).cloned(),
         }) else {
             return;
         };
@@ -174,7 +175,18 @@ impl CadCraftApp {
         );
         rec.owners
             .push(crate::design::record::Owner::item(bolt_owner(b.id)));
-        self.calc_save(doc, rec);
+        // Records are numbered on their own (`unique_name`); a connection's
+        // keeps the connection's name, which the browser shows above it.
+        if let Some(id) = self.calc_save(doc, rec)
+            && let Some(doc) = self.project.document_mut(doc)
+        {
+            let c = &mut doc.calculations;
+            if c.records.iter().all(|r| r.id == id || r.name != b.name)
+                && let Some(r) = c.get_mut(id)
+            {
+                r.name = b.name.clone();
+            }
+        }
     }
 
     /// Makes the connection of panel `d` (Edit: the old one goes first and

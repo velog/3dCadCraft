@@ -1880,8 +1880,12 @@ const TABLE: &[(&str, &str)] = &[
         "няма натоварване: въведете силите, които съединението поема",
     ),
     (
-        "pick the start plane: the plates along the bolt give the joint",
-        "изберете началната равнина: плочите по болта определят съединението",
+        "set the loads and materials, the results below follow them",
+        "задайте натоварванията и материалите, резултатите отдолу ги следват",
+    ),
+    (
+        "pick the placement: the plates along the bolt give the joint",
+        "изберете разположението: плочите по болта определят съединението",
     ),
     (
         "choose a thread and a diameter",
