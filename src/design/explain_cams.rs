@@ -99,7 +99,8 @@ pub fn formulas_of(generator: &str) -> Vec<&'static Formula> {
 
 const SM: &str = "P. Schwamb, A. L. Merrill, Elements of Mechanism (1904), chapter on cams";
 const OWN: &str = "derived from first principles (kinematics of the contact; see design::cam)";
-const NEWTON: &str = "Newton's second law along the follower, friction left out (design::cam::dynamics)";
+const NEWTON: &str =
+    "Newton's second law along the follower, friction left out (design::cam::dynamics)";
 const HERTZ: &str = "B. J. Hamrock, W. J. Anderson, Rolling-Element Bearings, NASA RP-1105 (1983), rectangular conjunctions";
 
 #[allow(clippy::too_many_arguments)]
@@ -694,7 +695,17 @@ pub const RESULTS: &[Entry] = &[
         "Maximum Torque",
         "T",
         "N·m",
-        "The largest torque the cam's shaft gives (a linear cam: the force driving it, N).",
+        "The largest torque the cam's shaft gives.",
+        "—",
+        "—",
+        "—",
+    ),
+    e(
+        LINEAR,
+        "Maximum Driving Force",
+        "Fd",
+        "N",
+        "The largest force that pushes the cam along its slide.",
         "—",
         "—",
         "—",
@@ -729,7 +740,16 @@ pub const RESULTS: &[Entry] = &[
         "—",
         "—",
     ),
-    e(ANY_PIN, "Pin Length", "l", "mm", "The pin's length.", "—", "—", "—"),
+    e(
+        ANY_PIN,
+        "Pin Length",
+        "l",
+        "mm",
+        "The pin's length.",
+        "—",
+        "—",
+        "—",
+    ),
     e(
         CLEVIS,
         "Head",
@@ -936,6 +956,14 @@ pub const FORMULAS: &[Formula] = &[
         NEWTON,
         "—",
     ),
+    f(
+        LINEAR,
+        "Maximum Driving Force",
+        "Fd = F · s′",
+        "from the power balance F·ds/dt = Fd·v",
+        NEWTON,
+        "—",
+    ),
     f(ANY, "Maximum Power", "P = T · ω", "—", NEWTON, "—"),
     f(
         ANY,
@@ -949,9 +977,30 @@ pub const FORMULAS: &[Formula] = &[
 
 /// The pins' formulas.
 const PIN_FORMULAS: &[Formula] = &[
-    f(CLEVIS, "Shear Stress", "τ = 2F / (π d²)", "two shear planes", PIN, "—"),
-    f(CLEVIS, "Pressure in Rod", "p = F / (d b)", "b: rod width", PIN, "Even pressure."),
-    f(CLEVIS, "Pressure in Fork", "p = F / (2 d bf)", "bf: each fork half", PIN, "Even pressure."),
+    f(
+        CLEVIS,
+        "Shear Stress",
+        "τ = 2F / (π d²)",
+        "two shear planes",
+        PIN,
+        "—",
+    ),
+    f(
+        CLEVIS,
+        "Pressure in Rod",
+        "p = F / (d b)",
+        "b: rod width",
+        PIN,
+        "Even pressure.",
+    ),
+    f(
+        CLEVIS,
+        "Pressure in Fork",
+        "p = F / (2 d bf)",
+        "bf: each fork half",
+        PIN,
+        "Even pressure.",
+    ),
     f(
         CLEVIS,
         "Bending Stress",
@@ -960,13 +1009,62 @@ const PIN_FORMULAS: &[Formula] = &[
         PIN,
         "No gap between rod and fork.",
     ),
-    f(SECURE, "Shear Stress", "τ = 4T / (π d² D)", "two shear planes at the shaft's surface", PIN, "—"),
-    f(SECURE, "Pressure in Shaft", "p = 6T / (d D²)", "pressure rising linearly from the axis", PIN, "—"),
-    f(SECURE, "Pressure in Hub", "p = 4T / (d (Dh² − D²))", "even pressure over the walls", PIN, "—"),
-    f(RADIAL, "Force at the Shaft", "F = √((2T / D)² + Fa²)", "—", PIN, "—"),
-    f(RADIAL, "Shear Stress", "τ = 4F / (π d²)", "one shear plane", PIN, "—"),
-    f(RADIAL, "Pressure in Hub", "p = F / (d (Dh − D)/2)", "even over the wall", PIN, "—"),
-    f(RADIAL, "Pressure in Shaft", "p = F / (d t)", "t: depth in the shaft", PIN, "—"),
+    f(
+        SECURE,
+        "Shear Stress",
+        "τ = 4T / (π d² D)",
+        "two shear planes at the shaft's surface",
+        PIN,
+        "—",
+    ),
+    f(
+        SECURE,
+        "Pressure in Shaft",
+        "p = 6T / (d D²)",
+        "pressure rising linearly from the axis",
+        PIN,
+        "—",
+    ),
+    f(
+        SECURE,
+        "Pressure in Hub",
+        "p = 4T / (d (Dh² − D²))",
+        "even pressure over the walls",
+        PIN,
+        "—",
+    ),
+    f(
+        RADIAL,
+        "Force at the Shaft",
+        "F = √((2T / D)² + Fa²)",
+        "—",
+        PIN,
+        "—",
+    ),
+    f(
+        RADIAL,
+        "Shear Stress",
+        "τ = 4F / (π d²)",
+        "one shear plane",
+        PIN,
+        "—",
+    ),
+    f(
+        RADIAL,
+        "Pressure in Hub",
+        "p = F / (d (Dh − D)/2)",
+        "even over the wall",
+        PIN,
+        "—",
+    ),
+    f(
+        RADIAL,
+        "Pressure in Shaft",
+        "p = F / (d t)",
+        "t: depth in the shaft",
+        PIN,
+        "—",
+    ),
 ];
 
 const PIN: &str = "statics of the joint, derived (design::pin); the knuckle-joint pin as in Kimball and Barr, Elements of Machine Design (1909)";
@@ -983,9 +1081,15 @@ pub fn method(generator: &str) -> &'static str {
         CYLINDRICAL => {
             "The groove's middle follows the motion on the developed cylinder; the walls are the roller's offset at each radius. The groove drives both ways: no spring is needed."
         }
-        CLEVIS => "The pin carries the rod's load in double shear and bending; the holes take it as an even pressure. Our head and split-pin proportions.",
-        SECURE => "A cross pin carries the torque in two shear planes at the shaft's surface; pressure rising from the axis in the shaft, even in the hub.",
-        RADIAL => "One radial pin carries the torque as a force at the shaft's surface, in single shear; even pressures in hub and shaft.",
+        CLEVIS => {
+            "The pin carries the rod's load in double shear and bending; the holes take it as an even pressure. Our head and split-pin proportions."
+        }
+        SECURE => {
+            "A cross pin carries the torque in two shear planes at the shaft's surface; pressure rising from the axis in the shaft, even in the hub."
+        }
+        RADIAL => {
+            "One radial pin carries the torque as a force at the shaft's surface, in single shear; even pressures in hub and shaft."
+        }
         _ => "",
     }
 }
@@ -1014,7 +1118,11 @@ mod tests {
                 ANY_PIN => CLEVIS,
                 g => g,
             };
-            assert!(find(RESULTS, g, f.id).is_some(), "formula of no result: {}", f.id);
+            assert!(
+                find(RESULTS, g, f.id).is_some(),
+                "formula of no result: {}",
+                f.id
+            );
         }
         assert_eq!(normalise("Segment 3 Lift"), "Segment Lift");
         assert_eq!(normalise("Segment 12 Motion"), "Segment Motion");

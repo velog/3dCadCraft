@@ -2383,6 +2383,7 @@ impl CadCraftApp {
         self.shaft_preview_scene(g);
         self.gear_preview_scene(g);
         self.cam_preview_scene(g);
+        self.pin_preview_scene(g);
         self.belt_preview_scene(g);
     }
 
@@ -2871,6 +2872,7 @@ impl CadCraftApp {
         self.gear_follow(&ctx);
         self.cam_follow(&ctx);
         self.pin_follow();
+        self.pin_preview_follow(&ctx);
         self.belt_follow(&ctx);
         self.design_follow();
         self.bolt_preview(&painter, rect, pointer.filter(|_| on_view));

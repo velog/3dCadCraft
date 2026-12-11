@@ -4143,6 +4143,9 @@ impl CadCraftApp {
                         .or_else(|| {
                             super::cam_window::which_of(&d).and_then(|_| Self::cam_preview_state())
                         })
+                        .or_else(|| {
+                            super::pin_window::which_of(&d).and_then(|_| Self::pin_preview_state())
+                        })
                 });
             self.layout
                 .place("design_generator", ctx.content_rect(), true, w)
@@ -4216,6 +4219,7 @@ impl CadCraftApp {
                                     super::gear_picture::picture(&mut d, ui);
                                 }
                                 super::cam_picture::picture(&mut d, ui);
+                                super::pin_picture::picture(&mut d, ui);
                                 super::belt_picture::picture(&mut d, ui);
                                 super::gear_key::results_pane(&mut d, ui);
                             });

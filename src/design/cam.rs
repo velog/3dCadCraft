@@ -173,7 +173,7 @@ impl Motion {
             return Err("the motion has no segments".into());
         }
         for (i, s) in self.segments.iter().enumerate() {
-            if !(s.span > 0.0) || !s.span.is_finite() || !s.lift.is_finite() {
+            if !positive(s.span) || !s.span.is_finite() || !s.lift.is_finite() {
                 return Err(format!("segment {}: its span must be positive", i + 1));
             }
         }
@@ -373,7 +373,7 @@ impl DiscCam {
     /// Checks the inputs.
     pub fn validate(&self) -> Result<(), String> {
         self.motion.validate(true)?;
-        if !(self.base > 0.0) {
+        if !positive(self.base) {
             return Err("the base radius must be positive".into());
         }
         let (lo, _) = self.motion.range();
@@ -384,7 +384,7 @@ impl DiscCam {
             ));
         }
         if let Follower::Roller { r } = self.follower
-            && !(r > 0.0)
+            && !positive(r)
         {
             return Err("the roller's radius must be positive".into());
         }
@@ -513,10 +513,12 @@ impl LinearCam {
         self.motion.validate(false)?;
         let (lo, _) = self.motion.range();
         if self.base + lo <= 0.0 {
-            return Err("the working edge runs below the bar's bottom: raise the base height".into());
+            return Err(
+                "the working edge runs below the bar's bottom: raise the base height".into(),
+            );
         }
         if let Follower::Roller { r } = self.follower
-            && !(r > 0.0)
+            && !positive(r)
         {
             return Err("the roller's radius must be positive".into());
         }
@@ -771,7 +773,7 @@ fn effective_modulus(e: f64, nu: f64) -> f64 {
 pub fn hertz_line(force: f64, width: f64, rho1: f64, rho2: f64, modulus: f64, nu: f64) -> f64 {
     let inv = |r: f64| if r.is_finite() { 1.0 / r } else { 0.0 };
     let k = inv(rho1) + inv(rho2);
-    if !(k > 0.0) || !(width > 0.0) || force <= 0.0 {
+    if !positive(k) || !positive(width) || force <= 0.0 {
         return 0.0;
     }
     let r = 1.0 / k;
@@ -835,6 +837,11 @@ pub fn dynamics(points: &[CamPoint], omega: f64, load: &CamLoad, roller: f64) ->
 /// The rotary speed: rpm → rad/s.
 pub fn omega(rpm: f64) -> f64 {
     rpm * 2.0 * PI / 60.0
+}
+
+/// True for a number above zero (false for NaN).
+pub(crate) fn positive(x: f64) -> bool {
+    x > 0.0
 }
 
 #[cfg(test)]
@@ -1097,7 +1104,11 @@ mod tests {
         c.validate().unwrap();
         let ch = c.checks(720);
         let want = (1.875 * 20.0 / 120f64.to_radians() / 36.0).atan();
-        assert!((ch.max_pressure.0 - want).abs() < 1e-4, "{}", ch.max_pressure.0);
+        assert!(
+            (ch.max_pressure.0 - want).abs() < 1e-4,
+            "{}",
+            ch.max_pressure.0
+        );
         assert!(c.pressure_at_floor() > ch.max_pressure.0);
     }
 

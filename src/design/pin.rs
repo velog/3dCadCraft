@@ -114,7 +114,9 @@ impl PinJoint {
                     return Err("the hub must be larger than the shaft".into());
                 }
                 if self.d >= self.shaft * 0.5 {
-                    return Err("the pin is too thick for the shaft (at most half its diameter)".into());
+                    return Err(
+                        "the pin is too thick for the shaft (at most half its diameter)".into(),
+                    );
                 }
                 if self.kind == PinKind::Radial {
                     pos(self.depth, "the depth in the shaft")?;
@@ -346,9 +348,20 @@ mod tests {
         // The smallest pin for 80 / 40 / 150 MPa.
         let d = clevis().smallest([80.0, 40.0, 150.0]).unwrap();
         let j = PinJoint { d, ..clevis() };
-        assert!(j.checks().iter().all(|c| c.value <= [80.0, 40.0, 150.0][c.allowed]));
-        let j = PinJoint { d: d - 0.5, ..clevis() };
-        assert!(j.checks().iter().any(|c| c.value > [80.0, 40.0, 150.0][c.allowed]));
+        assert!(
+            j.checks()
+                .iter()
+                .all(|c| c.value <= [80.0, 40.0, 150.0][c.allowed])
+        );
+        let j = PinJoint {
+            d: d - 0.5,
+            ..clevis()
+        };
+        assert!(
+            j.checks()
+                .iter()
+                .any(|c| c.value > [80.0, 40.0, 150.0][c.allowed])
+        );
     }
 
     /// The secure pin's pressures integrate back to the torque.
@@ -410,7 +423,11 @@ mod tests {
         let vol = |p: &mut PartDocument| {
             p.regenerate().unwrap();
             assert!(p.feature_health.is_empty(), "{:?}", p.feature_health);
-            p.exact_bodies.0.first().and_then(|b| b.volume_at(1e-3)).unwrap_or(0.0)
+            p.exact_bodies
+                .0
+                .first()
+                .and_then(|b| b.volume_at(1e-3))
+                .unwrap_or(0.0)
         };
         let v = vol(&mut pin_part(&j).unwrap());
         assert!((v - PI * 16.0 * 20.0).abs() < 0.01 * v, "{v}");
@@ -420,6 +437,12 @@ mod tests {
         assert!((v - want).abs() < 0.01 * want, "{v} vs {want}");
         eprintln!("pins built in {} ms", t.elapsed().as_millis());
         // A pin shorter than the joint is refused.
-        assert!(pin_part(&PinJoint { length: 20.0, ..clevis() }).is_err());
+        assert!(
+            pin_part(&PinJoint {
+                length: 20.0,
+                ..clevis()
+            })
+            .is_err()
+        );
     }
 }

@@ -12,7 +12,7 @@
 
 use std::f64::consts::PI;
 
-use super::cam::{CamPoint, CylindricalCam, DiscCam, Follower, Law, LinearCam, Motion};
+use super::cam::{CamPoint, CylindricalCam, DiscCam, Follower, Law, LinearCam, Motion, positive};
 use crate::part::{
     ExtrudeFeature, OriginPlane, PartDocument, ProfileRef, SketchOptions, SketchPlacement,
 };
@@ -99,12 +99,18 @@ fn tangent(f: &dyn Fn(f64) -> CamPoint, x: f64, toward: f64) -> [f64; 2] {
 /// contact points; returns the first and last point ids. The contact on
 /// either side of a joint with a jump in velocity (uniform motion) is joined
 /// by a short line.
+/// Draws a dwell between two points (an arc or a line).
+type DwellFn<'a> = dyn FnMut(&mut Sketch, PointId, PointId, (f64, f64)) -> Result<(), String> + 'a;
+
+/// A triangle mesh: positions and triangles.
+pub type Mesh = (Vec<[f64; 3]>, Vec<[u32; 3]>);
+
 fn trace(
     sk: &mut Sketch,
     m: &Motion,
     f: &dyn Fn(f64) -> CamPoint,
     per: f64,
-    dwell: &mut dyn FnMut(&mut Sketch, PointId, PointId, (f64, f64)) -> Result<(), String>,
+    dwell: &mut DwellFn<'_>,
     first: Option<PointId>,
 ) -> Result<(PointId, PointId), String> {
     let pieces = spans(m);
@@ -157,7 +163,7 @@ fn closes(f: &dyn Fn(f64) -> CamPoint, m: &Motion) -> bool {
 /// `bore` (0: none), extruded along +Z by `width`.
 pub fn disc_cam_part(cam: &DiscCam, width: f64, bore: f64) -> Result<PartDocument, String> {
     cam.validate()?;
-    if !(width > 0.0) {
+    if !positive(width) {
         return Err("the cam's width must be positive".into());
     }
     let ch = cam.checks(720);
@@ -232,7 +238,7 @@ fn extrude_seeded(
 /// extruded along +Z by `width`.
 pub fn linear_cam_part(cam: &LinearCam, width: f64) -> Result<PartDocument, String> {
     cam.validate()?;
-    if !(width > 0.0) {
+    if !positive(width) {
         return Err("the cam's width must be positive".into());
     }
     if cam.checks(800).undercut {
@@ -309,7 +315,7 @@ pub fn follower_part(s: &FollowerShape) -> Result<PartDocument, String> {
     };
     let seeds = match s.follower {
         Follower::Roller { r } => {
-            if !(r > 0.0) {
+            if !positive(r) {
                 return Err("the roller's radius must be positive".into());
             }
             // The roller and a bar from its centre up: the bar's sides cut
@@ -398,11 +404,7 @@ pub fn pin_follower_part(r: f64, length: f64) -> Result<PartDocument, String> {
 /// +X) offset by the roller's radius (the roller's section on that
 /// cylinder, taken as a circle in the development); the walls are ruled
 /// between four such slices. Positions and triangles (outward).
-pub fn cylindrical_mesh(
-    cam: &CylindricalCam,
-    bore: f64,
-    steps: usize,
-) -> Result<(Vec<[f64; 3]>, Vec<[u32; 3]>), String> {
+pub fn cylindrical_mesh(cam: &CylindricalCam, bore: f64, steps: usize) -> Result<Mesh, String> {
     cam.validate()?;
     if cam.checks(720).undercut {
         return Err("the groove turns sharper than the roller: it cuts itself".into());
@@ -659,7 +661,11 @@ mod tests {
         ] {
             let cam = DiscCam {
                 base: 30.0,
-                offset: if matches!(f, Follower::Flat) { 0.0 } else { 4.0 },
+                offset: if matches!(f, Follower::Flat) {
+                    0.0
+                } else {
+                    4.0
+                },
                 follower: f,
                 motion: rise_return(law, 15.0),
             };
@@ -669,7 +675,10 @@ mod tests {
             let ms = t.elapsed().as_millis();
             let pts: Vec<[f64; 2]> = cam.points(4000).iter().map(|p| p.contact).collect();
             let want = (area(&pts) - PI * 64.0) * 12.0;
-            assert!((v - want).abs() / want < 2e-3, "{law:?} {f:?}: {v} vs {want}");
+            assert!(
+                (v - want).abs() / want < 2e-3,
+                "{law:?} {f:?}: {v} vs {want}"
+            );
             eprintln!("disc cam {law:?} {f:?}: {ms} ms");
         }
     }
@@ -745,7 +754,8 @@ mod tests {
             for i in 0..nt {
                 let th = 2.0 * PI * (i as f64 + 0.5) / nt as f64;
                 let k = cam.motion.at(th, true);
-                groove += 12.0 * (r * r + k.v * k.v).sqrt() * (2.0 * PI / nt as f64) * (8.0 / nr as f64);
+                groove +=
+                    12.0 * (r * r + k.v * k.v).sqrt() * (2.0 * PI / nt as f64) * (8.0 / nr as f64);
             }
         }
         let want = PI * (1600.0 - 100.0) * 80.0 - groove;

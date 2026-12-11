@@ -198,7 +198,10 @@ pub(super) fn allowed(v: &dyn Values) -> [f64; 3] {
 }
 
 /// The results, warnings and the error that stopped them.
-pub(super) fn results(kind: PinKind, v: &dyn Values) -> (Vec<ResultRow>, Vec<String>, Option<String>) {
+pub(super) fn results(
+    kind: PinKind,
+    v: &dyn Values,
+) -> (Vec<ResultRow>, Vec<String>, Option<String>) {
     let j = joint_of(kind, v);
     if let Err(e) = j.validate() {
         return (Vec::new(), Vec::new(), Some(e));
@@ -237,7 +240,10 @@ pub(super) fn results(kind: PinKind, v: &dyn Values) -> (Vec<ResultRow>, Vec<Str
         }
     }
     match j.smallest(lim) {
-        Some(d) => rows.push(ResultRow::new("Smallest Pin Diameter", format!("{d:.1} mm"))),
+        Some(d) => rows.push(ResultRow::new(
+            "Smallest Pin Diameter",
+            format!("{d:.1} mm"),
+        )),
         None => warn.push("no pin up to Ø100 holds the load".into()),
     }
     (rows, warn, None)
@@ -291,7 +297,9 @@ impl super::CadCraftApp {
             if d.ref_of("end").is_some()
                 && let Ok((end, _)) = self.axis_placement(d, "hole", "end", false)
             {
-                let len = (frame.inverse() * (end * crate::kernel::Point3::origin())).z.abs();
+                let len = (frame.inverse() * (end * crate::kernel::Point3::origin()))
+                    .z
+                    .abs();
                 if len > 1e-6 {
                     match kind {
                         PinKind::Clevis => set.push(("Pin Length", len)),
@@ -367,7 +375,11 @@ impl super::CadCraftApp {
                 app.asm.sub.clear();
                 app.scene_dirty = true;
                 let (_, warn, _) = results(kind, d);
-                let mut text = format!("{title}: Ø{:.1} × {:.1} mm placed", j_d(d, kind), j_len(d, kind));
+                let mut text = format!(
+                    "{title}: Ø{:.1} × {:.1} mm placed",
+                    j_d(d, kind),
+                    j_len(d, kind)
+                );
                 if let Some(w) = warn.first() {
                     text.push_str(&format!(" (Warning: {w})"));
                 }
@@ -408,7 +420,10 @@ mod tests {
         ] {
             let p = Panel::of(pages);
             let (rows, warn, err) = results(kind, &p);
-            assert!(err.is_none() && warn.is_empty(), "{kind:?}: {err:?} {warn:?}");
+            assert!(
+                err.is_none() && warn.is_empty(),
+                "{kind:?}: {err:?} {warn:?}"
+            );
             for r in &rows {
                 assert!(
                     crate::design::explain::result(generator(kind), &r.label).is_some(),

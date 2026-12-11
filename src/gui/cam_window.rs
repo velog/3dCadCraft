@@ -53,7 +53,7 @@ const LINEAR_SEGMENTS: [[Row; 3]; SEGMENTS] = [
     seg!("1", "Length", 0, 20.0, 0.0, " mm"),
     seg!("2", "Length", 3, 80.0, 15.0, " mm"),
     seg!("3", "Length", 0, 20.0, 0.0, " mm"),
-    seg!("4", "Length", 2, 60.0, -15.0, " mm"),
+    seg!("4", "Length", 3, 60.0, -15.0, " mm"),
     seg!("5", "Length", 0, 20.0, 0.0, " mm"),
     seg!("6", "Length", 0, 20.0, 0.0, " mm"),
 ];
@@ -243,7 +243,8 @@ const CYL_CALC: &[Row] = &[
 ];
 
 /// Disc Cam's pages.
-pub(super) const DISC_PAGES: &[Page] = &[Page("Design", DISC_DESIGN), Page("Calculation", TURN_CALC)];
+pub(super) const DISC_PAGES: &[Page] =
+    &[Page("Design", DISC_DESIGN), Page("Calculation", TURN_CALC)];
 /// Linear Cam's pages.
 pub(super) const LINEAR_PAGES: &[Page] = &[
     Page("Design", LINEAR_DESIGN),
@@ -487,7 +488,10 @@ fn deg(v: f64) -> String {
 
 /// The calculation as result rows, its warnings, and the error that stopped
 /// it.
-pub(super) fn results(which: Which, v: &dyn Values) -> (Vec<ResultRow>, Vec<String>, Option<String>) {
+pub(super) fn results(
+    which: Which,
+    v: &dyn Values,
+) -> (Vec<ResultRow>, Vec<String>, Option<String>) {
     let cam = match cam_of(which, v) {
         Ok(c) => c,
         Err(e) => return (Vec::new(), Vec::new(), Some(e)),
@@ -647,16 +651,23 @@ pub(super) fn results(which: Which, v: &dyn Values) -> (Vec<ResultRow>, Vec<Stri
             ));
         }
     }
-    let torque = match which {
-        Which::Linear => format!("{:.1} N", dy.torque_max.torque.abs()),
-        _ => format!("{:.2} N·m", dy.torque_max.torque.abs() / 1000.0),
-    };
-    rows.push(ResultRow::new("Maximum Torque", torque));
+    rows.push(match which {
+        Which::Linear => ResultRow::new(
+            "Maximum Driving Force",
+            format!("{:.1} N", dy.torque_max.torque.abs()),
+        ),
+        _ => ResultRow::new(
+            "Maximum Torque",
+            format!("{:.2} N·m", dy.torque_max.torque.abs() / 1000.0),
+        ),
+    });
     rows.push(ResultRow::new(
         "Maximum Power",
         format!("{:.1} W", dy.power_max),
     ));
-    let pa = v.num(1, "Allowable Contact Pressure (MPa)").unwrap_or(1000.0);
+    let pa = v
+        .num(1, "Allowable Contact Pressure (MPa)")
+        .unwrap_or(1000.0);
     rows.push(
         ResultRow::new(
             "Maximum Contact Pressure",
@@ -792,7 +803,9 @@ impl super::CadCraftApp {
                                 }
                                 _ => continue,
                             };
-                            if let (Some(x), Some(new)) = (trial.document_mut(doc), parts.get(index)) {
+                            if let (Some(x), Some(new)) =
+                                (trial.document_mut(doc), parts.get(index))
+                            {
                                 x.data = crate::document::DocumentData::Part(new.clone());
                             }
                         }

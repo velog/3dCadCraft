@@ -11,9 +11,9 @@
 //! moves nothing.
 
 use super::GeomRef;
-use super::relation::OriginItem;
 use super::elements::{hold, origin, seat, ucs_seat};
 use super::motion::{LinkKind, MotionLink};
+use super::relation::OriginItem;
 use crate::document::{AssemblyDocument, DocRef, DocumentData, DocumentId, Project};
 use crate::kernel::Transform3;
 use crate::part::PartDocument;
@@ -224,7 +224,10 @@ mod tests {
             a,
             Setup {
                 frame: Transform3::identity(),
-                follower_at: Transform3::new(Vector3::new(pitch[0], pitch[1], 0.0), Vector3::zeros()),
+                follower_at: Transform3::new(
+                    Vector3::new(pitch[0], pitch[1], 0.0),
+                    Vector3::zeros(),
+                ),
                 turns: true,
                 axis: None,
                 start: None,

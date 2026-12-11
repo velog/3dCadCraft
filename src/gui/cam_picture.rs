@@ -12,7 +12,9 @@
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use super::cam_window::{AnyCam, Which, build_parts, cam_of, follower_place, follower_shape, which_of};
+use super::cam_window::{
+    AnyCam, Which, build_parts, cam_of, follower_place, follower_shape, which_of,
+};
 use super::part_planned::PartDialog;
 use super::valuefield::ExprValue;
 use crate::design::cam::{Follower, Law};
@@ -56,26 +58,26 @@ fn dim_box() -> &'static Mutex<Option<DimBox>> {
 }
 
 /// The picture's height in the window.
-const HEIGHT: f32 = 250.0;
+pub(super) const HEIGHT: f32 = 250.0;
 
 /// A number without trailing zeros (at most 2 decimals).
-fn fmt(v: f64) -> String {
+pub(super) fn fmt(v: f64) -> String {
     let t = format!("{v:.2}");
     t.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
 /// A clickable dimension: the row it edits, its text, where, unit, value.
-type Dim = (String, String, Pos2, &'static str, f64);
+pub(super) type Dim = (String, String, Pos2, &'static str, f64);
 
 /// A mapping of a model box onto a part of the picture (y up).
-struct Map {
+pub(super) struct Map {
     rect: Rect,
-    s: f64,
+    pub(super) s: f64,
     mid: [f64; 2],
 }
 
 impl Map {
-    fn new(rect: Rect, lo: [f64; 2], hi: [f64; 2], margin: f32) -> Map {
+    pub(super) fn new(rect: Rect, lo: [f64; 2], hi: [f64; 2], margin: f32) -> Map {
         let sx = f64::from(rect.width() - 2.0 * margin) / (hi[0] - lo[0]).max(1e-6);
         let sy = f64::from(rect.height() - 2.0 * margin) / (hi[1] - lo[1]).max(1e-6);
         Map {
@@ -84,7 +86,7 @@ impl Map {
             mid: [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0],
         }
     }
-    fn to(&self, x: f64, y: f64) -> Pos2 {
+    pub(super) fn to(&self, x: f64, y: f64) -> Pos2 {
         Pos2::new(
             self.rect.center().x + ((x - self.mid[0]) * self.s) as f32,
             self.rect.center().y - ((y - self.mid[1]) * self.s) as f32,
@@ -103,7 +105,7 @@ fn bounds(pts: impl Iterator<Item = [f64; 2]>) -> ([f64; 2], [f64; 2]) {
     (lo, hi)
 }
 
-fn circle(painter: &egui::Painter, m: &Map, c: [f64; 2], r: f64, st: Stroke) {
+pub(super) fn circle(painter: &egui::Painter, m: &Map, c: [f64; 2], r: f64, st: Stroke) {
     painter.circle_stroke(m.to(c[0], c[1]), (r * m.s) as f32, st);
 }
 
@@ -121,11 +123,10 @@ pub(super) fn picture(d: &mut PartDialog, ui: &mut egui::Ui) {
     let cam = match cam_of(which, d) {
         Ok(c) => c,
         Err(e) => {
-            painter.text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                format!("The cam cannot be laid out: {e}"),
-                egui::FontId::proportional(13.0),
+            error_text(
+                &painter,
+                rect,
+                &format!("The cam cannot be laid out: {e}"),
                 tok.error,
             );
             edit_box(d, ui.ctx());
@@ -138,7 +139,10 @@ pub(super) fn picture(d: &mut PartDialog, ui: &mut egui::Ui) {
     let amber = Color32::from_rgb(230, 170, 60);
     let split = rect.left() + rect.width() * if which == Which::Disc { 0.42 } else { 0.5 };
     let left = Rect::from_min_max(rect.min, Pos2::new(split, rect.bottom() - 14.0));
-    let right = Rect::from_min_max(Pos2::new(split, rect.top()), Pos2::new(rect.right(), rect.bottom() - 14.0));
+    let right = Rect::from_min_max(
+        Pos2::new(split, rect.top()),
+        Pos2::new(rect.right(), rect.bottom() - 14.0),
+    );
     let mut dims: Vec<Dim> = Vec::new();
     let pts = cam.points(720);
     // ---- the cam to scale ----
@@ -147,11 +151,18 @@ pub(super) fn picture(d: &mut PartDialog, ui: &mut egui::Ui) {
             let f = c.follower;
             let reach = pts
                 .iter()
-                .map(|p| p.contact[0].hypot(p.contact[1]).max(p.pitch[0].hypot(p.pitch[1]) + f.radius()))
+                .map(|p| {
+                    p.contact[0]
+                        .hypot(p.contact[1])
+                        .max(p.pitch[0].hypot(p.pitch[1]) + f.radius())
+                })
                 .fold(0.0, f64::max);
             let top = pts[0].pitch[1] + f.radius() + 12.0;
             let m = Map::new(left, [-reach, -reach], [reach, top.max(reach)], 18.0);
-            let profile: Vec<Pos2> = pts.iter().map(|p| m.to(p.contact[0], p.contact[1])).collect();
+            let profile: Vec<Pos2> = pts
+                .iter()
+                .map(|p| m.to(p.contact[0], p.contact[1]))
+                .collect();
             painter.add(egui::Shape::closed_line(profile, Stroke::new(1.6, blue)));
             circle(&painter, &m, [0.0, 0.0], c.base, Stroke::new(0.8, faint));
             if *bore > 0.0 {
@@ -182,7 +193,13 @@ pub(super) fn picture(d: &mut PartDialog, ui: &mut egui::Ui) {
                 c.base,
             ));
             if *bore > 0.0 {
-                dims.push(("Bore".into(), format!("Ø{}", fmt(*bore)), m.to(0.0, 0.0) + Vec2::new(0.0, 10.0), " mm", *bore));
+                dims.push((
+                    "Bore".into(),
+                    format!("Ø{}", fmt(*bore)),
+                    m.to(0.0, 0.0) + Vec2::new(0.0, 10.0),
+                    " mm",
+                    *bore,
+                ));
             }
             if let Follower::Roller { r } = f {
                 dims.push((
@@ -197,10 +214,17 @@ pub(super) fn picture(d: &mut PartDialog, ui: &mut egui::Ui) {
         AnyCam::Linear(c, _) => {
             let f = c.follower;
             let len = c.motion.total();
-            let (lo, hi) = bounds(pts.iter().map(|p| p.contact).chain([[0.0, 0.0], [len, 0.0]]));
+            let (lo, hi) = bounds(
+                pts.iter()
+                    .map(|p| p.contact)
+                    .chain([[0.0, 0.0], [len, 0.0]]),
+            );
             let top = hi[1] + 2.0 * f.radius() + 10.0;
             let m = Map::new(left, [lo[0].min(0.0), 0.0], [hi[0].max(len), top], 16.0);
-            let mut edge: Vec<Pos2> = pts.iter().map(|p| m.to(p.contact[0], p.contact[1])).collect();
+            let mut edge: Vec<Pos2> = pts
+                .iter()
+                .map(|p| m.to(p.contact[0], p.contact[1]))
+                .collect();
             edge.push(m.to(len, 0.0));
             edge.insert(0, m.to(0.0, 0.0));
             painter.add(egui::Shape::closed_line(edge, Stroke::new(1.6, blue)));
@@ -209,11 +233,14 @@ pub(super) fn picture(d: &mut PartDialog, ui: &mut egui::Ui) {
             if let Follower::Roller { r } = f {
                 circle(&painter, &m, p, r, Stroke::new(1.4, amber));
             }
-            painter.line_segment([m.to(p[0], p[1] + f.radius()), m.to(p[0], top)], Stroke::new(1.4, amber));
+            painter.line_segment(
+                [m.to(p[0], p[1] + f.radius()), m.to(p[0], top)],
+                Stroke::new(1.4, amber),
+            );
             dims.push((
                 "Base Height".into(),
                 format!("hb = {}", fmt(c.base)),
-                m.to(0.0, c.base / 2.0) + Vec2::new(-4.0, 0.0),
+                m.to(0.0, c.base / 2.0) + Vec2::new(34.0, 0.0),
                 " mm",
                 c.base,
             ));
@@ -243,7 +270,13 @@ pub(super) fn picture(d: &mut PartDialog, ui: &mut egui::Ui) {
                 };
                 painter.add(egui::Shape::line(line, st));
             }
-            circle(&painter, &m, [0.0, c.start + c.motion.at(0.0, true).s], c.roller, Stroke::new(1.4, amber));
+            circle(
+                &painter,
+                &m,
+                [0.0, c.start + c.motion.at(0.0, true).s],
+                c.roller,
+                Stroke::new(1.4, amber),
+            );
             dims.push((
                 "Cylinder Length".into(),
                 format!("L = {}", fmt(c.length)),
@@ -274,8 +307,15 @@ pub(super) fn picture(d: &mut PartDialog, ui: &mut egui::Ui) {
     let diag = right.shrink2(Vec2::new(12.0, 0.0));
     let mapx = |x: f64| diag.left() + (x / total) as f32 * diag.width();
     let span_h = (s_hi - s_lo).max(1e-6);
-    let mapy = |s: f64| diag.bottom() - 30.0 - ((s - s_lo) / span_h) as f32 * (diag.height() - 62.0);
-    painter.line_segment([Pos2::new(diag.left(), mapy(s_lo)), Pos2::new(diag.right(), mapy(s_lo))], Stroke::new(0.8, faint));
+    let mapy =
+        |s: f64| diag.bottom() - 30.0 - ((s - s_lo) / span_h) as f32 * (diag.height() - 62.0);
+    painter.line_segment(
+        [
+            Pos2::new(diag.left(), mapy(s_lo)),
+            Pos2::new(diag.right(), mapy(s_lo)),
+        ],
+        Stroke::new(0.8, faint),
+    );
     let closed = which != Which::Linear;
     let curve: Vec<Pos2> = (0..=400)
         .map(|i| {
@@ -289,11 +329,25 @@ pub(super) fn picture(d: &mut PartDialog, ui: &mut egui::Ui) {
     let mut x = 0.0;
     for (k, seg) in motion.segments.iter().enumerate() {
         let (a, b) = (mapx(x), mapx(x + seg.span));
-        painter.line_segment([Pos2::new(b, diag.top() + 16.0), Pos2::new(b, diag.bottom() - 22.0)], Stroke::new(0.6, faint));
-        let shown = if linear { seg.span } else { seg.span.to_degrees() };
+        painter.line_segment(
+            [
+                Pos2::new(b, diag.top() + 16.0),
+                Pos2::new(b, diag.bottom() - 22.0),
+            ],
+            Stroke::new(0.6, faint),
+        );
+        let shown = if linear {
+            seg.span
+        } else {
+            seg.span.to_degrees()
+        };
         dims.push((
             format!("Segment {} {word}", k + 1),
-            if linear { fmt(shown) } else { format!("{}°", fmt(shown)) },
+            if linear {
+                fmt(shown)
+            } else {
+                format!("{}°", fmt(shown))
+            },
             Pos2::new((a + b) / 2.0, diag.bottom() - 12.0),
             if linear { " mm" } else { "°" },
             shown,
@@ -317,13 +371,43 @@ pub(super) fn picture(d: &mut PartDialog, ui: &mut egui::Ui) {
         );
         x += seg.span;
     }
-    // ---- dimensions: click one to edit it ----
+    dims_ui(d, ui, &painter, dims);
+}
+
+/// A message across the middle of `rect`, wrapped to its width.
+pub(super) fn error_text(painter: &egui::Painter, rect: Rect, text: &str, color: Color32) {
+    let galley = painter.layout(
+        text.to_owned(),
+        egui::FontId::proportional(13.0),
+        color,
+        rect.width() - 24.0,
+    );
+    let at = rect.center() - galley.size() / 2.0;
+    painter.galley(at, galley, color);
+}
+
+/// Draws `dims` as clickable texts (a click opens the in-place box that
+/// edits the panel row of the same label), the note under the picture and
+/// the box being edited.
+pub(super) fn dims_ui(
+    d: &mut PartDialog,
+    ui: &mut egui::Ui,
+    painter: &egui::Painter,
+    dims: Vec<Dim>,
+) {
+    let tok = super::theme::tokens();
+    let ink = ui.visuals().text_color();
     for (label, text, at, unit, value) in dims {
         let galley = painter.layout_no_wrap(text, egui::FontId::proportional(12.0), ink);
         let r = Rect::from_center_size(at, galley.size()).expand(2.0);
         let resp = ui.interact(r, ui.id().with(("cam_dim", &label)), Sense::click());
         if resp.hovered() {
-            painter.rect_stroke(r, 2.0, Stroke::new(1.0, tok.accent), egui::StrokeKind::Outside);
+            painter.rect_stroke(
+                r,
+                2.0,
+                Stroke::new(1.0, tok.accent),
+                egui::StrokeKind::Outside,
+            );
         }
         painter.galley(r.min + Vec2::splat(2.0), galley, ink);
         if resp.clicked()
