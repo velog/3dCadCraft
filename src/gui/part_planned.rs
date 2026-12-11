@@ -2365,7 +2365,7 @@ pub(super) type PickedItem = (SelItem, Option<[f64; 3]>);
 /// Selectors that take one input: a new pick replaces the old one.
 // (Trim's Remove takes several areas, as Inventor's does.)
 const SINGLE_KEYS: &[&str] = &[
-    "tool", "vector", "to", "new", "land", "locate", "from", "snap", "parallel",
+    "tool", "vector", "to", "new", "land", "locate", "from", "snap", "parallel", "plane",
 ];
 
 /// Selectors where one item picked in another place is a new pick (Trim's areas, a sketch's
