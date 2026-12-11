@@ -444,11 +444,6 @@ pub fn column(d: f64, l: f64, ends: Ends, sy: f64, e: f64) -> (f64, bool, f64) {
     }
 }
 
-/// `x > 0`, false for NaN (so `!positive(x)` refuses NaN too).
-fn positive(x: f64) -> bool {
-    x > 0.0
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -507,7 +502,7 @@ mod tests {
         let t = r.lead_angle.tan();
         assert!(close(r.efficiency, t * (1.0 - 0.1 * t) / (t + 0.1), 1e-12));
         assert!(r.self_locking);
-        assert!positive(r.lower);
+        assert!(r.lower > 0.0);
     }
 
     /// A steep multi-start thread runs back by itself: not self-locking,
