@@ -183,7 +183,7 @@ pub const INPUTS: &[Entry] = &[
     e(
         ANY_WELD,
         "Conversion Factor Tension",
-        "α⊥",
+        "αn",
         "",
         "The weld's strength in tension or compression as a fraction of the material's.",
         "1.0 for a full-penetration weld, 0.8 for a fillet.",
@@ -193,7 +193,7 @@ pub const INPUTS: &[Entry] = &[
     e(
         ANY_WELD,
         "Conversion Factor Shear",
-        "α∥",
+        "αt",
         "",
         "The weld's strength in shear as a fraction of the material's.",
         "0.65 to 0.8.",
@@ -1287,8 +1287,8 @@ pub const FORMULAS: &[Formula] = &[
     f(
         ANY_WELD,
         "Comparative Stress",
-        "σc = √((σ/α⊥)² + 3(τ/α∥)²)",
-        "α⊥, α∥ conversion factors",
+        "σc = √((σ/αn)² + 3(τ/αt)²)",
+        "αn, αt conversion factors",
         DE,
         "—",
     ),

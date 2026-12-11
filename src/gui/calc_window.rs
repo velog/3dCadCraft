@@ -791,7 +791,7 @@ fn stress_rows(s: &Stresses, st: &Strength, rows: &mut Vec<ResultRow>, warn: &mu
     if st.method == Method::Comparative {
         rows.push(
             ResultRow::new("Comparative Stress", mpa(s.compared))
-                .formula("σc = √((σ/α⊥)² + 3(τ/α∥)²)".to_owned()),
+                .formula("σc = √((σ/αn)² + 3(τ/αt)²)".to_owned()),
         );
     }
     rows.push(
@@ -1276,7 +1276,7 @@ fn fits_rows(
     let size = n(v, "Basic Size", 50.0);
     let (h, s) = fit_codes(v);
     let f = limits_fits::fit(size, h, s)?;
-    let um = |x: f64| format!("{:+.0} µm", x * 1000.0);
+    let um = |x: f64| format!("{} µm", signed_microns(x));
     let lim = |x: (f64, f64)| format!("{:.3} … {:.3} mm", x.1, x.0);
     rows.push(ResultRow::new(
         "Fit",
@@ -1461,6 +1461,16 @@ impl super::CadCraftApp {
                 d.set_num(0, label, (v * 1000.0).round() / 1000.0);
             }
         }
+    }
+}
+
+/// A deviation in mm as signed whole microns, `+0` rather than `-0`.
+pub(super) fn signed_microns(mm: f64) -> String {
+    let v = (mm * 1000.0).round();
+    if v.abs() < 0.5 {
+        "+0".into()
+    } else {
+        format!("{v:+.0}")
     }
 }
 

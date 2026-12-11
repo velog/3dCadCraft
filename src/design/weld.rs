@@ -21,8 +21,8 @@
 //!   `σeq = √(σ² + 3τ²)` (NASA RP-1123, the shaft method's combination of a
 //!   normal and a shear stress) with the allowed stress `σA = Sy / n`;
 //! * **Method of Comparative Stresses**: each part is first divided by its
-//!   conversion factor (`α⊥` for normal, `α∥` for shear; the weld's strength
-//!   as a share of the parent metal's), `σc = √((σ/α⊥)² + 3 (τ/α∥)²) ≤ σA`.
+//!   conversion factor (`αn` for normal, `αt` for shear; the weld's strength
+//!   as a share of the parent metal's), `σc = √((σ/αn)² + 3 (τ/αt)²) ≤ σA`.
 //!   The factors are the user's: the recommended values of the welding
 //!   codes are in sold standards.
 //!
@@ -64,9 +64,9 @@ pub struct Strength {
     pub ultimate: f64,
     /// Required safety n.
     pub safety: f64,
-    /// Conversion factor of the weld in tension / compression α⊥.
+    /// Conversion factor of the weld in tension / compression αn.
     pub alpha_normal: f64,
-    /// Conversion factor of the weld in shear α∥.
+    /// Conversion factor of the weld in shear αt.
     pub alpha_shear: f64,
     /// The check's method.
     pub method: Method,
