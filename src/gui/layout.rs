@@ -98,6 +98,7 @@ const OWN_FIRST_PLACE: &[&str] = &[
     "measure",
     "recognize",
     "drawing_text",
+    "design_generator",
 ];
 
 /// Where a floating window opens the first time: over the view, below the

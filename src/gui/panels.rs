@@ -962,8 +962,7 @@ impl CadCraftApp {
                         self.sketch_row(ui, i, cmds);
                     }
                 }
-                for k in 0..part.sketches3d.len() {
-                    let s = &part.sketches3d[k];
+                for (k, s) in part.sketches3d.iter().enumerate() {
                     if row_matches(&query, &s.name, &s.id) {
                         self.sketch3d_row(ui, k, cmds);
                     }
@@ -6748,6 +6747,7 @@ fn field_widget(ui: &mut egui::Ui, fx: &mut Fields, label: &str, f: &Feature, fi
             unit: spec.unit,
             name: spec.name.map(str::to_owned),
             expr: spec.expr.map(str::to_owned),
+            quantity: spec.quantity,
         },
     );
     if let Some(t) = super::valuefield::value_field(ui, &spec) {

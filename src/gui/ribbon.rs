@@ -889,6 +889,16 @@ fn tab_panels(tab: Tab, st: &State) -> Vec<PanelDef> {
                     c("design.clevis_pin"),
                     c("design.secure_pin"),
                     c("design.radial_pin"),
+                    split(
+                        "Welds",
+                        items(&[
+                            "design.butt_weld",
+                            "design.fillet_weld_plane",
+                            "design.fillet_weld_spatial",
+                            "design.plug_weld",
+                            "design.spot_weld",
+                        ]),
+                    ),
                 ],
             ),
             panel(
@@ -938,6 +948,15 @@ fn tab_panels(tab: Tab, st: &State) -> Vec<PanelDef> {
                             "design.involute_splines",
                             "design.parallel_splines",
                             "design.o_ring",
+                        ]),
+                    ),
+                    split(
+                        "Calculators",
+                        items(&[
+                            "design.press_fit",
+                            "design.cone_joint",
+                            "design.power_screw",
+                            "design.limits_fits",
                         ]),
                     ),
                 ],

@@ -61,12 +61,29 @@ pub(super) struct AliasTail {
     pub rest: String,
     /// When the last letter of the alias came (egui time, s).
     pub last: f64,
+    /// The command started by itself (the letters could only mean it): the
+    /// Enter or Space the user types to confirm the alias is still to come
+    /// and belongs to the alias, not to the panel that opened (it pressed the
+    /// generator windows' OK with their default values).
+    pub confirm: bool,
 }
 
 impl AliasTail {
     /// Expects `rest` after a start at time `now`.
     pub fn expect(rest: String, now: f64) -> Self {
-        Self { rest, last: now }
+        Self {
+            rest,
+            last: now,
+            confirm: true,
+        }
+    }
+
+    /// Whether an Enter / Space at `now` confirms the alias of a command that
+    /// started by itself (then it is taken, once, within [`ALIAS_CLEAR`]).
+    pub fn take_confirm(&mut self, now: f64) -> bool {
+        let fits = self.confirm && now - self.last <= ALIAS_CLEAR;
+        self.confirm = false;
+        fits
     }
 
     /// Whether letter `t` typed at `now` is the alias's next letter (then it is
@@ -91,6 +108,56 @@ impl AliasTail {
 const ALIAS_WAIT: f64 = 0.6;
 /// The buffer is cleared after this long without a key (s).
 const ALIAS_CLEAR: f64 = 2.0;
+
+/// The letters a key typed for an alias this frame: the text of a letter
+/// key, or — when its text is not Latin (a Bulgarian layout gives `ц` on the
+/// C key) — the key's own Latin letter. Aliases are keys, as in Inventor,
+/// whatever the keyboard layout: `ц` used to open the alias list on
+/// "Physical Properties" (transliterated `ts`) instead of starting Circle.
+/// Bulgarian names are found by the command search (Alt+S).
+pub(super) fn alias_letters(events: &[egui::Event]) -> Option<String> {
+    let text = events.iter().find_map(|e| match e {
+        egui::Event::Text(t) if !t.is_empty() && t.chars().all(char::is_alphabetic) => {
+            Some(t.clone())
+        }
+        _ => None,
+    })?;
+    if text.is_ascii() {
+        return Some(text);
+    }
+    Some(key_letter(events).map_or(text, String::from))
+}
+
+/// The Latin letter of a letter key pressed this frame (egui names the key
+/// by its place when the layout's character is no key of its own).
+fn key_letter(events: &[egui::Event]) -> Option<char> {
+    events.iter().find_map(|e| match e {
+        egui::Event::Key {
+            key, pressed: true, ..
+        } => {
+            let mut n = key.name().chars();
+            match (n.next(), n.next()) {
+                (Some(c), None) if c.is_ascii_alphabetic() => Some(c.to_ascii_lowercase()),
+                _ => None,
+            }
+        }
+        _ => None,
+    })
+}
+
+/// Replaces a non-Latin letter typed by a letter key with the key's Latin
+/// letter (the alias field while its text is Latin).
+fn latin_text_events(events: &mut [egui::Event]) {
+    let Some(k) = key_letter(events) else { return };
+    for e in events.iter_mut() {
+        if let egui::Event::Text(t) = e
+            && !t.is_ascii()
+            && t.chars().all(char::is_alphabetic)
+        {
+            *t = k.to_string();
+        }
+    }
+}
 
 impl CadCraftApp {
     /// The command environment for aliases.
@@ -127,6 +194,7 @@ impl CadCraftApp {
                 && let Some(c) = m.exact
             {
                 self.alias_buf = AliasBuffer::default();
+                self.alias_tail = AliasTail::expect(String::new(), now);
                 self.start_command(c);
                 return true;
             }
@@ -135,19 +203,10 @@ impl CadCraftApp {
             }
         }
         let typed = super::keys::letter_alias(ctx.input(|i| i.modifiers))
-            .then(|| {
-                ctx.input(|i| {
-                    i.events.iter().find_map(|e| match e {
-                        egui::Event::Text(t)
-                            if !t.is_empty() && t.chars().all(|c| c.is_ascii_alphabetic()) =>
-                        {
-                            Some(t.to_ascii_uppercase())
-                        }
-                        _ => None,
-                    })
-                })
-            })
-            .flatten();
+            .then(|| ctx.input(|i| alias_letters(&i.events)))
+            .flatten()
+            .filter(|t| t.chars().all(|c| c.is_ascii_alphabetic()))
+            .map(|t| t.to_ascii_uppercase());
         if let Some(t) = typed {
             let cand = format!("{}{t}", self.alias_buf.text);
             let m = commands::alias_match_in(&cand, env, &self.keymap);
@@ -193,6 +252,7 @@ impl CadCraftApp {
                 && m.longer == 0
             {
                 self.alias_buf = AliasBuffer::default();
+                self.alias_tail = AliasTail::expect(String::new(), now);
                 self.start_command(c);
             } else {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(ALIAS_WAIT + 0.05));
@@ -258,13 +318,9 @@ impl CadCraftApp {
         if !self.alias_input || self.alias.at.is_some() {
             return false;
         }
-        let first = ctx.input(|i| {
-            i.events.iter().find_map(|e| match e {
-                egui::Event::Text(t) if t.chars().all(|c| c.is_alphabetic()) => Some(t.clone()),
-                _ => None,
-            })
-        });
-        let Some(t) = first else { return false };
+        let Some(t) = ctx.input(|i| alias_letters(&i.events)) else {
+            return false;
+        };
         // The rest of an alias whose command already started (FE of FER): swallowed.
         let now = ctx.input(|i| i.time);
         if !self.alias_tail.rest.is_empty() && self.alias_tail.take(&t, now) {
@@ -311,6 +367,40 @@ impl CadCraftApp {
         true
     }
 
+    /// Takes this frame's Enter / Space when it confirms the alias of a command
+    /// that started by itself; any other key or click ends the wait.
+    pub(super) fn alias_confirm_keys(&mut self, ctx: &egui::Context) -> bool {
+        if !self.alias_tail.confirm {
+            return false;
+        }
+        let now = ctx.input(|i| i.time);
+        let (enter, other) = ctx.input(|i| {
+            let enter = i.modifiers.is_none()
+                && (i.key_pressed(Key::Enter) || i.key_pressed(Key::Space));
+            let other = i.pointer.any_pressed()
+                || i.events.iter().any(|e| {
+                    matches!(e, egui::Event::Key { key, pressed: true, .. }
+                        if !matches!(key, Key::Enter | Key::Space)
+                            && !(key.name().len() == 1 && key.name().chars().all(|c| c.is_ascii_alphabetic())))
+                });
+            (enter, other)
+        });
+        if other {
+            self.alias_tail.confirm = false;
+            return false;
+        }
+        if enter && self.alias_tail.take_confirm(now) {
+            ctx.input_mut(|i| {
+                i.consume_key(egui::Modifiers::NONE, Key::Enter);
+                i.consume_key(egui::Modifiers::NONE, Key::Space);
+                i.events
+                    .retain(|e| !matches!(e, egui::Event::Text(t) if t == " "));
+            });
+            return true;
+        }
+        false
+    }
+
     /// Starts command `c` like a click on its button (the ribbon tab of
     /// its first place comes forward).
     pub(super) fn start_command(&mut self, c: &'static Command) {
@@ -328,6 +418,11 @@ impl CadCraftApp {
     pub(super) fn alias_window(&mut self, ctx: &egui::Context) {
         let Some(at) = self.alias.at else { return };
         let id = egui::Id::new("alias_field");
+        // An alias goes on in the keys' Latin letters on a Cyrillic layout
+        // (see `alias_letters`); a field begun in another script keeps it.
+        if self.alias.text.is_ascii() {
+            ctx.input_mut(|i| latin_text_events(&mut i.events));
+        }
         let (up, down, enter, esc) = ctx.input_mut(|i| {
             let space = i.consume_key(egui::Modifiers::NONE, Key::Space);
             if space {
@@ -501,10 +596,13 @@ impl CadCraftApp {
             }
         }
         if let Some(c) = run {
+            let now = ctx.input(|i| i.time);
             if auto {
-                let now = ctx.input(|i| i.time);
                 self.alias_tail =
                     AliasTail::expect(commands::alias_rest(c, &self.alias.text, &self.keymap), now);
+            } else if !enter {
+                // Started after the pause: the Enter still to come confirms it.
+                self.alias_tail = AliasTail::expect(String::new(), now);
             }
             self.alias = AliasInput::default();
             self.start_command(c);
@@ -536,6 +634,19 @@ mod tests {
         assert!(!tail.take("r", 10.3));
     }
 
+    /// `ESP` + Enter: the command started by itself at the last letter; the
+    /// Enter confirms the alias once and never reaches the panel's OK, but a
+    /// second Enter or one after a pause is the panel's again.
+    #[test]
+    fn enter_after_an_alias_confirms_it_once() {
+        let mut tail = AliasTail::expect(String::new(), 5.0);
+        assert!(tail.take_confirm(5.4));
+        assert!(!tail.take_confirm(5.5));
+        let mut tail = AliasTail::expect("R".into(), 5.0);
+        assert!(!tail.take_confirm(5.0 + ALIAS_CLEAR + 0.1));
+        assert!(!AliasTail::default().take_confirm(0.0));
+    }
+
     #[test]
     fn another_letter_or_a_pause_ends_the_tail() {
         let mut tail = AliasTail::expect("MF".into(), 0.0);
@@ -547,5 +658,40 @@ mod tests {
         let km = super::super::keymap::Keymap::default();
         let c = commands::by_id("part.find_errors").expect("registered");
         assert_eq!(commands::alias_rest(c, "FER", &km), "");
+    }
+
+    use eframe::egui::{Event, Key, Modifiers};
+
+    fn key(k: Key) -> Event {
+        Event::Key {
+            key: k,
+            physical_key: Some(k),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }
+    }
+
+    /// The C key on a Bulgarian layout types `ц`: the alias is still C
+    /// (Center Point Circle in a sketch), as on a Latin layout.
+    #[test]
+    fn a_cyrillic_layout_types_the_keys_latin_letter() {
+        let bg = [key(Key::C), Event::Text("ц".into())];
+        assert_eq!(alias_letters(&bg).as_deref(), Some("c"));
+        let latin = [key(Key::C), Event::Text("c".into())];
+        assert_eq!(alias_letters(&latin).as_deref(), Some("c"));
+        // A letter without a key (an input method) keeps its text.
+        assert_eq!(
+            alias_letters(&[Event::Text("ц".into())]).as_deref(),
+            Some("ц")
+        );
+        // No letter, no alias.
+        assert_eq!(
+            alias_letters(&[key(Key::Num5), Event::Text("5".into())]),
+            None
+        );
+        let mut typed = vec![key(Key::R), Event::Text("р".into())];
+        latin_text_events(&mut typed);
+        assert!(matches!(&typed[1], Event::Text(t) if t == "r"));
     }
 }

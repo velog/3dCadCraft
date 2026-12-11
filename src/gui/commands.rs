@@ -2595,6 +2595,51 @@ pub static COMMANDS: &[Command] = &[
     ap("design.radial_pin", "Radial Pin", "Радиален щифт", Icon::RadialPin, Ap::RadialPin)
         .alias(&["RDP"])
         .at(&[X_FASTEN]),
+    ap("design.butt_weld", "Butt Weld", "Челен заваръчен шев", Icon::ButtWeld, Ap::ButtWeld)
+        .alias(&["BTW"])
+        .spec("6.2-calculators.md")
+        .tip("A calculator: checks the joint, places nothing; OK keeps the calculation")
+        .at(&[X_FASTEN]),
+    ap("design.fillet_weld_plane", "Fillet Weld (Plane)", "Ъглов шев (в равнината)", Icon::FilletWeld, Ap::FilletWeldPlane)
+        .alias(&["FWP"])
+        .spec("6.2-calculators.md")
+        .tip("A calculator: checks the joint, places nothing; OK keeps the calculation")
+        .at(&[X_FASTEN]),
+    ap("design.fillet_weld_spatial", "Fillet Weld (Spatial)", "Ъглов шев (пространствен)", Icon::FilletWeldSpatial, Ap::FilletWeldSpatial)
+        .alias(&["FWS"])
+        .spec("6.2-calculators.md")
+        .tip("A calculator: checks the joint, places nothing; OK keeps the calculation")
+        .at(&[X_FASTEN]),
+    ap("design.plug_weld", "Plug and Groove Weld", "Точков и прорезен шев", Icon::PlugWeld, Ap::PlugWeld)
+        .alias(&["PGW"])
+        .spec("6.2-calculators.md")
+        .tip("A calculator: checks the joint, places nothing; OK keeps the calculation")
+        .at(&[X_FASTEN]),
+    ap("design.spot_weld", "Spot Weld", "Точково заваряване", Icon::SpotWeld, Ap::SpotWeld)
+        .alias(&["SPW"])
+        .spec("6.2-calculators.md")
+        .tip("A calculator: checks the joint, places nothing; OK keeps the calculation")
+        .at(&[X_FASTEN]),
+    ap("design.press_fit", "Cylindrical Press Fit", "Цилиндрична пресова сглобка", Icon::PressFit, Ap::PressFit)
+        .alias(&["PFT"])
+        .spec("6.2-calculators.md")
+        .tip("A calculator: checks the joint, places nothing; OK keeps the calculation")
+        .at(&[X_POWER]),
+    ap("design.cone_joint", "Cone Joint", "Конична сглобка", Icon::ConeJoint, Ap::ConeJoint)
+        .alias(&["TCJ"])
+        .spec("6.2-calculators.md")
+        .tip("A calculator: checks the joint, places nothing; OK keeps the calculation")
+        .at(&[X_POWER]),
+    ap("design.power_screw", "Power Screw", "Ходов винт", Icon::PowerScrew, Ap::PowerScrew)
+        .alias(&["PSC"])
+        .spec("6.2-calculators.md")
+        .tip("A calculator: checks the joint, places nothing; OK keeps the calculation")
+        .at(&[X_POWER]),
+    ap("design.limits_fits", "Limits and Fits", "Допуски и сглобки", Icon::LimitsFits, Ap::LimitsFits)
+        .alias(&["LFT"])
+        .spec("6.2-calculators.md")
+        .tip("A calculator: checks the joint, places nothing; OK keeps the calculation")
+        .at(&[X_POWER]),
     ap("design.insert_frame", "Insert Frame", "Вмъкване на рамка", Icon::InsertFrame, Ap::InsertFrame)
         .alias(&["IFR"])
         .at(&[X_FRAME]),

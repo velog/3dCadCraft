@@ -4337,6 +4337,7 @@ fn bolted_r66() -> Project {
             distances: [10.0, 10.0],
             spread: bolted::Spread::One,
             fit: Default::default(),
+            seat: Default::default(),
             length: None,
             end: face(lower, "Box1:Bottom", 0.0),
             end_auto: true,

@@ -24,7 +24,9 @@ DPI aware, so at 150 % scaling they are physical pixels, not egui points).
   wheel X Y CLICKS         mouse wheel (positive = away from the user)
   kdown KEY / kup KEY      hold / let go a key (Ctrl while hovering or clicking)
   key NAME [+MOD ...]      e.g. `key z +Control_L`, `key F6`, `key s`, `key Return`
-  type TEXT                types a string (keys of the current layout, else Unicode)
+  type TEXT                types a string (keys of the app's layout, else Unicode text)
+                           `key c` presses the C key: on a Bulgarian layout it types `ц`;
+                           the app's aliases take the key's Latin letter
   sleep SECONDS
   shot FILE.png [X Y W H [SCALE]]
                            screenshot of the client area, optionally a crop scaled
@@ -80,6 +82,7 @@ for name, args, res in [
     ('GetWindowThreadProcessId', [H, ctypes.POINTER(W.DWORD)], W.DWORD),
     ('SetCursorPos', [ctypes.c_int, ctypes.c_int], W.BOOL),
     ('VkKeyScanW', [W.WCHAR], ctypes.c_short), ('MapVirtualKeyW', [W.UINT, W.UINT], W.UINT),
+    ('VkKeyScanExW', [W.WCHAR, W.HKL], ctypes.c_short), ('GetKeyboardLayout', [W.DWORD], W.HKL),
     ('MonitorFromWindow', [H, W.DWORD], H), ('GetMonitorInfoW', [H, ctypes.c_void_p], W.BOOL),
 ]:
     f = getattr(user32, name)
@@ -170,8 +173,16 @@ def key(name, mods=()):
     time.sleep(0.15)
 
 
+def front_layout():
+    """The keyboard layout of the window in front (the app's, not this script's)."""
+    thread = user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), None)
+    return user32.GetKeyboardLayout(thread)
+
+
 def type_char(ch):
-    r = user32.VkKeyScanW(ch) if ch.isascii() else -1
+    # The key for `ch` on the *app's* layout: with a Bulgarian layout the C key
+    # types `ц`, so a Latin letter it has no key for goes as Unicode text.
+    r = user32.VkKeyScanExW(ch, front_layout()) if ch.isascii() else -1
     if r != -1 and (r >> 8) & 0xFF in (0, 1):
         vk, shift = r & 0xFF, (r >> 8) & 1
         key_vk = [key_input(0xA0)] if shift else []

@@ -1,0 +1,22 @@
+{
+  "calculator": "design.butt_weld",
+  "cases": [
+    { "id": "butt-plate-tension", "source": "Statics of the throat section (derived): plates 10 × 100 mm butt welded square, 50 kN along the axis",
+      "calc": "butt", "inputs": { "design": 0, "s": 10.0, "b": 100.0, "force": 50000.0 },
+      "expected": [ { "output": "sigma", "value": 50.0, "unit": "MPa", "tolerance": 1e-9, "why": "F / (s b) exactly" },
+                    { "output": "tau", "value": 0.0, "unit": "MPa", "tolerance": 1e-9, "why": "no force along the weld" } ] },
+    { "id": "butt-oblique-45", "source": "Statics (derived): the same plates welded at 45°, the force split normal and along the weld over l = b / sin 45°",
+      "calc": "butt", "inputs": { "design": 1, "s": 10.0, "b": 100.0, "angle": 45.0, "force": 50000.0 },
+      "expected": [ { "output": "sigma", "value": 25.0, "unit": "MPa", "tolerance": 1e-9, "why": "F sin²θ / (s b)" },
+                    { "output": "tau", "value": 25.0, "unit": "MPa", "tolerance": 1e-9, "why": "F sin θ cos θ / (s b)" } ] },
+    { "id": "butt-tube-torsion", "source": "Strength of materials (derived): a tube Ø60 × 4 all round in torsion, τ = T / (2Z) = T r / Jp",
+      "calc": "butt", "inputs": { "design": 2, "d": 60.0, "t": 4.0, "torque": 1000000.0 },
+      "expected": [ { "output": "tau", "value": 54.100, "unit": "MPa", "tolerance": 1e-4, "why": "16 T D / (π (D⁴ − d⁴)) to five digits" } ] },
+    { "id": "fillet-single-centred", "source": "Statics (derived): one fillet weld 100 mm long, throat 5 mm, 10 kN along it through its middle",
+      "calc": "fillet", "inputs": { "group": 0, "a": 5.0, "h": 100.0, "force": 10000.0 },
+      "expected": [ { "output": "tau", "value": 20.0, "unit": "MPa", "tolerance": 1e-9, "why": "F / (a l) exactly" } ] },
+    { "id": "fillet-ring-torsion", "source": "Statics (derived): a fillet weld all round Ø60, throat 4 mm, 1 kN·m about its centre",
+      "calc": "fillet", "inputs": { "group": 5, "a": 4.0, "d": 60.0, "torque": 1000000.0 },
+      "expected": [ { "output": "tau", "value": 44.210, "unit": "MPa", "tolerance": 1e-4, "why": "T / (2π r² a) to five digits" } ] }
+  ]
+}

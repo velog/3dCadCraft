@@ -30,7 +30,7 @@ pub struct FieldSpec<'a> {
 
 /// A field's unit by its label (`N`, `N·m`, `MPa`, `kW`): what the parser
 /// checks the expression against, and what the field shows after the number.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Quantity {
     /// The unit.
     pub def: UnitDef,
@@ -48,7 +48,8 @@ impl Quantity {
         }
     }
 
-    fn format(&self, v: Real) -> String {
+    /// `v` (internal) as shown: the number in this unit and its label.
+    pub fn format(&self, v: Real) -> String {
         let d = self.def.to_display(v);
         let s = format!("{d:.6}");
         let s = s.trim_end_matches('0').trim_end_matches('.').to_owned();
@@ -594,18 +595,14 @@ impl<T: ExprNumber> egui::Widget for ExprValue<'_, T> {
                     unit,
                     name: None,
                     expr: None,
+                    quantity,
                 },
             );
         }
         let mut inner = ui.scope(|ui| value_field(ui, &spec));
         if let Some(text) = inner.inner
-            && let Ok((_, v, _)) = eval_field_in(&table, &text, unit, None)
+            && let Some(v) = shown_value(&table, &text, unit, quantity.as_ref())
         {
-            let v = match &quantity {
-                Some(q) => q.def.to_display(v),
-                None if deg => v.to_degrees(),
-                None => v,
-            };
             *self.value = T::from_real(v.clamp(self.min, self.max));
             if let Some(eq) = self.equation {
                 let named = !crate::part::expr::names_in(&text).is_empty();
@@ -615,6 +612,28 @@ impl<T: ExprNumber> egui::Widget for ExprValue<'_, T> {
         }
         inner.response
     }
+}
+
+/// What `ExprValue` keeps for `text` typed in its field: the value in the
+/// field's own unit (degrees for an angle, a quantity's unit), or `None`
+/// when it does not evaluate. A quantity is evaluated against its unit: as
+/// unitless, a bare `2` in a field of N came back 1000 times too small and
+/// `5 mm` was taken for an acceleration.
+fn shown_value(
+    table: &[ParamRow],
+    text: &str,
+    unit: Unit,
+    quantity: Option<&Quantity>,
+) -> Option<Real> {
+    Some(match quantity {
+        Some(q) => q
+            .def
+            .to_display(eval_field_in(table, text, q.def, None).ok()?.1),
+        None => {
+            let v = eval_field_in(table, text, unit, None).ok()?.1;
+            if unit.is_angle() { v.to_degrees() } else { v }
+        }
+    })
 }
 
 /// Focuses text field `r` with its whole text selected, so typing replaces
@@ -628,4 +647,30 @@ pub(super) fn focus_all(ctx: &egui::Context, r: &egui::Response, text: &str) {
         egui::text::CCursor::new(text.chars().count()),
     )));
     st.store(ctx, r.id);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Quantity, shown_value};
+    use crate::part::expr::Unit;
+
+    /// A quantity field (`ExprValue::unit`) keeps typed values in its own
+    /// unit: a bare number is that unit, other units of the kind convert,
+    /// another kind is refused; the cursor editor and the mini-toolbar show
+    /// it with its label (Frame Analysis' Gravity, rule 13).
+    #[test]
+    fn quantity_fields_evaluate_in_their_unit() {
+        let g = Quantity::of("mm/s²");
+        let v = |t: &str, q: &Quantity| shown_value(&[], t, Unit::Ul, Some(q));
+        assert!((v("9806.65", &g).unwrap() - 9806.65).abs() < 1e-9);
+        assert!((v("9.81 m/s^2", &g).unwrap() - 9810.0).abs() < 1e-6);
+        assert!(v("5 mm", &g).is_none());
+        let n = Quantity::of("N");
+        assert!((v("2", &n).unwrap() - 2.0).abs() < 1e-9);
+        assert!((v("2 kN", &n).unwrap() - 2000.0).abs() < 1e-6);
+        assert_eq!(g.format(9806.65), "9806.65 mm/s²");
+        // Plain fields: degrees stay degrees, lengths millimetres.
+        assert!((shown_value(&[], "90", Unit::Deg, None).unwrap() - 90.0).abs() < 1e-9);
+        assert!((shown_value(&[], "1 cm", Unit::Mm, None).unwrap() - 10.0).abs() < 1e-9);
+    }
 }

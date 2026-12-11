@@ -189,15 +189,38 @@ pub const BOLTED: &str = "design.bolted";
 
 /// The display name of a record kind (the browser's sub-folders).
 pub fn kind_title(kind: &str) -> String {
-    use super::explain::{BEARING, GEARS, KEY, SHAFT, SPRING};
+    use super::explain::{BEARING, BEVEL, GEARS, KEY, SHAFT, SPRING, WORM};
     match kind {
+        BEVEL => "Bevel Gears".into(),
+        WORM => "Worm Gears".into(),
         SHAFT => "Shafts".into(),
         GEARS => "Spur Gears".into(),
         KEY => "Keys".into(),
         BEARING => "Bearings".into(),
         SPRING => "Compression Springs".into(),
+        super::explain_springs::EXTENSION => "Extension Springs".into(),
+        super::explain_springs::TORSION => "Torsion Springs".into(),
+        super::explain_springs::BELLEVILLE => "Belleville Springs".into(),
         BOLTED => "Bolted Connections".into(),
         FRAME_ANALYSIS => "Frame Analysis".into(),
+        super::explain_cams::DISC => "Disc Cams".into(),
+        super::explain_cams::LINEAR => "Linear Cams".into(),
+        super::explain_cams::CYLINDRICAL => "Cylindrical Cams".into(),
+        super::explain_cams::CLEVIS => "Clevis Pins".into(),
+        super::explain_cams::SECURE => "Secure Pins".into(),
+        super::explain_cams::RADIAL => "Radial Pins".into(),
+        super::explain_belts::V_BELTS => "V-Belts".into(),
+        super::explain_belts::SYNC_BELTS => "Synchronous Belts".into(),
+        super::explain_belts::CHAINS => "Roller Chains".into(),
+        super::explain_calcs::BUTT => "Butt Welds".into(),
+        super::explain_calcs::FILLET_PLANE => "Fillet Welds (Plane)".into(),
+        super::explain_calcs::FILLET_SPATIAL => "Fillet Welds (Spatial)".into(),
+        super::explain_calcs::PLUG => "Plug and Groove Welds".into(),
+        super::explain_calcs::SPOT => "Spot Welds".into(),
+        super::explain_calcs::PRESS => "Press Fits".into(),
+        super::explain_calcs::CONE => "Cone Joints".into(),
+        super::explain_calcs::SCREW => "Power Screws".into(),
+        super::explain_calcs::FITS => "Limits and Fits".into(),
         other => other.rsplit('.').next().unwrap_or(other).replace('_', " "),
     }
 }

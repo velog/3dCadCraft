@@ -1,0 +1,12 @@
+{
+  "calculator": "design.press_fit",
+  "cases": [
+    { "id": "kb-74-crank", "source": "Kimball and Barr, Elements of Machine Design (1909), §74 example after Merriman: hollow steel shaft 10 in (bore 2 in) in a crank hub 18 in, E 30e6 psi, ν 1/3, radial allowance 0.0044 in",
+      "calc": "pressure", "inputs": { "d": 10.0, "di": 2.0, "dh": 18.0, "e": 30000000.0, "nu": 0.3333333333, "delta": 0.0088 },
+      "expected": [ { "output": "pressure", "value": 8900.0, "unit": "psi", "tolerance": 0.01, "why": "the book rounds to about 8 900 psi" },
+                    { "output": "shaft_bore", "value": 18500.0, "unit": "psi", "tolerance": 0.01, "why": "the book's compression at the shaft's bore, rounded" } ] },
+    { "id": "mh-1924-heating", "source": "Machinery's Handbook (1924), Temperatures for Shrinkage Fits: steel (0.0000065 per °F) opened 0.005 in per inch",
+      "calc": "heating", "inputs": { "expand": 0.005, "d": 1.0, "alpha": 0.0000065 },
+      "expected": [ { "output": "rise", "value": 769.0, "unit": "°F", "tolerance": 0.001, "why": "the handbook's 769 degrees" } ] }
+  ]
+}

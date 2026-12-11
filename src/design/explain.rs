@@ -20,6 +20,21 @@ pub const KEY: &str = "design.key";
 pub const BEARING: &str = "design.bearing";
 /// Compression Spring.
 pub const SPRING: &str = "design.compression_spring";
+/// Bevel Gears.
+pub const BEVEL: &str = "design.bevel_gear";
+/// Worm Gear.
+pub const WORM: &str = "design.worm_gear";
+
+/// The generator whose entries a field of `generator` shares when it has
+/// none of its own (Bevel Gears and Worm Gear take Spur Gears' bending and
+/// life fields: the same quantities).
+fn shared(generator: &str) -> Option<&'static str> {
+    matches!(generator, BEVEL | WORM).then_some(GEARS)
+}
+
+use super::explain_belts as belts;
+use super::explain_calcs as calcs;
+use super::explain_springs as springs;
 
 /// What a field is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +79,14 @@ pub fn input(generator: &str, id: &str) -> Option<&'static Entry> {
     INPUTS
         .iter()
         .find(|e| e.generator == generator && e.id == id)
+        .or_else(|| cams::find(cams::INPUTS, generator, id))
+        .or_else(|| belts::find(belts::INPUTS, generator, id))
+        .or_else(|| {
+            let g = shared(generator)?;
+            INPUTS.iter().find(|e| e.generator == g && e.id == id)
+        })
+        .or_else(|| springs::find(springs::INPUTS, generator, id))
+        .or_else(|| calcs::find(calcs::INPUTS, generator, id))
 }
 
 /// The entry of result `id` of `generator`.
@@ -71,6 +94,10 @@ pub fn result(generator: &str, id: &str) -> Option<&'static Entry> {
     RESULTS
         .iter()
         .find(|e| e.generator == generator && e.id == id)
+        .or_else(|| cams::find(cams::RESULTS, generator, id))
+        .or_else(|| belts::find(belts::RESULTS, generator, id))
+        .or_else(|| springs::find(springs::RESULTS, generator, id))
+        .or_else(|| calcs::find(calcs::RESULTS, generator, id))
 }
 
 /// The formula of result `id` of `generator`.
@@ -78,11 +105,37 @@ pub fn formula(generator: &str, id: &str) -> Option<&'static Formula> {
     FORMULAS
         .iter()
         .find(|f| f.generator == generator && f.id == id)
+        .or_else(|| cams::formula(generator, id))
+        .or_else(|| {
+            belts::FORMULAS.iter().find(|f| {
+                f.id == id
+                    && (f.generator == generator
+                        || belts::is_drive(generator) && f.generator == belts::ANY)
+            })
+        })
+        .or_else(|| {
+            springs::FORMULAS
+                .iter()
+                .find(|f| f.id == id && springs::formula_of(f, generator))
+        })
+        .or_else(|| calcs::formula(generator, id))
 }
 
 /// Every formula of `generator`, in the order of its results.
 pub fn formulas(generator: &str) -> impl Iterator<Item = &'static Formula> + '_ {
-    FORMULAS.iter().filter(move |f| f.generator == generator)
+    FORMULAS
+        .iter()
+        .filter(move |f| f.generator == generator)
+        .chain(belts::FORMULAS.iter().filter(move |f| {
+            belts::is_drive(generator) && (f.generator == generator || f.generator == belts::ANY)
+        }))
+        .chain(cams::formulas_of(generator))
+        .chain(
+            springs::FORMULAS
+                .iter()
+                .filter(move |f| springs::formula_of(f, generator)),
+        )
+        .chain(calcs::formulas_of(generator))
 }
 
 /// The calculation's assumptions and limits as a whole.
@@ -109,13 +162,31 @@ pub fn method(generator: &str) -> &'static str {
              reliability by the Weibull slope; ISO 281's modified life (a_ISO, lubrication and contamination) is not in the \
              source and stays out."
         }
+        BEVEL => {
+            "Straight bevel gears by Tredgold's approximation (Kimball and Barr): the tooth at the middle of the face is that \
+             of a spur gear of the back cone's radius (z / cos γ teeth of the mean module). Its bending (eq. 53, J laid out \
+             from the tooth) and surface life (eq. 65–70) are those of NASA RP-1152 for that virtual pair. A first approach, \
+             not a bevel gear rating standard; the teeth are modelled as cones of the back-cone outline (no crowning)."
+        }
+        WORM => {
+            "A cylindrical worm with the basic rack's straight flanks in its axial section and its gear on a shaft at a \
+             right angle. Geometry, forces and efficiency as a screw (Kimball and Barr): η = tan γ / tan(γ + ρ'). The gear's \
+             teeth are checked in bending by eq. 53 of NASA RP-1152 against the worm's axial section (a rack). Wear and \
+             heat, usually the limits of a worm drive, are not checked: no free source gives their factors."
+        }
         SPRING => {
             "Round wire in torsion only (Kimball and Barr §43): the direct shear and the curvature of the wire are left out, as \
              the source does. For a spring index below about 5 the true stress is markedly higher (Wahl's later correction)."
         }
+        g if cams::is_cam(g) => cams::method(g),
+        g if belts::is_drive(g) => belts::method(g),
+        g if springs::is_spring(g) => springs::method(g),
+        g if calcs::is_calc(g) => calcs::method(g),
         _ => "",
     }
 }
+
+use super::explain_cams as cams;
 
 macro_rules! e {
     ($g:expr, $id:expr, $sym:expr, $unit:expr, $what:expr, $typ:expr, $low:expr, $high:expr) => {
@@ -222,6 +293,56 @@ pub const INPUTS: &[Entry] = &[
         "On for quenched and tempered or case-hardened shafts; off for annealed, normalised or plain carbon steel bars.",
         "Off on a hardened shaft: the keyway's effect is understated.",
         "On on a soft shaft: conservative."
+    ),
+    e!(
+        SHAFT,
+        "Wrench",
+        "",
+        "",
+        "Two flats across a cylinder section, parallel to each other, so a spanner can hold or turn the shaft; cut into the model as an Extrude Cut through both sides.",
+        "On a section next to a shaft end or a nut; the width across the flats a standard spanner size a little below the diameter.",
+        "Off: nothing to hold the shaft by while a nut on it is tightened.",
+        "Flats on a loaded section: they thin it; the calculation takes the circle between the flats."
+    ),
+    e!(
+        SHAFT,
+        "Width Across Flats s",
+        "s",
+        "mm",
+        "The distance between the two flats (the spanner size); the calculation takes the circle of this diameter where the flats are.",
+        "About 0.8 to 0.9 of the diameter, rounded to a spanner size the workshop has.",
+        "Too small: the section is weakened more than needed and the flats are long chords.",
+        "Too close to the diameter: the flats are too narrow for a spanner to bear on; it must stay below the diameter."
+    ),
+    e!(
+        SHAFT,
+        "Flats Distance x",
+        "x",
+        "mm",
+        "Where the flats begin, measured from the section's start (its left end in the picture).",
+        "0 at a shaft end; elsewhere so the flats stay clear of grooves, keyways and the chamfers at the ends.",
+        "Negative: refused, the flats must start inside the section.",
+        "Too large: the flats would run past the section's end; refused."
+    ),
+    e!(
+        SHAFT,
+        "Flats Length l",
+        "l",
+        "mm",
+        "How long the flats are along the axis.",
+        "At least the thickness of the spanner's jaw, usually about half the diameter or more.",
+        "Too short: the spanner bears on a narrow strip and slips.",
+        "Too long: more of the section is weakened than the spanner needs; it must fit the section."
+    ),
+    e!(
+        SHAFT,
+        "Through Hole Diameter",
+        "di",
+        "mm",
+        "A hole on the axis through the whole shaft (for oil, a pull rod, wiring or less weight); the calculation takes the hollow section, as for the bores (RP-1123 eq. 4).",
+        "Up to about half the thinnest diameter; a bore at an end must be wider than it.",
+        "Very small: hard to drill as long as the shaft; it hardly lightens it.",
+        "Too large: the thinnest place (a groove, a keyway or the flats) breaks through; refused."
     ),
     e!(
         SHAFT,
@@ -1268,6 +1389,238 @@ pub const INPUTS: &[Entry] = &[
         "—",
         "—"
     ),
+    // ------------------------------------------------------- Bevel Gears
+    e!(
+        BEVEL,
+        "Module",
+        "m",
+        "mm",
+        "The module at the gears' outer (back) end: pitch diameter = module × teeth there; the teeth shrink towards the apex.",
+        "Chosen for strength like a spur gear's; standard series 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10 mm.",
+        "Too small; the teeth break in bending.",
+        "Too large; large, heavy gears for the load."
+    ),
+    e!(
+        BEVEL,
+        "Shaft Angle",
+        "Σ",
+        "°",
+        "The angle between the two shafts; the pitch cones' angles add up to it.",
+        "90° for most right-angle drives; any angle between 5° and 175° is possible.",
+        "—",
+        "—"
+    ),
+    e!(
+        BEVEL,
+        "Facewidth",
+        "b",
+        "mm",
+        "The length of the teeth along the cone, measured from the back end towards the apex.",
+        "Up to a third of the cone distance R and up to 10 modules.",
+        "Too narrow; high bending stress, short life.",
+        "Too wide; the small end's teeth become tiny and carry little; the load gathers at one end."
+    ),
+    e!(
+        BEVEL,
+        "Number of Teeth 1",
+        "z1",
+        "",
+        "The pinion's teeth (gear 1).",
+        "16 or more for 20° gears; the virtual teeth z / cos γ decide undercut.",
+        "Too few; the teeth are undercut and weak.",
+        "—"
+    ),
+    e!(
+        BEVEL,
+        "Number of Teeth 2",
+        "z2",
+        "",
+        "The gear's teeth (gear 2); the ratio is z2 / z1.",
+        "The ratio of a bevel pair rarely exceeds 6.",
+        "—",
+        "—"
+    ),
+    e!(
+        BEVEL,
+        "Gear 1",
+        "",
+        "",
+        "Whether OK models the pinion as a part (Component), as a feature of a picked part (Feature) or not at all (No Model).",
+        "Component.",
+        "—",
+        "—"
+    ),
+    e!(
+        BEVEL,
+        "Gear 2",
+        "",
+        "",
+        "Whether OK models the gear as a part (Component), as a feature of a picked part (Feature) or not at all (No Model).",
+        "Component.",
+        "—",
+        "—"
+    ),
+    e!(
+        BEVEL,
+        "Power (kW)",
+        "P",
+        "kW",
+        "The power the pair transmits, at the pinion.",
+        "The motor's rated power times the service factor of the machine.",
+        "—",
+        "—"
+    ),
+    e!(
+        BEVEL,
+        "Speed (rpm)",
+        "n1",
+        "rpm",
+        "The pinion's speed; with the power it gives the torque and the life in hours.",
+        "The motor's speed, or the speed of the shaft the pinion sits on.",
+        "—",
+        "—"
+    ),
+    // ------------------------------------------------------- Worm Gear
+    e!(
+        WORM,
+        "Module",
+        "m",
+        "mm",
+        "The worm's axial module, equal to the worm gear's transverse module: the axial pitch is π m.",
+        "Standard series 1, 1.25, 1.6, 2, 2.5, 3.15, 4, 5, 6.3, 8, 10 mm.",
+        "Too small; the gear's teeth break in bending.",
+        "Too large; a large drive for the load."
+    ),
+    e!(
+        WORM,
+        "Pressure Angle",
+        "αx",
+        "°",
+        "The flank angle of the worm's thread in its axial section.",
+        "20°; 25° or 30° for lead angles above about 25°.",
+        "—",
+        "—"
+    ),
+    e!(
+        WORM,
+        "Diameter Factor",
+        "q",
+        "",
+        "The worm's pitch diameter in modules, d1 = q·m; with the starts it sets the lead angle (tan γ = z1 / q).",
+        "8 to 16; smaller is more efficient, larger makes a stiffer worm.",
+        "Too small; a thin worm that bends under the tooth forces.",
+        "Too large; a small lead angle, more sliding and lower efficiency (it may self-lock)."
+    ),
+    e!(
+        WORM,
+        "Worm",
+        "",
+        "",
+        "Whether OK models the worm as a part (Component), as a feature of a picked part (Feature) or not at all (No Model).",
+        "Component.",
+        "—",
+        "—"
+    ),
+    e!(
+        WORM,
+        "Number of Starts",
+        "z1",
+        "",
+        "The threads of the worm; one turn of the worm moves the gear by this many teeth.",
+        "1 for large ratios and self-locking drives, 2–4 for efficiency.",
+        "One start; a large ratio, low efficiency, often self-locking.",
+        "Many starts; efficient but a small ratio."
+    ),
+    e!(
+        WORM,
+        "Hand",
+        "",
+        "",
+        "The hand of the worm's thread (and of the gear's teeth); it decides which way the gear turns.",
+        "Right.",
+        "—",
+        "—"
+    ),
+    e!(
+        WORM,
+        "Worm Length",
+        "L",
+        "mm",
+        "The length of the worm's thread; 0 takes the usual (11 + 0.06·z2)·m, rounded up to whole axial pitches.",
+        "0 (the usual length).",
+        "Too short; fewer teeth in mesh, the load on one tooth grows.",
+        "—"
+    ),
+    e!(
+        WORM,
+        "Worm Gear",
+        "",
+        "",
+        "Whether OK models the worm gear as a part (Component), as a feature of a picked part (Feature) or not at all (No Model).",
+        "Component.",
+        "—",
+        "—"
+    ),
+    e!(
+        WORM,
+        "Number of Teeth 2",
+        "z2",
+        "",
+        "The worm gear's teeth; the ratio is z2 / z1.",
+        "28 or more (fewer need a larger pressure angle).",
+        "Too few; the teeth are undercut.",
+        "—"
+    ),
+    e!(
+        WORM,
+        "Facewidth 2",
+        "b2",
+        "mm",
+        "The width of the worm gear.",
+        "About 0.75 of the worm's tip diameter.",
+        "Too narrow; high bending stress.",
+        "Wider than the worm's pitch diameter: its corners cannot touch the worm."
+    ),
+    e!(
+        WORM,
+        "Power (kW)",
+        "P",
+        "kW",
+        "The power at the worm (the input).",
+        "The motor's rated power times the service factor of the machine.",
+        "—",
+        "—"
+    ),
+    e!(
+        WORM,
+        "Speed (rpm)",
+        "n1",
+        "rpm",
+        "The worm's speed; the gear turns z2 / z1 times slower.",
+        "The motor's speed, 750–3000 rpm.",
+        "—",
+        "—"
+    ),
+    e!(
+        WORM,
+        "Friction Coefficient",
+        "μ",
+        "",
+        "The friction between the worm's thread and the gear's teeth; it decides the efficiency and self-locking.",
+        "0.03–0.05 for a hardened, ground steel worm on a bronze gear, well lubricated, at a few m/s of sliding; 0.08–0.1 slow or poorly lubricated.",
+        "—",
+        "Higher; lower efficiency, more heat; the drive locks itself sooner."
+    ),
+    e!(
+        WORM,
+        "Allowable Bending Stress (MPa)",
+        "σb,allow",
+        "MPa",
+        "The bending stress the worm gear's material takes in the tooth's root.",
+        "Tin bronze 50–80 MPa, cast iron 40–60 MPa.",
+        "—",
+        "—"
+    ),
 ];
 
 /// Every result.
@@ -2081,7 +2434,7 @@ mod tests {
                 f.id
             );
         }
-        for g in [SHAFT, GEARS, KEY, BEARING, SPRING] {
+        for g in [SHAFT, GEARS, KEY, BEARING, SPRING, BEVEL, WORM] {
             assert!(!method(g).is_empty());
         }
     }

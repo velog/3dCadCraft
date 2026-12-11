@@ -9,10 +9,28 @@
 //! Units: N, mm, MPa (N/mm²), N·mm, radians, unless a function says otherwise.
 
 pub mod bearing;
+pub mod belt;
+pub mod belt_model;
+pub mod bevel;
+pub mod cam;
+pub mod cam_model;
+pub mod chain;
+pub mod disc_spring;
 pub mod explain;
+pub mod explain_belts;
+pub mod explain_calcs;
+pub mod explain_cams;
+pub mod explain_springs;
+pub mod extension_spring;
+pub mod fit_note;
 pub mod gear;
+pub mod gear_mesh;
 pub mod gear_model;
+pub mod hub;
 pub mod key;
+pub mod limits_fits;
+pub mod pin;
+pub mod power_screw;
 pub mod rack;
 pub mod record;
 pub mod reference;
@@ -20,6 +38,10 @@ pub mod shaft;
 pub mod shaft_calc;
 pub mod spring;
 pub mod spring_model;
+pub mod torsion_spring;
+pub mod weld;
+pub mod wire_mesh;
+pub mod worm;
 
 /// Standard gravity, mm/s².
 pub const G_MM_S2: f64 = 9_806.65;

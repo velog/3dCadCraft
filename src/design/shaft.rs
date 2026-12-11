@@ -99,6 +99,47 @@ pub struct Section {
     /// thread of the part, `M<d>`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub thread: bool,
+    /// A wrench opening: two flats across the cylinder (cylinders only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrench: Option<Wrench>,
+}
+
+/// A wrench opening (Inventor's Wrench): two flats parallel to the shaft's YZ
+/// plane, `width` apart across the axis (the spanner size), `length` long
+/// from `at` along the section.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Wrench {
+    /// Width across the flats (the spanner size s).
+    pub width: f64,
+    /// Distance of the flats' start from the section's start.
+    pub at: f64,
+    /// Length of the flats along the axis.
+    pub length: f64,
+}
+
+impl Wrench {
+    /// A spanner size for a cylinder of diameter `d`, `len` long: the flats
+    /// about a sixth of the diameter deep each (s ≈ 0.83 d, rounded down to
+    /// a whole millimetre), over the middle 60 % of the section.
+    pub fn proposed(d: f64, len: f64) -> Wrench {
+        let length = (len * 0.6).floor().max(1.0).min(len);
+        Wrench {
+            width: (d * 0.83).floor().max(1.0).min(d * 0.95),
+            at: ((len - length) / 2.0).max(0.0),
+            length,
+        }
+    }
+}
+
+/// The kind of a section, for changing a section's shape in place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SectionKind {
+    /// A cylinder.
+    Cylinder,
+    /// A cone.
+    Cone,
+    /// A polygon.
+    Polygon,
 }
 
 impl Section {
@@ -112,6 +153,45 @@ impl Section {
             grooves: Vec::new(),
             keyway: None,
             thread: false,
+            wrench: None,
+        }
+    }
+
+    /// Its kind.
+    pub fn kind(&self) -> SectionKind {
+        match self.shape {
+            SectionShape::Cylinder { .. } => SectionKind::Cylinder,
+            SectionShape::Cone { .. } => SectionKind::Cone,
+            SectionShape::Polygon { .. } => SectionKind::Polygon,
+        }
+    }
+
+    /// Changes the section to kind `kind` keeping its sizes: a cylinder's
+    /// diameter becomes both of a cone's (the second a fifth smaller) or a
+    /// polygon's corner circle (six sides); a cone becomes a cylinder of its
+    /// first diameter. What only a cylinder carries (grooves, keyway, thread,
+    /// wrench flats) goes when it stops being one.
+    pub fn set_kind(&mut self, kind: SectionKind) {
+        if kind == self.kind() {
+            return;
+        }
+        let d = match self.shape {
+            SectionShape::Cylinder { d } | SectionShape::Polygon { d, .. } => d,
+            SectionShape::Cone { d1, .. } => d1,
+        };
+        self.shape = match kind {
+            SectionKind::Cylinder => SectionShape::Cylinder { d },
+            SectionKind::Cone => SectionShape::Cone {
+                d1: d,
+                d2: (d * 0.8).round().max(1.0),
+            },
+            SectionKind::Polygon => SectionShape::Polygon { sides: 6, d },
+        };
+        if kind != SectionKind::Cylinder {
+            self.grooves.clear();
+            self.keyway = None;
+            self.thread = false;
+            self.wrench = None;
         }
     }
 
@@ -169,7 +249,14 @@ impl Section {
             .filter(|g| s >= g.at && s <= g.at + g.width)
             .map(|g| g.depth)
             .fold(0.0, f64::max);
-        d - 2.0 * groove
+        let d = d - 2.0 * groove;
+        // Across the flats of a wrench opening the section is taken as the
+        // circle inscribed in them (on the safe side: the two segments left
+        // outside it carry a little too).
+        match self.wrench {
+            Some(w) if s >= w.at && s <= w.at + w.length => d.min(w.width),
+            _ => d,
+        }
     }
 
     /// A short description for lists: `Cylinder 40 × 100 mm`.
@@ -213,6 +300,9 @@ pub struct ShaftDesign {
     /// A bore into the end (right) end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bore_right: Option<Bore>,
+    /// A hole of this diameter through the whole shaft, on its axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub through_hole: Option<f64>,
 }
 
 impl ShaftDesign {
@@ -244,6 +334,14 @@ impl ShaftDesign {
                 k + 1
             ));
         }
+        if s.wrench
+            .is_some_and(|w| w.at < half - 1e-9 && w.at + w.length > half + 1e-9)
+        {
+            return Err(format!(
+                "section {}: the wrench flats cross its middle",
+                k + 1
+            ));
+        }
         let (sa, sb) = match s.shape {
             SectionShape::Cone { d1, d2 } => {
                 let m = (d1 + d2) / 2.0;
@@ -262,6 +360,7 @@ impl ShaftDesign {
             grooves: s.grooves.iter().filter(|g| g.at < half).copied().collect(),
             keyway: s.keyway,
             thread: s.thread,
+            wrench: s.wrench.filter(|w| w.at + w.length <= half + 1e-9),
         };
         let b = Section {
             shape: sb,
@@ -279,6 +378,10 @@ impl ShaftDesign {
                 .collect(),
             keyway: None,
             thread: s.thread,
+            wrench: s.wrench.filter(|w| w.at >= half - 1e-9).map(|w| Wrench {
+                at: w.at - half,
+                ..w
+            }),
         };
         self.sections[k] = a;
         self.sections.insert(k + 1, b);
@@ -347,7 +450,7 @@ impl ShaftDesign {
             .bore_right
             .filter(|b| z >= len - b.depth)
             .map_or(0.0, |b| b.d);
-        left.max(right)
+        left.max(right).max(self.through_hole.unwrap_or(0.0))
     }
 
     /// The bores with the end they start from (false: the start).
@@ -575,6 +678,41 @@ impl ShaftDesign {
                     ));
                 }
             }
+            if let Some(w) = s.wrench {
+                let SectionShape::Cylinder { d } = s.shape else {
+                    return Err(format!("section {n}: wrench flats go on cylinders only"));
+                };
+                if !(w.width > 0.0 && w.width < d - 1e-6) {
+                    return Err(format!(
+                        "section {n}: the width across the flats must be below the diameter (Ø{})",
+                        num(d)
+                    ));
+                }
+                if w.length.is_nan()
+                    || w.length <= 0.0
+                    || w.at < -1e-9
+                    || w.at + w.length > s.length + 1e-9
+                {
+                    return Err(format!(
+                        "section {n}: the wrench flats need a length within the section"
+                    ));
+                }
+                let over = |a: f64, b: f64| a < w.at + w.length - 1e-9 && b > w.at + 1e-9;
+                if s.grooves.iter().any(|g| over(g.at, g.at + g.width)) {
+                    return Err(format!("section {n}: the wrench flats overlap a groove"));
+                }
+                if let Some(l) = s.keyway {
+                    let k0 = (s.length - l) / 2.0;
+                    if over(k0, k0 + l) {
+                        return Err(format!("section {n}: the wrench flats overlap the keyway"));
+                    }
+                }
+                if s.thread {
+                    return Err(format!(
+                        "section {n}: a threaded section cannot have wrench flats"
+                    ));
+                }
+            }
         }
         let len = self.length();
         for (end, b) in self.bores() {
@@ -584,32 +722,37 @@ impl ShaftDesign {
                     "the {side} bore needs a diameter and a depth within the shaft"
                 ));
             }
-            // The thinnest wall along the bore (grooves and keyways count).
             let (a, z1) = if end {
                 (len - b.depth, len)
             } else {
                 (0.0, b.depth)
             };
-            let steps = 64;
-            for i in 0..=steps {
-                let z = a + (z1 - a) * f64::from(i) / f64::from(steps);
-                let mut outer = self.diameter_at(z);
-                if let Some((k, at)) = self.section_at(z) {
-                    let s = &self.sections[k];
-                    if let (Some(l), Ok(key)) = (s.keyway, crate::design::key::size_for(outer)) {
-                        let k0 = (s.length - l) / 2.0;
-                        if at >= k0 && at <= k0 + l {
-                            outer -= 2.0 * key.t1;
-                        }
-                    }
-                }
-                if b.d >= outer - 1e-6 {
-                    return Err(format!(
-                        "the {side} bore (Ø{}) breaks through the wall at z = {z:.1} mm",
-                        num(b.d)
-                    ));
-                }
+            self.wall_holds(b.d, a, z1).map_err(|z| {
+                format!(
+                    "the {side} bore (Ø{}) breaks through the wall at z = {z:.1} mm",
+                    num(b.d)
+                )
+            })?;
+            if let Some(t) = self.through_hole
+                && b.d <= t + 1e-9
+            {
+                return Err(format!(
+                    "the {side} bore (Ø{}) must be wider than the through hole (Ø{})",
+                    num(b.d),
+                    num(t)
+                ));
             }
+        }
+        if let Some(t) = self.through_hole {
+            if t.is_nan() || t <= 0.0 {
+                return Err("the through hole needs a diameter".into());
+            }
+            self.wall_holds(t, 0.0, len).map_err(|z| {
+                format!(
+                    "the through hole (Ø{}) breaks through the wall at z = {z:.1} mm",
+                    num(t)
+                )
+            })?;
         }
         if let (Some(l), Some(r)) = (self.bore_left, self.bore_right)
             && l.depth + r.depth > len + 1e-9
@@ -618,6 +761,100 @@ impl ShaftDesign {
             return Err("the two bores overlap with different diameters".into());
         }
         Ok(())
+    }
+
+    /// Whether a hole of diameter `d` on the axis from `z0` to `z1` leaves a
+    /// wall everywhere (grooves, keyways and wrench flats count); else the
+    /// first `z` where it breaks through.
+    fn wall_holds(&self, d: f64, z0: f64, z1: f64) -> Result<(), f64> {
+        let steps = 64;
+        let mut zs: Vec<f64> = (0..=steps)
+            .map(|i| z0 + (z1 - z0) * f64::from(i) / f64::from(steps))
+            .collect();
+        // Grooves and flats narrower than a step are found at their middles.
+        let starts = self.starts();
+        for (k, s) in self.sections.iter().enumerate() {
+            for g in &s.grooves {
+                zs.push(starts[k] + g.at + g.width / 2.0);
+            }
+            if let Some(w) = s.wrench {
+                zs.push(starts[k] + w.at + w.length / 2.0);
+            }
+        }
+        for z in zs
+            .into_iter()
+            .filter(|z| *z >= z0 - 1e-9 && *z <= z1 + 1e-9)
+        {
+            let mut outer = self.diameter_at(z);
+            if let Some((k, at)) = self.section_at(z) {
+                let s = &self.sections[k];
+                let (d0, _) = s.diameters();
+                if let (Some(l), Ok(key)) = (s.keyway, crate::design::key::size_for(d0)) {
+                    let k0 = (s.length - l) / 2.0;
+                    if at >= k0 && at <= k0 + l {
+                        outer = outer.min(d0 - 2.0 * key.t1);
+                    }
+                }
+            }
+            if d >= outer - 1e-6 {
+                return Err(z);
+            }
+        }
+        Ok(())
+    }
+
+    /// The design with its first section `d` across at the start (a shaft
+    /// seated in a picked hole or on a picked cylinder): every diameter moves
+    /// by the same amount when that keeps the design valid (the steps keep
+    /// their heights), else only the first section changes. Errors when
+    /// neither is valid (nothing changes).
+    pub fn fitted_to(&self, d: f64) -> Result<ShaftDesign, String> {
+        let first = self
+            .sections
+            .first()
+            .ok_or("add a section first")?
+            .diameters()
+            .0;
+        if d.is_nan() || d <= 0.0 {
+            return Err("the picked diameter must be positive".into());
+        }
+        let delta = d - first;
+        if delta.abs() < 1e-9 {
+            return Ok(self.clone());
+        }
+        let grow = |s: &mut Section, delta: f64| {
+            s.shape = match s.shape {
+                SectionShape::Cylinder { d } => SectionShape::Cylinder { d: d + delta },
+                SectionShape::Cone { d1, d2 } => SectionShape::Cone {
+                    d1: d1 + delta,
+                    d2: d2 + delta,
+                },
+                SectionShape::Polygon { sides, d } => {
+                    // The inscribed circle moves by `delta`.
+                    let c = (std::f64::consts::PI / f64::from(sides.max(3))).cos();
+                    SectionShape::Polygon {
+                        sides,
+                        d: d + delta / c,
+                    }
+                }
+            };
+            if let Some(w) = s.wrench.as_mut() {
+                w.width += delta;
+            }
+        };
+        let mut all = self.clone();
+        for s in &mut all.sections {
+            grow(s, delta);
+        }
+        let first_err = match all.validate() {
+            Ok(()) => return Ok(all),
+            Err(e) => e,
+        };
+        let mut one = self.clone();
+        if let Some(s) = one.sections.first_mut() {
+            grow(s, delta);
+        }
+        one.validate().map(|()| one).map_err(|_| first_err)
     }
 
     /// The stepped body's definition (see the module doc for its face roles).
@@ -989,10 +1226,55 @@ pub fn part(design: &ShaftDesign) -> Result<PartDocument, String> {
                 .map_err(|e| format!("section {}: the keyway: {e}", k + 1))?;
         }
     }
+    for (k, s) in design.sections.iter().enumerate() {
+        if let (Some(w), SectionShape::Cylinder { d }) = (s.wrench, s.shape) {
+            // Past the section's end where nothing beside it reaches the
+            // flats' planes (a shaft end, a thinner neighbour): no tool face
+            // flush with an end face.
+            let clear = |q: Option<&Section>| {
+                q.is_none_or(|q| {
+                    let (a, b) = q.diameters();
+                    let r = match q.shape {
+                        SectionShape::Polygon { d, .. } => d,
+                        _ => a.max(b),
+                    } / 2.0;
+                    r <= w.width / 2.0 + 1e-6
+                })
+            };
+            let before = if w.at <= 1e-9 && clear(k.checked_sub(1).map(|i| &design.sections[i])) {
+                1.0
+            } else {
+                0.0
+            };
+            let after = if w.at + w.length >= s.length - 1e-9 && clear(design.sections.get(k + 1)) {
+                1.0
+            } else {
+                0.0
+            };
+            let z0 = starts[k] + w.at - before;
+            let z1 = starts[k] + w.at + w.length + after;
+            wrench_cut(&mut part, d, w.width, z0, z1, &opts)
+                .map_err(|e| format!("section {}: the wrench flats: {e}", k + 1))?;
+        }
+    }
     let len = design.length();
     for (end, b) in design.bores() {
         bore_cut(&mut part, &b, end, len, &opts)
             .map_err(|e| format!("the {} bore: {e}", if end { "right" } else { "left" }))?;
+    }
+    if let Some(t) = design.through_hole {
+        bore_cut(
+            &mut part,
+            // Past the far end: a cap flush with it left a skin.
+            &Bore {
+                d: t,
+                depth: len + 1.0,
+            },
+            false,
+            len,
+            &opts,
+        )
+        .map_err(|e| format!("the through hole: {e}"))?;
     }
     for (k, s) in design.sections.iter().enumerate() {
         if !s.thread {
@@ -1062,6 +1344,55 @@ fn keyway_cut(
         k.t1 + 1.0,
         pl.normal.x < 0.0,
     )
+}
+
+/// The two flats of a wrench opening on a cylinder of diameter `d`: a
+/// rectangle each side of the axis on the XZ plane, from `width / 2` out past
+/// the cylinder and from `z0` to `z1`, cut through both ways (symmetric).
+fn wrench_cut(
+    part: &mut PartDocument,
+    d: f64,
+    width: f64,
+    z0: f64,
+    z1: f64,
+    opts: &SketchOptions,
+) -> Result<(), String> {
+    let i = part
+        .create_sketch(SketchPlacement::on_origin_plane(OriginPlane::XZ), opts)
+        .map_err(|e| e.to_string())?;
+    let pl = part.sketches[i].sketch.plane.clone();
+    let out = d / 2.0 + 1.0;
+    let mut seeds = Vec::new();
+    for side in [1.0, -1.0] {
+        let a = pl.project(&Point3::new(side * width / 2.0, 0.0, z0));
+        let b = pl.project(&Point3::new(side * out, 0.0, z1));
+        part.sketches[i]
+            .sketch
+            .add_rectangle_two_point(Point2::new(a.x, a.y), Point2::new(b.x, b.y))
+            .map_err(|e| e.to_string())?;
+        let m = pl.project(&Point3::new(
+            side * (width / 2.0 + out) / 2.0,
+            0.0,
+            (z0 + z1) / 2.0,
+        ));
+        seeds.push(Point2::new(m.x, m.y));
+    }
+    let regions = part.sketches[i].sketch.regions();
+    let profiles = seeds
+        .iter()
+        .map(|&seed| {
+            regions
+                .iter()
+                .find(|r| r.contains(seed))
+                .map(|r| ProfileRef::of(r, seed))
+                .ok_or("its outline is not closed")
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut e = ExtrudeFeature::new(profiles, d + 2.0);
+    e.operation = Operation::Cut;
+    e.direction = ExtentDirection::Symmetric;
+    part.add_extrude(i, e).map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 /// A bore: a circle on the end's plane cut `depth` into the shaft.
@@ -1148,7 +1479,10 @@ pub fn volume(design: &ShaftDesign) -> f64 {
                     .keyway
                     .and_then(|l| crate::design::key::size_for(d).ok().map(|k| (l, k)))
                     .map_or(0.0, |(l, k)| keyway_volume(d, k.b, k.t1, l));
-                pi / 4.0 * d * d * s.length - grooves - key
+                let flats = s.wrench.map_or(0.0, |w| {
+                    2.0 * segment_area(d / 2.0, w.width / 2.0) * w.length
+                });
+                pi / 4.0 * d * d * s.length - grooves - key - flats
             }
             SectionShape::Cone { d1, d2 } => pi / 12.0 * s.length * (d1 * d1 + d1 * d2 + d2 * d2),
             SectionShape::Polygon { sides, d } => {
@@ -1162,6 +1496,20 @@ pub fn volume(design: &ShaftDesign) -> f64 {
             .bores()
             .map(|(_, b)| pi / 4.0 * b.d * b.d * b.depth)
             .sum::<f64>()
+        - design.through_hole.map_or(0.0, |t| {
+            // Beside the bores, which are wider and took their stretch already.
+            let bored: f64 = design.bores().map(|(_, b)| b.depth).sum();
+            pi / 4.0 * t * t * (design.length() - bored).max(0.0)
+        })
+}
+
+/// The area of a circle of radius `r` beyond a chord `c` from its centre.
+pub fn segment_area(r: f64, c: f64) -> f64 {
+    if c >= r {
+        return 0.0;
+    }
+    let h = (r * r - c * c).max(0.0).sqrt();
+    r * r * (c / r).acos() - c * h
 }
 
 /// What a rounded-end keyway of width `b`, depth `t1` (below the top line)
@@ -1675,5 +2023,130 @@ mod tests {
                 .validate()
                 .is_err()
         );
+    }
+    /// A through hole takes π/4 d² L (beside a wider bore, its stretch
+    /// only); one too wide or no wider than a bore is refused.
+    #[test]
+    fn a_through_hole_goes_through() {
+        let mut d = ShaftDesign::starter();
+        d.through_hole = Some(10.0);
+        let v = solid_volume(&built(&d));
+        let plain = solid_volume(&built(&ShaftDesign::starter()));
+        let hole = std::f64::consts::PI / 4.0 * 100.0 * 180.0;
+        assert!(
+            ((plain - v) - hole).abs() < 0.01 * hole,
+            "{} vs {hole}",
+            plain - v
+        );
+        assert!((v - volume(&d)).abs() / v < 3e-3, "{v} vs {}", volume(&d));
+        assert!((d.inner_at(90.0) - 10.0).abs() < 1e-12);
+        d.bore_right = Some(Bore {
+            d: 16.0,
+            depth: 25.0,
+        });
+        let v = solid_volume(&built(&d));
+        assert!((v - volume(&d)).abs() / v < 3e-3, "{v} vs {}", volume(&d));
+        d.bore_right = Some(Bore {
+            d: 8.0,
+            depth: 25.0,
+        });
+        assert!(d.validate().is_err());
+        d.bore_right = None;
+        d.through_hole = Some(30.0);
+        assert!(d.validate().is_err());
+    }
+
+    /// Wrench flats take two circle segments over their length, at the
+    /// middle of a section and at the shaft's end; the calculation sees the
+    /// circle between the flats; bad sizes are refused.
+    #[test]
+    fn wrench_flats_are_cut() {
+        for (k, w) in [
+            (
+                1,
+                Wrench {
+                    width: 34.0,
+                    at: 10.0,
+                    length: 30.0,
+                },
+            ),
+            (
+                0,
+                Wrench {
+                    width: 24.0,
+                    at: 0.0,
+                    length: 15.0,
+                },
+            ),
+            (
+                3,
+                Wrench {
+                    width: 32.0,
+                    at: 40.0,
+                    length: 20.0,
+                },
+            ),
+        ] {
+            let mut d = ShaftDesign::starter();
+            d.sections[k].wrench = Some(w);
+            d.validate().unwrap_or_else(|e| panic!("{e}"));
+            let v = solid_volume(&built(&d));
+            let want = volume(&d);
+            assert!((v - want).abs() / want < 3e-3, "{k}: {v} vs {want}");
+            let z = d.starts()[k] + w.at + w.length / 2.0;
+            assert!((d.diameter_at(z) - w.width).abs() < 1e-12);
+        }
+        assert!((segment_area(1.0, 0.0) - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
+        let mut d = ShaftDesign::starter();
+        d.sections[1].wrench = Some(Wrench {
+            width: 41.0,
+            at: 0.0,
+            length: 10.0,
+        });
+        assert!(d.validate().is_err());
+        d.sections[1].wrench = Some(Wrench {
+            width: 30.0,
+            at: 55.0,
+            length: 10.0,
+        });
+        assert!(d.validate().is_err());
+        d.sections[1].wrench = Some(Wrench::proposed(40.0, 60.0));
+        assert!(d.validate().is_ok());
+        d.sections[1].keyway = Some(45.0);
+        assert!(d.validate().is_err());
+    }
+
+    /// A picked Ø24 hole: the starter's diameters all move by −6 (steps
+    /// kept); a thread that would lose its table size keeps the others.
+    #[test]
+    fn the_shaft_fits_a_picked_diameter() {
+        let d = ShaftDesign::starter()
+            .fitted_to(24.0)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let ds: Vec<f64> = d.sections.iter().map(|s| s.diameters().0).collect();
+        assert_eq!(ds, vec![24.0, 34.0, 44.0, 34.0]);
+        let mut t = ShaftDesign::starter();
+        t.sections[3].shape = SectionShape::Cylinder { d: 36.0 };
+        t.sections[3].thread = true;
+        let f = t.fitted_to(25.0).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(f.sections[0].diameters().0, 25.0);
+        assert_eq!(f.sections[3].diameters().0, 36.0);
+        assert!(ShaftDesign::starter().fitted_to(-1.0).is_err());
+    }
+
+    /// Changing a section's kind keeps its size and drops what only a
+    /// cylinder carries.
+    #[test]
+    fn a_section_changes_kind() {
+        let mut s = Section::cylinder(40.0, 60.0);
+        s.keyway = Some(40.0);
+        s.wrench = Some(Wrench::proposed(40.0, 60.0));
+        s.set_kind(SectionKind::Cone);
+        assert_eq!(s.shape, SectionShape::Cone { d1: 40.0, d2: 32.0 });
+        assert!(s.keyway.is_none() && s.wrench.is_none());
+        s.set_kind(SectionKind::Polygon);
+        assert_eq!(s.shape, SectionShape::Polygon { sides: 6, d: 40.0 });
+        s.set_kind(SectionKind::Cylinder);
+        assert_eq!(s.shape, SectionShape::Cylinder { d: 40.0 });
     }
 }

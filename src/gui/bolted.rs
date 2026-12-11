@@ -206,6 +206,14 @@ pub(super) fn fit(d: &PartDialog) -> FastenerFit {
     }
 }
 
+/// The first plate's seat chosen (the hole row's Modify).
+pub(super) fn hole_seat(d: &PartDialog) -> bolted::HoleSeat {
+    bolted::HoleSeat::ALL
+        .get(d.index(0, "Hole Type"))
+        .copied()
+        .unwrap_or_default()
+}
+
 /// How many bolts the references give (spec 6.2 §3.2c).
 pub(super) fn spread(d: &PartDialog) -> Spread {
     let count = |label: &str| d.num(0, label).unwrap_or(1.0).round().clamp(1.0, 500.0) as u32;
@@ -410,41 +418,67 @@ pub(super) fn holes(d: &PartDialog) -> Option<(String, bolted::HoleSizes)> {
     Some((size, h))
 }
 
-/// The countersunk seat the first plate gets (spec 6.2 §3.1): only for a
-/// countersunk screw alone on the head side, sized by the standard's
-/// countersinks table ([`bolted::countersunk_spec`]).
-pub(super) fn seat_spec(d: &PartDialog) -> Option<crate::part::hole::HoleSpec> {
-    let [bolt] = d.bolt.head.as_slice() else {
-        return None;
-    };
-    if bolt.role != Role::Bolt {
-        return None;
+/// The seat the first plate gets (spec 6.2 §3.1, §3.4), sized by the
+/// standards' tables: Auto a countersink for a countersunk screw alone on
+/// the head side ([`bolted::countersunk_spec`]); Counterbore the
+/// counterbores table's for the bolt ([`bolted::counterbore_spec`]); Drilled
+/// none. `Err` when a counterbore is asked for a bolt the table lacks.
+pub(super) fn seat_spec(d: &PartDialog) -> Result<Option<crate::part::hole::HoleSpec>, String> {
+    let seat = hole_seat(d);
+    if seat == bolted::HoleSeat::Drilled {
+        return Ok(None);
     }
-    let c = d.bolt.catalog.as_ref()?;
-    let (size, h) = holes(d)?;
-    let member = super::bolted_ok::bolt_members(c, bolt.family, h.major)
-        .first()?
-        .0;
-    let (dk, _) = c.countersunk_head(bolt.family, member)?;
-    let name = &c.families.get(bolt.family)?.name;
-    Some(bolted::countersunk_spec(
+    let bolt = match d.bolt.head.as_slice() {
+        [bolt] if bolt.role == Role::Bolt => bolt,
+        _ if seat == bolted::HoleSeat::Counterbore => {
+            return Err("a counterbore takes the bolt alone on the head side".into());
+        }
+        _ => return Ok(None),
+    };
+    let (Some(c), Some((size, h))) = (d.bolt.catalog.as_ref(), holes(d)) else {
+        return Ok(None);
+    };
+    let Some(name) = c.families.get(bolt.family).map(|f| f.name.clone()) else {
+        return Ok(None);
+    };
+    if seat == bolted::HoleSeat::Counterbore {
+        return bolted::counterbore_spec(Standards::global(), &name, &size, h.clearance)
+            .map(Some)
+            .ok_or_else(|| format!("no counterbore for {name} {size} in the counterbores table"));
+    }
+    let Some(member) = super::bolted_ok::bolt_members(c, bolt.family, h.major)
+        .first()
+        .map(|m| m.0)
+    else {
+        return Ok(None);
+    };
+    let Some((dk, _)) = c.countersunk_head(bolt.family, member) else {
+        return Ok(None);
+    };
+    Ok(Some(bolted::countersunk_spec(
         Standards::global(),
-        name,
+        &name,
         &size,
         h.clearance,
         dk,
-    ))
+    )))
 }
 
 /// A seated plate's hole in the plates list: `Ø9 clearance, countersink
-/// Ø16 x 90°, 3.50 deep`.
+/// Ø16 x 90°, 3.50 deep` or `Ø9 clearance, counterbore Ø15 x 8.6`.
 fn seat_text(clearance: f64, s: &crate::part::hole::HoleSpec) -> String {
-    format!(
-        "Ø{clearance} clearance, countersink Ø{} x {:.0}°, {:.2} deep",
-        s.csink_diameter,
-        s.csink_angle.to_degrees(),
-        bolted::countersink_depth(s)
-    )
+    match s.seat {
+        crate::part::hole::SeatType::Counterbore => format!(
+            "Ø{clearance} clearance, counterbore Ø{} x {}",
+            s.seat_diameter, s.seat_depth
+        ),
+        _ => format!(
+            "Ø{clearance} clearance, countersink Ø{} x {:.0}°, {:.2} deep",
+            s.csink_diameter,
+            s.csink_angle.to_degrees(),
+            bolted::countersink_depth(s)
+        ),
+    }
 }
 
 /// Whether family `f` of role `role` fits nominal diameter `dn`.
@@ -997,12 +1031,11 @@ fn plates_ui(d: &PartDialog, ui: &mut egui::Ui, blind: bool) {
                         (Some((size, h)), true, true) => {
                             format!("{size} tapped, drill Ø{}", h.tap_drill)
                         }
-                        (Some((_, h)), true, false) => {
-                            match seat.as_ref().filter(|_| p.from <= 0.05) {
-                                Some(s) => seat_text(h.clearance, s),
-                                None => format!("Ø{} clearance", h.clearance),
-                            }
-                        }
+                        (Some((_, h)), true, false) => match &seat {
+                            Ok(Some(s)) if p.from <= 0.05 => seat_text(h.clearance, s),
+                            Err(e) if p.from <= 0.05 => format!("Ø{} clearance; {e}", h.clearance),
+                            _ => format!("Ø{} clearance", h.clearance),
+                        },
                         (None, ..) => "no hole for this size".to_owned(),
                     };
                     ui.add(
@@ -1196,15 +1229,17 @@ impl CadCraftApp {
         )
     }
 
-    /// What the preview depends on beyond the axes: the stack, the length, the fit.
+    /// What the preview depends on beyond the axes: the stack, the length, the
+    /// fit and the seat.
     fn bolt_view_key(d: &PartDialog) -> String {
         format!(
-            "{}|{:?}|{:?}|{:?}|{:?}|{:?}",
+            "{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
             d.bolt.key,
             d.bolt.head,
             d.bolt.nut,
             d.bolt.length,
             fit(d),
+            hole_seat(d),
             d.bolt.axes
         )
     }
@@ -2229,17 +2264,54 @@ mod tests {
         d.bolt.catalog = Some(c);
         assert_eq!(choice(&d, "Diameter").as_deref(), Some("M8"));
         d.bolt.head = vec![item(din, Role::Bolt)];
-        let s = seat_spec(&d).expect("a seat");
+        let s = seat_spec(&d).expect("a seat").expect("a seat");
         assert!((s.csink_diameter - 16.0).abs() < 1e-12);
         assert!((s.csink_angle.to_degrees() - 90.0).abs() < 1e-9);
         assert_eq!(
             seat_text(9.0, &s),
             "Ø9 clearance, countersink Ø16 x 90°, 3.50 deep"
         );
+        // Modify › Drilled: no seat whatever the head.
+        d.set_index(0, "Hole Type", 1);
+        assert_eq!(seat_spec(&d), Ok(None));
+        d.set_index(0, "Hole Type", 0);
         d.bolt.head.push(item(washer, Role::Washer));
-        assert!(seat_spec(&d).is_none());
+        assert_eq!(seat_spec(&d), Ok(None));
         d.bolt.head = vec![item(iso, Role::Bolt)];
-        assert!(seat_spec(&d).is_none());
+        assert_eq!(seat_spec(&d), Ok(None));
+        // Modify › Counterbore: a hex bolt has no row in the table.
+        d.set_index(0, "Hole Type", 2);
+        assert_eq!(
+            seat_spec(&d),
+            Err("no counterbore for ISO 4017 M8 in the counterbores table".into())
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Modify › Counterbore of a socket head cap screw ISO 4762 M8: the
+    /// counterbores table's Ø15 x 8.6 over the connection's own clearance
+    /// hole (Ø9 Normal, Ø8.4 Close), and the panel says so.
+    #[test]
+    fn a_counterbore_follows_the_table() {
+        let root = std::env::temp_dir().join(format!("cc-bolt-cbore-{}", std::process::id()));
+        let mut d = dialog();
+        let c = Arc::new(Catalog::load(&root));
+        let shcs = family_named(&c, "ISO 4762", Role::Bolt).expect("ISO 4762");
+        d.bolt.catalog = Some(c);
+        d.bolt.head = vec![item(shcs, Role::Bolt)];
+        assert_eq!(seat_spec(&d), Ok(None));
+        d.set_index(0, "Hole Type", 2);
+        assert_eq!(hole_seat(&d), bolted::HoleSeat::Counterbore);
+        let s = seat_spec(&d).expect("a seat").expect("a seat");
+        assert_eq!(s.seat, crate::part::hole::SeatType::Counterbore);
+        assert_eq!(
+            (s.diameter, s.seat_diameter, s.seat_depth),
+            (9.0, 15.0, 8.6)
+        );
+        assert_eq!(seat_text(9.0, &s), "Ø9 clearance, counterbore Ø15 x 8.6");
+        d.set_index(0, "Hole Fit", 0);
+        let s = seat_spec(&d).expect("a seat").expect("a seat");
+        assert_eq!(s.diameter, 8.4);
         let _ = std::fs::remove_dir_all(&root);
     }
 

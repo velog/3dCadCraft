@@ -169,9 +169,14 @@ pub fn follow(
     dragged: Option<u32>,
 ) -> bool {
     let mut any = false;
+    // Each relationship a link moves is held at its value only for the solve
+    // that puts it there, then gets its own lock state back: left locked, a
+    // driven pulley or gear had no turn of its own (DOF 0) and a drag could
+    // not turn it (owner's belt drive, 2026-12-11).
+    let mut prior: Vec<(u32, bool)> = Vec::new();
     for _ in 0..4 {
         if asm.motion.links.is_empty() {
-            return any;
+            break;
         }
         let links = asm.motion.links.clone();
         let mut changes: Vec<(u32, Real, Option<u32>)> = Vec::new();
@@ -219,25 +224,52 @@ pub fn follow(
         }
         let mut moved = false;
         for (target, v, free) in changes {
+            for id in [Some(target), free].into_iter().flatten() {
+                if !prior.iter().any(|p| p.0 == id)
+                    && let Some(c) = asm.constraint(id)
+                {
+                    prior.push((id, c.locked));
+                }
+            }
             // The side that follows is held; the leading one is free.
             if let Some(c) = free.and_then(|f| asm.constraint_mut(f))
                 && c.kind.is_joint()
             {
                 c.locked = false;
             }
-            if let Some(c) = asm.constraint_mut(target)
-                && (!c.locked || (c.value - v).abs() > 1e-9)
-            {
+            // Already there (held at it, or standing at it): nothing to do.
+            let there = asm.constraint(target).is_some_and(|c| {
+                if c.locked {
+                    (c.value - v).abs() <= 1e-9
+                } else {
+                    value(asm, local, c).is_some_and(|now| {
+                        let d = now - v;
+                        let d = if is_angle(c, local) {
+                            (d + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
+                                - std::f64::consts::PI
+                        } else {
+                            d
+                        };
+                        d.abs() <= 1e-9
+                    })
+                }
+            });
+            if !there && let Some(c) = asm.constraint_mut(target) {
                 c.locked = true;
                 c.value = v;
                 moved = true;
             }
         }
         if !moved {
-            return any;
+            break;
         }
         any = true;
         solve(asm);
+    }
+    for (id, locked) in prior {
+        if let Some(c) = asm.constraint_mut(id) {
+            c.locked = locked;
+        }
     }
     any
 }

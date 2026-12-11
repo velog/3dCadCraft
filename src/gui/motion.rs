@@ -1369,11 +1369,25 @@ impl CadCraftApp {
             a.find(id)
                 .map_or_else(|| format!("#{id}"), |o| o.name.clone())
         };
-        let rows: Vec<(u32, String, bool)> = a
+        // A link reads as its two components (Inventor's rows name the
+        // components; the relationships are in the hover text).
+        let comp = |id: u32| {
+            a.constraint(id)
+                .and_then(|c| {
+                    [c.a.occurrence(), c.b.occurrence()]
+                        .into_iter()
+                        .filter(|&o| o != crate::assembly::relation::ASSEMBLY)
+                        .find_map(|o| a.find(o).filter(|o| o.visible).map(|o| o.name.clone()))
+                })
+                .unwrap_or_else(|| name(id))
+        };
+        let rows: Vec<(u32, String, bool, String)> = a
             .motion
             .links
             .iter()
             .map(|l| {
+                let hover = format!("{} : {}", name(l.driver), name(l.driven));
+                let (name, l) = (&comp, l);
                 let text = match l.kind {
                     LinkKind::Transitional => format!(
                         "Transitional: {} on {}",
@@ -1392,7 +1406,7 @@ impl CadCraftApp {
                         format!("Linear: {} : {}", name(l.driver), name(l.driven))
                     }
                 };
-                (l.id, text, l.suppressed)
+                (l.id, text, l.suppressed, hover)
             })
             .collect();
         let mut edit = None;
@@ -1403,7 +1417,7 @@ impl CadCraftApp {
             ui.label("Motion");
         })
         .body(|ui| {
-            for (id, text, off) in rows {
+            for (id, text, off, hover) in rows {
                 ui.horizontal(|ui| {
                     super::panels::tree_icon(ui, super::icons::Icon::Rotate);
                     let t = if off {
@@ -1411,7 +1425,9 @@ impl CadCraftApp {
                     } else {
                         RichText::new(text)
                     };
-                    let r = ui.add(egui::Label::new(t).sense(egui::Sense::click()));
+                    let r = ui
+                        .add(egui::Label::new(t).sense(egui::Sense::click()))
+                        .on_hover_text(hover);
                     if r.double_clicked() {
                         edit = Some(id);
                     }

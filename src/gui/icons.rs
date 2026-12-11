@@ -644,6 +644,24 @@ pub enum Icon {
     SecurePin,
     /// Radial Pin (a pin through a shaft).
     RadialPin,
+    /// Butt Weld (two plates butted, the weld's bead between).
+    ButtWeld,
+    /// Fillet Weld (Plane) (a fillet in an inside corner).
+    FilletWeld,
+    /// Fillet Weld (Spatial) (a fillet with a load arrow out of the plane).
+    FilletWeldSpatial,
+    /// Plug and Groove Weld (a plate with a filled hole).
+    PlugWeld,
+    /// Spot Weld (lapped sheets with spots).
+    SpotWeld,
+    /// Cylindrical Press Fit (a shaft in a hub, the interference).
+    PressFit,
+    /// Cone Joint (a tapered shaft in a hub).
+    ConeJoint,
+    /// Power Screw (a threaded rod and a nut).
+    PowerScrew,
+    /// Limits and Fits (two tolerance zones on a zero line).
+    LimitsFits,
     /// Insert Frame (an L profile along a line).
     InsertFrame,
     FrameChange,
@@ -3921,6 +3939,68 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, k: &Palette) {
         RadialPin => {
             p.rect(1.5, 5.0, 14.5, 11.0, ink);
             p.rect(6.5, 1.5, 9.5, 14.5, acc);
+        }
+        ButtWeld => {
+            p.fill(&[(1.5, 6.0), (6.5, 6.0), (6.5, 11.0), (1.5, 11.0)], soft);
+            p.fill(&[(9.5, 6.0), (14.5, 6.0), (14.5, 11.0), (9.5, 11.0)], soft);
+            p.closed(&[(1.5, 6.0), (6.5, 6.0), (6.5, 11.0), (1.5, 11.0)], ink);
+            p.closed(&[(9.5, 6.0), (14.5, 6.0), (14.5, 11.0), (9.5, 11.0)], ink);
+            p.fill(&[(6.5, 11.0), (9.5, 11.0), (10.5, 5.0), (5.5, 5.0)], acc);
+        }
+        FilletWeld => {
+            p.line(&[(2.0, 2.0), (2.0, 14.0), (14.0, 14.0)], ink);
+            p.line(&[(4.5, 2.0), (4.5, 11.5), (14.0, 11.5)], ink);
+            p.fill(&[(4.5, 11.5), (4.5, 6.0), (10.0, 11.5)], acc);
+        }
+        FilletWeldSpatial => {
+            p.line(&[(2.0, 4.0), (2.0, 14.0), (14.0, 14.0)], ink);
+            p.line(&[(4.5, 4.0), (4.5, 11.5), (14.0, 11.5)], ink);
+            p.fill(&[(4.5, 11.5), (4.5, 7.0), (9.0, 11.5)], acc);
+            p.line(&[(11.0, 8.0), (11.0, 1.5)], hot);
+            p.line(&[(9.0, 3.5), (11.0, 1.5), (13.0, 3.5)], hot);
+        }
+        PlugWeld => {
+            p.rect(1.5, 4.0, 14.5, 8.0, ink);
+            p.rect(1.5, 8.0, 14.5, 12.0, ink);
+            p.fill(&[(6.0, 4.0), (10.0, 4.0), (10.0, 8.0), (6.0, 8.0)], acc);
+        }
+        SpotWeld => {
+            p.rect(1.5, 6.0, 10.0, 8.0, ink);
+            p.rect(6.0, 8.0, 14.5, 10.0, ink);
+            p.circle(7.5, 8.0, 1.4, acc);
+            p.fill(&[(6.6, 7.0), (8.4, 7.0), (8.4, 9.0), (6.6, 9.0)], acc);
+        }
+        PressFit => {
+            p.fill(&[(4.0, 2.0), (12.0, 2.0), (12.0, 14.0), (4.0, 14.0)], soft);
+            p.closed(&[(4.0, 2.0), (12.0, 2.0), (12.0, 14.0), (4.0, 14.0)], ink);
+            p.rect(1.0, 5.5, 15.0, 10.5, acc);
+            p.line(&[(4.0, 5.0), (12.0, 5.0)], hot);
+            p.line(&[(4.0, 11.0), (12.0, 11.0)], hot);
+        }
+        ConeJoint => {
+            p.fill(&[(5.0, 2.0), (12.0, 2.0), (12.0, 14.0), (5.0, 14.0)], soft);
+            p.closed(&[(5.0, 2.0), (12.0, 2.0), (12.0, 14.0), (5.0, 14.0)], ink);
+            p.closed(&[(1.0, 6.5), (15.0, 5.0), (15.0, 11.0), (1.0, 9.5)], acc);
+        }
+        PowerScrew => {
+            p.line(&[(1.5, 8.0), (14.5, 8.0)], soft);
+            let mut z = Vec::new();
+            for k in 0..=6 {
+                let x = 1.5 + k as f32 * 2.1;
+                z.push((x, 5.5));
+                z.push((x + 1.05, 10.5));
+            }
+            p.line(&z, ink);
+            p.fill(
+                &[(8.0, 3.0), (12.0, 3.0), (12.0, 13.0), (8.0, 13.0)],
+                acc.gamma_multiply(0.6),
+            );
+            p.closed(&[(8.0, 3.0), (12.0, 3.0), (12.0, 13.0), (8.0, 13.0)], acc);
+        }
+        LimitsFits => {
+            p.line(&[(1.0, 9.0), (15.0, 9.0)], ink);
+            p.fill(&[(2.5, 4.0), (7.0, 4.0), (7.0, 9.0), (2.5, 9.0)], acc);
+            p.fill(&[(9.0, 10.5), (13.5, 10.5), (13.5, 14.0), (9.0, 14.0)], hot);
         }
         InsertFrame => {
             let l = [

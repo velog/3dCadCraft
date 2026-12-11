@@ -453,7 +453,14 @@ impl CadCraftApp {
             .collect();
         let nut_t: Vec<Real> = over.iter().filter(|o| o.0).map(|o| o.3).collect();
         let bolts = bolt_members(&catalog, bolt.family, h.major);
-        let lay = bolted::layout(kind, axis.length, last_t, h.major, &head_t, &nut_t);
+        // The first plate's seat; a counterbore sinks the head to its floor.
+        let seated = panel::seat_spec(d)?;
+        let sink = seated.as_ref().map_or(0.0, bolted::seat_sink);
+        let grip = axis.length - sink;
+        let mut lay = bolted::layout(kind, grip, last_t, h.major, &head_t, &nut_t);
+        if let Some(b) = lay.head.first_mut() {
+            *b -= sink;
+        }
         let lengths: Vec<Real> = bolts.iter().map(|b| b.1).collect();
         let mut fitting: Vec<Real> = lengths
             .iter()
@@ -529,8 +536,6 @@ impl CadCraftApp {
             })
             .collect();
         let tapped = bolted::tapped_spec(Standards::global(), &thread, &size, depth);
-        // A countersunk head alone on the head side sinks into the first plate.
-        let seated = panel::seat_spec(d);
         let mut drills: Vec<bolted::Drill> = Vec::new();
         let mut add = |r: &panel::PlateRow, tap: bool| -> Result<(), String> {
             let face = r
@@ -542,10 +547,14 @@ impl CadCraftApp {
                     .clone()
                     .ok_or_else(|| format!("no tapped hole for {size}"))?
             } else if let Some(s) = seated.as_ref().filter(|_| r.from <= ON) {
-                let depth = bolted::countersink_depth(s);
+                let depth = bolted::seat_depth(s);
                 if depth >= r.thickness {
+                    let what = match s.seat {
+                        crate::part::hole::SeatType::Counterbore => "counterbore",
+                        _ => "countersunk seat",
+                    };
                     return Err(format!(
-                        "{}: {:.2} mm is too thin for the countersunk seat ({depth:.2} mm deep)",
+                        "{}: {:.2} mm is too thin for the {what} ({depth:.2} mm deep)",
                         r.name, r.thickness
                     ));
                 }
@@ -613,6 +622,7 @@ impl CadCraftApp {
             ],
             spread: panel::spread(d),
             fit: panel::fit(d),
+            seat: panel::hole_seat(d),
             free_turn: !d.check(0, "Lock Rotation"),
             length: d.bolt.length,
             end,
@@ -896,6 +906,14 @@ impl CadCraftApp {
                 crate::part::hole::FastenerFit::Normal => 1,
                 crate::part::hole::FastenerFit::Loose => 2,
             },
+        );
+        d.set_index(
+            0,
+            "Hole Type",
+            bolted::HoleSeat::ALL
+                .iter()
+                .position(|x| *x == b.seat)
+                .unwrap_or(0),
         );
         d.set_check(0, "Lock Rotation", !b.free_turn);
         d.bolt.length = b.length;

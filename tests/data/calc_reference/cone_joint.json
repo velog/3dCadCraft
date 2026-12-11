@@ -1,0 +1,8 @@
+{
+  "calculator": "design.cone_joint",
+  "cases": [
+    { "id": "mh-1924-cone-formula", "source": "Machinery's Handbook (1924), cone clutches, engagement without slip, worked by hand: 1000 lb on a 12.5° cone, f 0.2, mean radius 6 in",
+      "calc": "capacity", "inputs": { "half_angle": 12.5, "dm": 12.0, "axial": 1000.0, "mu": 0.2 },
+      "expected": [ { "output": "force_at_radius", "value": 485.8, "unit": "lb", "tolerance": 0.001, "why": "f Pa / (sin α + f cos α) to four digits" } ] }
+  ]
+}
