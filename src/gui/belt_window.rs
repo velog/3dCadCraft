@@ -1037,6 +1037,12 @@ impl super::CadCraftApp {
         let r = (|| -> Result<(), String> {
             let (drive, _, _, _) = sized(which, d)?;
             let frame = self.belt_frame(d)?;
+            // Pulleys 1 and 2 sit on their picked shafts and the drive's plane.
+            let pick = |k: &str| d.ref_of(k).cloned();
+            let seats: Vec<crate::assembly::belt_drive::Seat> = vec![
+                (pick("pulley1"), pick("plane")),
+                (pick("pulley2"), pick("plane")),
+            ];
             let values = d.values();
             let command = generator(which);
             let build = drive.clone();
@@ -1065,7 +1071,7 @@ impl super::CadCraftApp {
                         Which::Sync => ("Timing Pulley", "Timing Belt"),
                         Which::Chain => ("Sprocket", "Chain"),
                     };
-                    let placed = crate::assembly::belt_drive::place(
+                    let placed = crate::assembly::belt_drive::place_on(
                         &mut trial,
                         asm_id,
                         &frame,
@@ -1073,6 +1079,7 @@ impl super::CadCraftApp {
                         parts.into_iter().map(Some).collect(),
                         belt,
                         names,
+                        &seats,
                     )?;
                     app.history.break_coalescing();
                     app.checkpoint(d.kind.title());
