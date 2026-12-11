@@ -252,6 +252,23 @@ impl GearLayout {
 /// The gear selectors of each gear: axis, start plane.
 pub(super) const GEAR_KEYS: [(&str, &str); 2] = [("cyl1", "start1"), ("cyl2", "start2")];
 
+/// What the gears' proposals follow: their picks (a change proposes again).
+fn picks_key(d: &PartDialog) -> String {
+    format!(
+        "{:?}{:?}{:?}{:?}",
+        d.refs.get("cyl1"),
+        d.refs.get("cyl2"),
+        d.refs.get("start1"),
+        d.check(0, "Flip 1")
+    )
+}
+
+/// Edit: the picks read back from the gears' relationships count as seen, so
+/// they propose nothing over the stored values.
+pub(super) fn picks_seen(d: &mut PartDialog) {
+    d.gear.picks = picks_key(d);
+}
+
 /// Builds the parts of `l` (the worker of the preview and of OK).
 pub(super) fn build_part(
     l: &GearLayout,
@@ -343,13 +360,7 @@ impl CadCraftApp {
         };
         ctx.data_mut(|m| m.insert_temp(shown_key, true));
         // Two axes picked: their distance is the centre distance.
-        let picks = format!(
-            "{:?}{:?}{:?}{:?}",
-            d.refs.get("cyl1"),
-            d.refs.get("cyl2"),
-            d.refs.get("start1"),
-            d.check(0, "Flip 1")
-        );
+        let picks = picks_key(d);
         let mut proposal = None;
         if picks != d.gear.picks {
             let both = ["cyl1", "cyl2"]

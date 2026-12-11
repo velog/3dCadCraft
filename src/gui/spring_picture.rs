@@ -320,7 +320,9 @@ fn coiled(
                 dims.push(Dim {
                     label,
                     text: format!("{} {}", if k == 0 { "La1 =" } else { "La2 =" }, font(v)),
-                    at: Pos2::new(end.left() + 40.0 + 80.0 * k as f32, end.top() + 12.0),
+                    // One above the other in the view's top right corner,
+                    // clear of its edge whatever the window's width.
+                    at: Pos2::new(end.right() - 42.0, end.top() + 12.0 + 18.0 * k as f32),
                     unit: " mm",
                     value: v,
                 });
@@ -349,7 +351,7 @@ fn belleville(
     let total = set.height(s);
     let gh = total / set.in_series() as f64;
     // Room above for the diameters, below for the heights.
-    let (top_room, bottom_room, side) = (52.0f32, 34.0f32, 40.0f32);
+    let (top_room, bottom_room, side) = (62.0f32, 34.0f32, 40.0f32);
     let sx = f64::from(rect.width() - 2.0 * side) / disc.outer.max(1e-6);
     let sy = f64::from(rect.height() - top_room - bottom_room) / total.max(1e-6);
     let sc = sx.min(sy).max(1e-6);
@@ -399,10 +401,11 @@ fn belleville(
     .into_iter()
     .enumerate()
     {
-        let y = rect.top() + 14.0 + 24.0 * k as f32;
+        // The text above its line, never on it.
+        let y = rect.top() + 14.0 + 26.0 * k as f32;
         let (p0, p1) = (
-            Pos2::new(to(-r, 0.0).x, y + 8.0),
-            Pos2::new(to(r, 0.0).x, y + 8.0),
+            Pos2::new(to(-r, 0.0).x, y + 12.0),
+            Pos2::new(to(r, 0.0).x, y + 12.0),
         );
         dim_line(painter, p0, p1, ink);
         dims.push(Dim {

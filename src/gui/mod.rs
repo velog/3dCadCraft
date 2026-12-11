@@ -6122,6 +6122,10 @@ impl CadCraftApp {
         if self.alias_buffer_keys(ctx) {
             return;
         }
+        // The Enter confirming an alias whose command already started.
+        if self.alias_confirm_keys(ctx) {
+            return;
+        }
         let pressed = |k: Key| ctx.input(|i| i.key_pressed(k));
         let (cmd, shift) = ctx.input(|i| (i.modifiers.command, i.modifiers.shift));
         // Single letters: alone or with Shift, never with Ctrl / Alt.

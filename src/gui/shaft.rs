@@ -2839,6 +2839,7 @@ impl CadCraftApp {
         d.shaft.editing = Some((doc, occ));
         d.shaft.last_len = d.shaft.design.length();
         d.active = None;
+        self.seat_picks(&mut d, &[occ]);
         self.part_planned = Some(d);
     }
 
