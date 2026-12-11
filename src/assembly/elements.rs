@@ -144,6 +144,75 @@ pub fn hold(
     Ok(asm.add_constraint(c))
 }
 
+/// Where a generated component goes from its picks (assembly coordinates):
+/// its origin where `axis` (a cylinder, an axis or a circle: its centre line)
+/// crosses `start` (a plane), its Z along the axis pointing out of the plane's
+/// material side as the plane's normal does, reversed by `flip`; the axis's
+/// own point without a plane, the plane's point and normal without an axis,
+/// the origin without either. Also the picked cylinder's or circle's radius.
+/// The Design tab's generators all place through this (spec
+/// 6.2-design-calculators §4a).
+pub fn axis_frame(
+    axis: Option<Geom>,
+    start: Option<Geom>,
+    flip: bool,
+) -> Result<(Transform3, Option<Real>), String> {
+    use crate::kernel::{Point3, Vector3};
+    let mut radius = None;
+    let axis = match axis {
+        Some(Geom::Cylinder { p, d, r }) => {
+            radius = Some(r);
+            Some((p, d))
+        }
+        Some(Geom::Axis { p, d }) => Some((p, d)),
+        Some(Geom::Circle { c, n, r }) => {
+            radius = Some(r);
+            Some((c, n))
+        }
+        Some(_) => return Err("the axis must be a cylindrical face, an axis or an edge".into()),
+        None => None,
+    };
+    let plane = match start {
+        Some(Geom::Plane { p, n }) => Some((p, n)),
+        Some(_) => return Err("the start must be a planar face or a plane".into()),
+        None => None,
+    };
+    let (o, dir): (Point3, Vector3) = match (axis, plane) {
+        (Some((p, dv)), Some((q, n))) => {
+            let den = dv.dot(&n);
+            if den.abs() < 1e-9 {
+                return Err("the axis lies in the start plane".into());
+            }
+            let t = (q - p).dot(&n) / den;
+            let dir = if den < 0.0 { -dv } else { dv };
+            (p + dv * t, dir)
+        }
+        (Some((p, dv)), None) => (p, dv),
+        (None, Some((q, n))) => (q, n),
+        (None, None) => (Point3::origin(), Vector3::z()),
+    };
+    let dir = if flip { -dir } else { dir };
+    Ok((super::create::frame_on(o, dir), radius))
+}
+
+/// `place` turned about its own Z so its X runs along `x` (assembly
+/// coordinates) squared to the Z: a key's frame along its shaft part's X,
+/// where a generated shaft's keyway lies (and the frame [`hold_key`] needs).
+/// `place` as it is when `x` runs along the Z.
+pub fn align_x(place: &Transform3, x: crate::kernel::Vector3) -> Transform3 {
+    use crate::kernel::{Point3, Vector3};
+    let z: Vector3 = place * Vector3::z();
+    let Some(x) = (x - z * z.dot(&x)).try_normalize(1e-9) else {
+        return *place;
+    };
+    let y = z.cross(&x);
+    let r = nalgebra::Rotation3::from_basis_unchecked(&[x, y, z]);
+    Transform3::from_parts(
+        (place * Point3::origin()).coords.into(),
+        nalgebra::UnitQuaternion::from_rotation_matrix(&r),
+    )
+}
+
 /// What holds a generated component on its seat: the Mate of its Z axis with
 /// the seat's axis (its turn is the value a motion link drives) and the
 /// relationship of its XY plane with the start plane.
@@ -509,20 +578,27 @@ pub fn axis_mate(asm: &AssemblyDocument, occ: u32) -> Option<u32> {
         .map(|c| c.id)
 }
 
-/// Holds `key` in the frame of `shaft` (its groove's place) as it stands: the
-/// key's XZ and YZ planes with the shaft's (they must be parallel: the shaft's
-/// axis is its own Z) and its XY plane with the start plane. `None` when the
-/// planes are not parallel (the key is placed without relationships).
+/// Holds `key` in the frame of the part `shaft` names (any reference to it:
+/// its occurrence and, inside a subassembly, the path down to it — the
+/// shaft's own origin, never the subassembly's) as it stands: the key's XZ
+/// and YZ planes with the shaft's (they must be parallel: the shaft's axis is
+/// its own Z) and its XY plane with the start plane. `None` when the planes
+/// are not parallel (the key is placed without relationships).
 pub fn hold_key(
     project: &Project,
     asm: &mut AssemblyDocument,
     key: u32,
-    shaft: u32,
+    shaft: &GeomRef,
     start: GeomRef,
 ) -> Result<Option<[u32; 3]>, String> {
+    let of_shaft = |item| GeomRef::Origin {
+        occurrence: shaft.occurrence(),
+        sub: shaft.sub().to_vec(),
+        item,
+    };
     let pairs = [OriginItem::XzPlane, OriginItem::YzPlane];
     for item in pairs {
-        let a = world(project, asm, &origin(shaft, item))?;
+        let a = world(project, asm, &of_shaft(item))?;
         let b = world(project, asm, &origin(key, item))?;
         if a.direction().cross(&b.direction()).norm() > 1e-6 {
             return Ok(None);
@@ -531,13 +607,13 @@ pub fn hold_key(
     let x = hold(
         project,
         asm,
-        origin(shaft, OriginItem::XzPlane),
+        of_shaft(OriginItem::XzPlane),
         origin(key, OriginItem::XzPlane),
     )?;
     let y = hold(
         project,
         asm,
-        origin(shaft, OriginItem::YzPlane),
+        of_shaft(OriginItem::YzPlane),
         origin(key, OriginItem::YzPlane),
     )?;
     let z = hold(project, asm, origin(key, OriginItem::XyPlane), start)?;
@@ -708,7 +784,8 @@ mod tests {
         let k_occ = asm_mut(&mut p, a).place(DocRef::local(dk), "Key", t0 * off, false);
         let q = p.clone();
         let start = origin(s_occ, OriginItem::XyPlane);
-        let ids = hold_key(&q, asm_mut(&mut p, a), k_occ, s_occ, start).unwrap();
+        let shaft = origin(s_occ, OriginItem::XyPlane);
+        let ids = hold_key(&q, asm_mut(&mut p, a), k_occ, &shaft, start).unwrap();
         assert!(ids.is_some());
         solve_apply(&mut p, a);
         let t1 = Transform3::new(Vector3::new(-3.0, 7.0, 4.0), Vector3::z() * 0.5);

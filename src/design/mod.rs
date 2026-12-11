@@ -17,6 +17,7 @@ pub mod chain;
 pub mod explain;
 pub mod explain_belts;
 pub mod explain_cams;
+pub mod fit_note;
 pub mod gear;
 pub mod gear_model;
 pub mod key;

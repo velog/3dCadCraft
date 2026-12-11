@@ -107,7 +107,12 @@ pub fn place(
     names: (&str, &str),
 ) -> Result<Placed, String> {
     let name = project.free_name(names.0);
+    let bore = crate::design::fit_note::bore_of(&cam);
     let doc = project.add_document(name.clone(), DocumentData::Part(cam));
+    // The bore is nominal; its fit is a note in the Properties.
+    if let Some(b) = bore {
+        crate::design::fit_note::write(project, doc, b);
+    }
     let cam_occ = asm_mut(project, asm_id)?.place(DocRef::local(doc), &name, setup.frame, false);
     let drive = if setup.turns {
         let (ax, st) = match (setup.axis.clone(), setup.start.clone()) {

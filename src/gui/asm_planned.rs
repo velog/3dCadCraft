@@ -1029,6 +1029,7 @@ impl AsmPlanned {
                         Combo("Thread", &["ISO Metric profile"], 0),
                         Combo("Diameter", &["M8"], 0),
                         Combo("Hole Fit", &["Close", "Normal", "Loose"], 1),
+                        Combo("Hole Type", &["Auto", "Drilled", "Counterbore"], 0),
                         Check("Lock Rotation", true),
                         Head("Fasteners"),
                         Combo("Standard", &["All"], 0),

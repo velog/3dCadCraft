@@ -6891,6 +6891,7 @@ fn bolted_connection_within_budget() {
             distances: [0.0; 2],
             spread: bolted::Spread::One,
             fit: Default::default(),
+            seat: Default::default(),
             length: None,
             end: face(lower, "Box1:Bottom"),
             end_auto: true,
