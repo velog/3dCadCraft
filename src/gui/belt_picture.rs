@@ -51,6 +51,48 @@ fn preview() -> &'static Mutex<Preview> {
     P.get_or_init(Default::default)
 }
 
+/// Rows the window keeps on automatic: the value it last wrote into each
+/// (a row still holding it is automatic; one typed otherwise is the user's),
+/// and the picks it last proposed values from.
+#[derive(Default)]
+struct Auto {
+    which: Option<Which>,
+    held: Vec<(&'static str, f64)>,
+    picks: String,
+}
+
+fn auto() -> &'static Mutex<Auto> {
+    static A: OnceLock<Mutex<Auto>> = OnceLock::new();
+    A.get_or_init(Default::default)
+}
+
+/// The panel's values with the automatic rows read as empty, so the drive
+/// is worked out as if nothing were typed there.
+struct Masked<'a> {
+    d: &'a PartDialog,
+    held: &'a [(&'static str, f64)],
+}
+
+impl super::belt_window::Values for Masked<'_> {
+    fn num(&self, tab: usize, label: &str) -> Option<f64> {
+        let x = self.d.num(tab, label);
+        if tab == 0 && self.held.iter().any(|(l, v)| *l == label && Some(*v) == x) {
+            None
+        } else {
+            x
+        }
+    }
+    fn index(&self, tab: usize, label: &str) -> usize {
+        self.d.index(tab, label)
+    }
+    fn check(&self, tab: usize, label: &str) -> bool {
+        self.d.check(tab, label)
+    }
+    fn fixed_centres(&self) -> bool {
+        super::belt_window::Values::fixed_centres(self.d)
+    }
+}
+
 fn dim_box() -> &'static Mutex<Option<DimBox>> {
     static D: OnceLock<Mutex<Option<DimBox>>> = OnceLock::new();
     D.get_or_init(Default::default)
@@ -366,16 +408,137 @@ pub(super) fn build_parts(drive: &Drive) -> Result<Vec<PartDocument>, String> {
 impl super::CadCraftApp {
     /// Where the drive stands: the picked plane and pulley 1's axis, else
     /// the assembly's XY plane at the origin; moved by Mid Plane Offset.
+    /// Pulley 2 runs towards its picked axis when there is one.
     pub(super) fn belt_frame(&self, d: &PartDialog) -> Result<Transform3, String> {
         let (frame, _) = self.axis_placement(d, "pulley1", "plane", false)?;
+        let frame = match self.belt_pulley2_at(d, &frame)? {
+            Some(q) => frame * Transform3::new(Vector3::zeros(), Vector3::z() * q[1].atan2(q[0])),
+            None => frame,
+        };
         let off = d.num(0, "Mid Plane Offset").unwrap_or(0.0);
         Ok(frame * Transform3::new(Vector3::new(0.0, 0.0, off), Vector3::zeros()))
+    }
+
+    /// Where pulley 2's picked axis crosses the drive's plane, in the
+    /// coordinates of `frame` (pulley 1's): `None` without a pick.
+    fn belt_pulley2_at(
+        &self,
+        d: &PartDialog,
+        frame: &Transform3,
+    ) -> Result<Option<[f64; 2]>, String> {
+        if d.ref_of("pulley2").is_none() {
+            return Ok(None);
+        }
+        let (f2, _) = self.axis_placement(d, "pulley2", "", false)?;
+        let (z1, z2) = (frame * Vector3::z(), f2 * Vector3::z());
+        if z1.dot(&z2).abs() < 0.9995 {
+            return Err("the pulleys' axes are not parallel".into());
+        }
+        // The axis's point in the plane: along the axis from its origin.
+        let o = frame.inverse() * (f2 * Point3::origin());
+        let dz = frame.inverse() * z2;
+        let o = o - dz * (o.z / dz.z);
+        if o.x.hypot(o.y) < 1e-6 {
+            return Err("the two pulleys share one axis".into());
+        }
+        Ok(Some([o.x, o.y]))
+    }
+
+    /// Once a frame while a belt or chain panel is open: picks propose
+    /// values (a picked shaft its bore, both shafts the centre distance, once
+    /// per new pick), and the rows on automatic (sizes, the belt's length)
+    /// show what the drive takes.
+    fn belt_rows_follow(&mut self) {
+        let Some(d) = self.part_planned.as_ref() else {
+            return;
+        };
+        let Some(which) = which_of(d) else {
+            return;
+        };
+        let Ok(mut st) = auto().lock() else {
+            return;
+        };
+        if st.which != Some(which) {
+            *st = Auto {
+                which: Some(which),
+                ..Default::default()
+            };
+        }
+        let key = format!(
+            "{:?}|{:?}|{:?}",
+            d.ref_of("pulley1"),
+            d.ref_of("pulley2"),
+            d.ref_of("plane")
+        );
+        let mut set: Vec<(&'static str, f64)> = Vec::new();
+        let mut error = None;
+        if st.picks != key {
+            st.picks = key;
+            for (sel, row) in [("pulley1", "Bore 1"), ("pulley2", "Bore 2")] {
+                if d.ref_of(sel).is_some()
+                    && let Ok((_, Some(r))) = self.axis_placement(d, sel, "", false)
+                {
+                    set.push((row, 2.0 * r));
+                }
+            }
+            if d.ref_of("pulley1").is_some() {
+                let at = self
+                    .axis_placement(d, "pulley1", "plane", false)
+                    .and_then(|(f, _)| self.belt_pulley2_at(d, &f));
+                match at {
+                    Ok(Some(q)) => set.push(("Center Distance", q[0].hypot(q[1]))),
+                    Ok(None) => {}
+                    Err(e) => error = Some(format!("{}: {e}", d.kind.title())),
+                }
+            }
+        }
+        if let Some(e) = error {
+            self.file_status = Some(Err(e));
+        }
+        let Some(d) = self.part_planned.as_mut() else {
+            return;
+        };
+        for (row, v) in set {
+            d.set_num(0, row, v);
+        }
+        let Ok((drive, value, ..)) = sized(
+            which,
+            &Masked {
+                d,
+                held: &st.held,
+            },
+        ) else {
+            return;
+        };
+        let (l1, l2) = super::belt_window::size_rows(which);
+        let second = drive.members.iter().skip(1).find(|m| !m.flat);
+        let mut rows = vec![
+            (l1, drive.members[0].size),
+            (super::belt_window::length_row(which), value),
+        ];
+        if let Some(m) = second {
+            rows.push((l2, m.size));
+        }
+        for (row, v) in rows {
+            let cur = d.num(0, row);
+            let automatic = cur.is_none_or(|c| {
+                c <= 0.0 || st.held.iter().any(|(l, h)| *l == row && *h == c)
+            });
+            st.held.retain(|(l, _)| *l != row);
+            if automatic {
+                if cur != Some(v) {
+                    d.set_num(0, row, v);
+                }
+                st.held.push((row, v));
+            }
+        }
     }
 
     /// Once a frame in an assembly while a belt or chain panel is open: the
     /// preview built on a worker when the drive changed, the scene rebuilt
     /// when what it shows changed. The preview goes when the panel closes.
     pub(super) fn belt_follow(&mut self, ctx: &egui::Context) {
+        self.belt_rows_follow();
         let Some(d) = self.part_planned.as_ref() else {
             self.belt_preview_off();
             return;

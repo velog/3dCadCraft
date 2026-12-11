@@ -77,7 +77,7 @@ const V_DESIGN: &[Row] = &{
         ),
         Num("Mid Plane Offset", 0.0, " mm"),
         Combo("Belt", V_BELTS, 1),
-        Num("Number of Belts", 1.0, ""),
+        Num("Number of Belts", 2.0, ""),
         Num("Datum Length", 0.0, " mm"),
         d[0],
         d[1],
@@ -208,9 +208,9 @@ const SYNC_CALC: &[Row] = &[
 
 const CHAIN_CALC: &[Row] = &[
     Combo("Type of Load Calculation", LOAD, 0),
-    Num("Power (kW)", 3.0, " kW"),
+    Num("Power (kW)", 0.75, " kW"),
     Num("Speed (rpm)", 700.0, " rpm"),
-    Num("Torque (N·m)", 40.9, " N·m"),
+    Num("Torque (N·m)", 10.23, " N·m"),
     Num("Efficiency", 0.98, ""),
     Num("Service Factor", 1.3, ""),
     Num("Required Service Life (h)", 15000.0, " h"),
@@ -280,6 +280,11 @@ pub(super) trait Values {
     fn index(&self, tab: usize, label: &str) -> usize;
     /// A check box.
     fn check(&self, tab: usize, label: &str) -> bool;
+    /// Both pulleys sit on picked shafts: the centres stay where the picks
+    /// put them and the belt takes the length they give.
+    fn fixed_centres(&self) -> bool {
+        false
+    }
 }
 
 impl Values for super::part_planned::PartDialog {
@@ -292,16 +297,55 @@ impl Values for super::part_planned::PartDialog {
     fn check(&self, tab: usize, label: &str) -> bool {
         super::part_planned::PartDialog::check(self, tab, label)
     }
+    fn fixed_centres(&self) -> bool {
+        self.ref_of("pulley1").is_some() && self.ref_of("pulley2").is_some()
+    }
 }
 
-/// The default size of a pulley when its row is 0 (empty): the smallest
-/// that keeps a belt in its maker's limits, the second twice the first.
-fn default_size(which: Which, kind: &DriveKind, second: bool) -> f64 {
+/// The default size of a pulley when its row is 0 (automatic): the
+/// smallest that keeps a belt in its maker's limits, the second twice the
+/// first, and in any case large enough round its bore (our proportion, no
+/// source's: the pitch circle at least two bores and the rim's depth, room
+/// for a hub inside the rim).
+fn default_size(kind: &DriveKind, second: bool, bore: f64) -> f64 {
     let f = if second { 2.0 } else { 1.0 };
-    match (which, kind) {
-        (_, DriveKind::VBelt { section, .. }) => (section.min_diameter * 1.25 * f).round(),
-        (_, DriveKind::Sync { profile, .. }) => (f64::from(profile.min_teeth.max(18)) * f).round(),
-        (_, DriveKind::Chain { .. }) => 19.0 * f,
+    let bore = bore.max(0.0);
+    match kind {
+        DriveKind::VBelt { section, .. } => {
+            let need = 2.0 * bore + 2.0 * (section.below + 5.0);
+            let d = (section.min_diameter * 1.25 * f).round();
+            if d >= need { d } else { (need / 5.0).ceil() * 5.0 }
+        }
+        DriveKind::Sync { profile, .. } => {
+            let z = (f64::from(profile.min_teeth.max(18)) * f).round();
+            let need = 2.0 * bore + 2.0 * profile.thickness + 10.0;
+            z.max((need * std::f64::consts::PI / profile.pitch).ceil())
+        }
+        DriveKind::Chain { size, .. } => {
+            let z = 19.0 * f;
+            let need = 2.0 * bore + 2.0 * size.roller;
+            if size.pitch / need >= 1.0 {
+                return z;
+            }
+            z.max((std::f64::consts::PI / (size.pitch / need).asin()).ceil())
+        }
+    }
+}
+
+/// The rows of the two pulleys' sizes.
+pub(super) fn size_rows(which: Which) -> (&'static str, &'static str) {
+    match which {
+        Which::VBelt => ("Datum Diameter 1", "Datum Diameter 2"),
+        _ => ("Number of Teeth 1", "Number of Teeth 2"),
+    }
+}
+
+/// The row of the belt's length (datum length, teeth or links).
+pub(super) fn length_row(which: Which) -> &'static str {
+    match which {
+        Which::VBelt => "Datum Length",
+        Which::Sync => "Belt Teeth",
+        Which::Chain => "Number of Chain Links",
     }
 }
 
@@ -336,21 +380,18 @@ pub(super) fn drive_of(which: Which, v: &dyn Values) -> Result<(Drive, Vec<Strin
             DriveKind::Chain { size, strands }
         }
     };
-    let size = |label: &str, second: bool| {
+    let bore = |l: &str| v.num(0, l).unwrap_or(0.0).max(0.0);
+    let size = |label: &str, second: bool, b: &str| {
         v.num(0, label)
             .filter(|s| *s > 0.0)
-            .unwrap_or_else(|| default_size(which, &kind, second))
+            .unwrap_or_else(|| default_size(&kind, second, bore(b)))
     };
-    let (l1, l2) = match which {
-        Which::VBelt => ("Datum Diameter 1", "Datum Diameter 2"),
-        _ => ("Number of Teeth 1", "Number of Teeth 2"),
-    };
-    let (s1, s2) = (size(l1, false), size(l2, true));
+    let (l1, l2) = size_rows(which);
+    let (s1, s2) = (size(l1, false, "Bore 1"), size(l2, true, "Bore 2"));
     let c = v.num(0, "Center Distance").unwrap_or(400.0);
     if !crate::design::belt::positive(c) {
         return Err("the centre distance must be positive".into());
     }
-    let bore = |l: &str| v.num(0, l).unwrap_or(0.0).max(0.0);
     let mut members = vec![
         Member {
             center: [0.0, 0.0],
@@ -453,8 +494,44 @@ pub(super) fn sized(
     which: Which,
     v: &dyn Values,
 ) -> Result<(Drive, f64, Path, Vec<String>), String> {
-    let (mut drive, warn) = drive_of(which, v)?;
+    let (mut drive, mut warn) = drive_of(which, v)?;
     let path = drive.path()?;
+    if v.fixed_centres() {
+        // The shafts hold the centres: the belt takes the length they give,
+        // and a length no belt has is said.
+        let value = match drive.kind {
+            DriveKind::VBelt { .. } => {
+                let l = path.length();
+                if let Some(n) = belt::nearest(&belt::r40(400.0, 12500.0), l)
+                    && (n - l).abs() > 0.5
+                {
+                    warn.push(format!(
+                        "the shafts give a datum length of {l:.1} mm, no standard length                          (nearest {n} mm): move a shaft or add an idler"
+                    ));
+                }
+                l
+            }
+            DriveKind::Sync { profile, .. } => {
+                let z = path.length() / profile.pitch;
+                if (z - z.round()).abs() > 0.02 {
+                    warn.push(format!(
+                        "the shafts need a belt of {z:.2} teeth: move a shaft or add an idler"
+                    ));
+                }
+                z.round()
+            }
+            DriveKind::Chain { size, .. } => {
+                let n = chain::links(size, &path, &drive.teeth());
+                if (n - n.round()).abs() > 0.02 {
+                    warn.push(format!(
+                        "the shafts need a chain of {n:.2} links: move a shaft or add an idler"
+                    ));
+                }
+                n.round()
+            }
+        };
+        return Ok((drive, value, path, warn));
+    }
     let typed = match which {
         Which::VBelt => v.num(0, "Datum Length"),
         Which::Sync => v.num(0, "Belt Teeth"),
@@ -1150,6 +1227,79 @@ mod tests {
                     .unwrap();
                 assert!((shown - 400.0).abs() < 40.0, "{which:?}: shown {shown}");
             }
+        }
+    }
+
+    /// Every generator's defaults pass their own checks on first open: no
+    /// result fails and nothing warns.
+    #[test]
+    fn defaults_pass_their_checks() {
+        let mut bad = Vec::new();
+        for (which, pages) in [
+            (Which::VBelt, V_PAGES),
+            (Which::Sync, SYNC_PAGES),
+            (Which::Chain, CHAIN_PAGES),
+        ] {
+            let p = Panel::of(pages);
+            let (lines, warn) = results(which, &p).unwrap();
+            let failed: Vec<_> = lines.iter().filter(|l| l.2 == Some(false)).collect();
+            if !failed.is_empty() || !warn.is_empty() {
+                bad.push(format!("{which:?}: {failed:?} {warn:?}\n{lines:?}"));
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    /// The panel with both pulleys on picked shafts.
+    struct Fixed<'a>(&'a Panel);
+
+    impl Values for Fixed<'_> {
+        fn num(&self, tab: usize, label: &str) -> Option<f64> {
+            self.0.num(tab, label)
+        }
+        fn index(&self, tab: usize, label: &str) -> usize {
+            self.0.index(tab, label)
+        }
+        fn check(&self, tab: usize, label: &str) -> bool {
+            self.0.check(tab, label)
+        }
+        fn fixed_centres(&self) -> bool {
+            true
+        }
+    }
+
+    /// Picked shafts keep the centres: no pulley slides, and a length no
+    /// belt has warns (OK is never blocked).
+    #[test]
+    fn picked_shafts_keep_the_centres() {
+        for (which, pages) in [
+            (Which::VBelt, V_PAGES),
+            (Which::Sync, SYNC_PAGES),
+            (Which::Chain, CHAIN_PAGES),
+        ] {
+            let mut p = Panel::of(pages);
+            p.nums.insert((0, "Center Distance"), 412.3);
+            let (drive, value, path, warn) = sized(which, &Fixed(&p)).unwrap();
+            assert!((drive.members[1].center[0] - 412.3).abs() < 1e-9, "{which:?}");
+            assert!(value > 0.0 && path.length() > 0.0);
+            assert_eq!(warn.len(), 1, "{which:?}: {warn:?}");
+        }
+    }
+
+    /// A large bore makes the automatic pulley large enough round it.
+    #[test]
+    fn a_large_bore_grows_the_automatic_pulley() {
+        for (which, pages) in [
+            (Which::VBelt, V_PAGES),
+            (Which::Sync, SYNC_PAGES),
+            (Which::Chain, CHAIN_PAGES),
+        ] {
+            let mut p = Panel::of(pages);
+            let (small, _) = drive_of(which, &p).unwrap();
+            p.nums.insert((0, "Bore 1"), 60.0);
+            let (big, _) = drive_of(which, &p).unwrap();
+            assert!(big.members[0].size > small.members[0].size, "{which:?}");
+            assert!(big.pitch_radius(0) >= 60.0, "{which:?}: {}", big.pitch_radius(0));
         }
     }
 }
