@@ -1083,22 +1083,9 @@ impl AsmPlanned {
                     ],
                 ),
             ],
-            ClevisPin | SecurePin | RadialPin => &[Page(
-                "Design",
-                &[
-                    Combo("Placement", PLACEMENT, 0),
-                    Sel("start", "Start Plane", "select the start plane", PLANE),
-                    Sel(
-                        "ref",
-                        "Reference",
-                        "select an edge, circle or point for the position",
-                        GEOMETRY,
-                    ),
-                    Sel("end", "Termination", "select the end face", PLANE),
-                    Num("Pin Diameter", 8.0, " mm"),
-                    Button("Click to add a pin"),
-                ],
-            )],
+            ClevisPin => super::pin_window::CLEVIS_PAGES,
+            SecurePin => super::pin_window::SECURE_PAGES,
+            RadialPin => super::pin_window::RADIAL_PAGES,
             InsertFrame => &[Page(
                 "Insert",
                 &[
@@ -2001,26 +1988,9 @@ impl AsmPlanned {
                     Button("Click to add a pulley"),
                 ],
             )],
-            DiscCam | LinearCam | CylindricalCam => &[Page(
-                "Design",
-                &[
-                    Sel(
-                        "cyl",
-                        "Cylindrical Face",
-                        "select the cam's cylindrical face or axis",
-                        CYLINDER,
-                    ),
-                    Sel("start", "Start Plane", "select the start plane", PLANE),
-                    Num("Base Radius", 30.0, " mm"),
-                    Num("Cam Width", 10.0, " mm"),
-                    Head("Follower"),
-                    Combo("Follower Type", &["Roller", "Sliding", "Flat"], 0),
-                    Num("Roller Radius", 8.0, " mm"),
-                    Head("Motion"),
-                    Note("Segments: start angle, end angle, lift, motion type"),
-                    Button("Add Segment"),
-                ],
-            )],
+            DiscCam => super::cam_window::DISC_PAGES,
+            LinearCam => super::cam_window::LINEAR_PAGES,
+            CylindricalCam => super::cam_window::CYL_PAGES,
             InvoluteSplines | ParallelSplines => &[Page(
                 "Design",
                 &[

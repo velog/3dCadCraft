@@ -301,7 +301,7 @@ pub(super) fn lines_of(d: &PartDialog) -> Option<Lines> {
     } else if is_spring(d) {
         Some(spring_lines(d))
     } else {
-        None
+        super::cam_window::lines_of(d).or_else(|| super::pin_window::lines_of(d))
     }
 }
 

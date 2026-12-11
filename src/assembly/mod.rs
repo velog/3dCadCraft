@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 pub mod adapt;
 pub mod bolted;
+pub mod cam_drive;
 pub mod bom;
 pub mod browser;
 pub mod context;
