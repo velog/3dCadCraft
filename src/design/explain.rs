@@ -66,6 +66,7 @@ pub fn input(generator: &str, id: &str) -> Option<&'static Entry> {
     INPUTS
         .iter()
         .find(|e| e.generator == generator && e.id == id)
+        .or_else(|| cams::find(cams::INPUTS, generator, id))
         .or_else(|| belts::find(belts::INPUTS, generator, id))
 }
 
@@ -74,6 +75,7 @@ pub fn result(generator: &str, id: &str) -> Option<&'static Entry> {
     RESULTS
         .iter()
         .find(|e| e.generator == generator && e.id == id)
+        .or_else(|| cams::find(cams::RESULTS, generator, id))
         .or_else(|| belts::find(belts::RESULTS, generator, id))
 }
 
@@ -82,6 +84,7 @@ pub fn formula(generator: &str, id: &str) -> Option<&'static Formula> {
     FORMULAS
         .iter()
         .find(|f| f.generator == generator && f.id == id)
+        .or_else(|| cams::formula(generator, id))
         .or_else(|| {
             belts::FORMULAS.iter().find(|f| {
                 f.id == id
@@ -93,9 +96,13 @@ pub fn formula(generator: &str, id: &str) -> Option<&'static Formula> {
 
 /// Every formula of `generator`, in the order of its results.
 pub fn formulas(generator: &str) -> impl Iterator<Item = &'static Formula> + '_ {
-    FORMULAS.iter().chain(belts::FORMULAS).filter(move |f| {
-        f.generator == generator || belts::is_drive(generator) && f.generator == belts::ANY
-    })
+    FORMULAS
+        .iter()
+        .filter(move |f| f.generator == generator)
+        .chain(belts::FORMULAS.iter().filter(move |f| {
+            belts::is_drive(generator) && (f.generator == generator || f.generator == belts::ANY)
+        }))
+        .chain(cams::formulas_of(generator))
 }
 
 /// The calculation's assumptions and limits as a whole.
@@ -126,10 +133,13 @@ pub fn method(generator: &str) -> &'static str {
             "Round wire in torsion only (Kimball and Barr §43): the direct shear and the curvature of the wire are left out, as \
              the source does. For a spring index below about 5 the true stress is markedly higher (Wahl's later correction)."
         }
+        g if cams::is_cam(g) => cams::method(g),
         g if belts::is_drive(g) => belts::method(g),
         _ => "",
     }
 }
+
+use super::explain_cams as cams;
 
 macro_rules! e {
     ($g:expr, $id:expr, $sym:expr, $unit:expr, $what:expr, $typ:expr, $low:expr, $high:expr) => {

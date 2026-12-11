@@ -1857,6 +1857,12 @@ impl Planned {
                     | super::asm_planned::AsmPlanned::Key
                     | super::asm_planned::AsmPlanned::Bearing
                     | super::asm_planned::AsmPlanned::CompressionSpring
+                    | super::asm_planned::AsmPlanned::DiscCam
+                    | super::asm_planned::AsmPlanned::LinearCam
+                    | super::asm_planned::AsmPlanned::CylindricalCam
+                    | super::asm_planned::AsmPlanned::ClevisPin
+                    | super::asm_planned::AsmPlanned::SecurePin
+                    | super::asm_planned::AsmPlanned::RadialPin
                     | super::asm_planned::AsmPlanned::VBelts
                     | super::asm_planned::AsmPlanned::SyncBelts
                     | super::asm_planned::AsmPlanned::RollerChains
@@ -3592,9 +3598,10 @@ impl PartDialog {
                     self.places_list_ui(ui);
                 }
             }
-            Check(label, _) | Num(label, ..)
+            Check(label, _) | Num(label, ..) | Combo(label, ..)
                 if super::bolted::row_hidden(self, at.0, label)
-                    || super::gear_window::row_hidden(self, at.0, label) => {}
+                    || super::gear_window::row_hidden(self, at.0, label)
+                    || super::cam_window::row_hidden(self, at.0, label) => {}
             Check(label, on) => {
                 let off = self
                     .kind
@@ -4136,7 +4143,14 @@ impl CadCraftApp {
             let preview = Self::gear_preview_state(&d)
                 .filter(|_| super::gear_key::is_spur(&d))
                 .or_else(|| {
-                    super::belt_window::which_of(&d).and_then(|_| Self::belt_preview_state())
+                    super::belt_window::which_of(&d)
+                        .and_then(|_| Self::belt_preview_state())
+                        .or_else(|| {
+                            super::cam_window::which_of(&d).and_then(|_| Self::cam_preview_state())
+                        })
+                        .or_else(|| {
+                            super::pin_window::which_of(&d).and_then(|_| Self::pin_preview_state())
+                        })
                 });
             self.layout
                 .place("design_generator", ctx.content_rect(), true, w)
@@ -4209,6 +4223,8 @@ impl CadCraftApp {
                                 if super::gear_key::is_spur(&d) {
                                     super::gear_picture::picture(&mut d, ui);
                                 }
+                                super::cam_picture::picture(&mut d, ui);
+                                super::pin_picture::picture(&mut d, ui);
                                 super::belt_picture::picture(&mut d, ui);
                                 super::gear_key::results_pane(&mut d, ui);
                             });
@@ -4468,7 +4484,13 @@ impl CadCraftApp {
                 }
             }
             Planned::Asm(
-                super::asm_planned::AsmPlanned::VBelts
+                super::asm_planned::AsmPlanned::DiscCam
+                | super::asm_planned::AsmPlanned::LinearCam
+                | super::asm_planned::AsmPlanned::CylindricalCam
+                | super::asm_planned::AsmPlanned::ClevisPin
+                | super::asm_planned::AsmPlanned::SecurePin
+                | super::asm_planned::AsmPlanned::RadialPin
+                | super::asm_planned::AsmPlanned::VBelts
                 | super::asm_planned::AsmPlanned::SyncBelts
                 | super::asm_planned::AsmPlanned::RollerChains,
             ) => {
