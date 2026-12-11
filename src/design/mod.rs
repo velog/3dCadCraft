@@ -17,14 +17,18 @@ pub mod chain;
 pub mod disc_spring;
 pub mod explain;
 pub mod explain_belts;
+pub mod explain_calcs;
 pub mod explain_cams;
 pub mod explain_springs;
 pub mod extension_spring;
 pub mod fit_note;
 pub mod gear;
 pub mod gear_model;
+pub mod hub;
 pub mod key;
+pub mod limits_fits;
 pub mod pin;
+pub mod power_screw;
 pub mod rack;
 pub mod record;
 pub mod reference;
@@ -33,6 +37,7 @@ pub mod shaft_calc;
 pub mod spring;
 pub mod spring_model;
 pub mod torsion_spring;
+pub mod weld;
 pub mod wire_mesh;
 
 /// Standard gravity, mm/s².

@@ -1,0 +1,13 @@
+{
+  "calculator": "design.limits_fits",
+  "cases": [
+    { "id": "iso286-50-h7g6", "source": "ISO 286 deviations as widely published: Ø50 H7 (+25/0), g6 (−9/−25)",
+      "calc": "fit", "inputs": { "size": 50.0, "hole": 1, "shaft": 7 },
+      "expected": [ { "output": "min_um", "value": 9.0, "unit": "µm", "tolerance": 1e-9, "why": "EI − es" },
+                    { "output": "max_um", "value": 50.0, "unit": "µm", "tolerance": 1e-9, "why": "ES − ei" } ] },
+    { "id": "iso286-40-h7p6", "source": "ISO 286 deviations as widely published: Ø40 H7 (+25/0), p6 (+42/+26)",
+      "calc": "fit", "inputs": { "size": 40.0, "hole": 1, "shaft": 19 },
+      "expected": [ { "output": "min_um", "value": -42.0, "unit": "µm", "tolerance": 1e-9, "why": "EI − es" },
+                    { "output": "max_um", "value": -1.0, "unit": "µm", "tolerance": 1e-9, "why": "ES − ei" } ] }
+  ]
+}

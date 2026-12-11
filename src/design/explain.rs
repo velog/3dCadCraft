@@ -22,6 +22,7 @@ pub const BEARING: &str = "design.bearing";
 pub const SPRING: &str = "design.compression_spring";
 
 use super::explain_belts as belts;
+use super::explain_calcs as calcs;
 use super::explain_springs as springs;
 
 /// What a field is.
@@ -70,6 +71,7 @@ pub fn input(generator: &str, id: &str) -> Option<&'static Entry> {
         .or_else(|| cams::find(cams::INPUTS, generator, id))
         .or_else(|| belts::find(belts::INPUTS, generator, id))
         .or_else(|| springs::find(springs::INPUTS, generator, id))
+        .or_else(|| calcs::find(calcs::INPUTS, generator, id))
 }
 
 /// The entry of result `id` of `generator`.
@@ -80,6 +82,7 @@ pub fn result(generator: &str, id: &str) -> Option<&'static Entry> {
         .or_else(|| cams::find(cams::RESULTS, generator, id))
         .or_else(|| belts::find(belts::RESULTS, generator, id))
         .or_else(|| springs::find(springs::RESULTS, generator, id))
+        .or_else(|| calcs::find(calcs::RESULTS, generator, id))
 }
 
 /// The formula of result `id` of `generator`.
@@ -100,6 +103,7 @@ pub fn formula(generator: &str, id: &str) -> Option<&'static Formula> {
                 .iter()
                 .find(|f| f.id == id && springs::formula_of(f, generator))
         })
+        .or_else(|| calcs::formula(generator, id))
 }
 
 /// Every formula of `generator`, in the order of its results.
@@ -116,6 +120,7 @@ pub fn formulas(generator: &str) -> impl Iterator<Item = &'static Formula> + '_ 
                 .iter()
                 .filter(move |f| springs::formula_of(f, generator)),
         )
+        .chain(calcs::formulas_of(generator))
 }
 
 /// The calculation's assumptions and limits as a whole.
@@ -149,6 +154,7 @@ pub fn method(generator: &str) -> &'static str {
         g if cams::is_cam(g) => cams::method(g),
         g if belts::is_drive(g) => belts::method(g),
         g if springs::is_spring(g) => springs::method(g),
+        g if calcs::is_calc(g) => calcs::method(g),
         _ => "",
     }
 }

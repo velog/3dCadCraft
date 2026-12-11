@@ -311,6 +311,7 @@ pub(super) fn lines_of(d: &PartDialog) -> Option<Lines> {
             .map(|w| super::belt_window::lines(w, d))
             .or_else(|| super::cam_window::lines_of(d))
             .or_else(|| super::pin_window::lines_of(d))
+            .or_else(|| super::calc_window::lines_of(d))
     }
 }
 
