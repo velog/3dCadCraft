@@ -331,7 +331,7 @@ fn coiled(
     Ok(())
 }
 
-/// A Belleville set's half section (the axis at the left), its sizes.
+/// A Belleville set's section through the axis (both halves), its sizes.
 #[allow(clippy::too_many_arguments)]
 fn belleville(
     painter: &egui::Painter,
@@ -348,80 +348,83 @@ fn belleville(
     let h = disc.cone_height() - s;
     let total = set.height(s);
     let gh = total / set.in_series() as f64;
-    let margin = 36.0;
-    let w = disc.outer / 2.0;
-    let sx = (f64::from(rect.width()) - 2.0 * margin - 40.0) / w.max(1e-6);
-    let sy = (f64::from(rect.height()) - 2.0 * margin - 14.0) / total.max(1e-6);
+    // Room above for the diameters, below for the heights.
+    let (top_room, bottom_room, side) = (52.0f32, 34.0f32, 40.0f32);
+    let sx = f64::from(rect.width() - 2.0 * side) / disc.outer.max(1e-6);
+    let sy = f64::from(rect.height() - top_room - bottom_room) / total.max(1e-6);
     let sc = sx.min(sy).max(1e-6);
-    let m32 = margin as f32;
-    let base = Pos2::new(rect.left() + m32 + 30.0, rect.bottom() - m32 - 4.0);
+    let base = Pos2::new(
+        rect.center().x,
+        rect.top()
+            + top_room
+            + (rect.height() - top_room - bottom_room) / 2.0
+            + (total * sc / 2.0) as f32,
+    );
     let to = |r: f64, z: f64| base + Vec2::new((r * sc) as f32, -(z * sc) as f32);
     let sec = disc.section(h);
     for g in 0..set.in_series() {
         let turned = (g % 2 == 1) != flip;
         for j in 0..set.in_parallel() {
-            let off = g as f64 * gh + j as f64 * disc.thickness;
-            let poly: Vec<Pos2> = sec
-                .iter()
-                .map(|q| {
-                    let z = if turned {
-                        g as f64 * gh + gh - (j as f64 * disc.thickness + q[1])
-                    } else {
-                        off + q[1]
-                    };
-                    to(q[0], z)
-                })
-                .collect();
-            painter.add(egui::Shape::convex_polygon(
-                poly,
-                metal.gamma_multiply(0.85),
-                Stroke::new(1.0, metal),
-            ));
+            let off = j as f64 * disc.thickness;
+            for side in [1.0, -1.0] {
+                let poly: Vec<Pos2> = sec
+                    .iter()
+                    .map(|q| {
+                        let z = if turned {
+                            g as f64 * gh + gh - (off + q[1])
+                        } else {
+                            g as f64 * gh + off + q[1]
+                        };
+                        to(side * q[0], z)
+                    })
+                    .collect();
+                painter.add(egui::Shape::convex_polygon(
+                    poly,
+                    metal.gamma_multiply(0.85),
+                    Stroke::new(1.0, metal),
+                ));
+            }
         }
     }
     // The axis.
     painter.line_segment(
-        [to(0.0, -1.0), to(0.0, total + 1.0)],
+        [to(0.0, -total * 0.15), to(0.0, total * 1.15)],
         Stroke::new(0.8, ink.gamma_multiply(0.4)),
     );
     let f = super::spring_window::fmt_num;
-    let top = to(0.0, total).y - 12.0;
-    for (r, label, sym) in [
+    for (k, (r, label, sym)) in [
         (disc.outer / 2.0, "Outside Diameter", "De = "),
         (disc.inner / 2.0, "Inside Diameter", "Di = "),
-    ] {
-        let (p0, p1) = (Pos2::new(to(0.0, 0.0).x, top), Pos2::new(to(r, 0.0).x, top));
-        let y = if label.starts_with("Out") {
-            top - 22.0
-        } else {
-            top
-        };
-        dim_line(painter, Pos2::new(p0.x, y), Pos2::new(p1.x, y), ink);
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let y = rect.top() + 14.0 + 24.0 * k as f32;
+        let (p0, p1) = (
+            Pos2::new(to(-r, 0.0).x, y + 8.0),
+            Pos2::new(to(r, 0.0).x, y + 8.0),
+        );
+        dim_line(painter, p0, p1, ink);
         dims.push(Dim {
             label,
             text: format!("{sym}{}", f(2.0 * r)),
-            at: Pos2::new(p1.x + 34.0, y),
+            at: Pos2::new(rect.center().x + 60.0 * (k as f32 * 2.0 - 1.0), y),
             unit: " mm",
             value: 2.0 * r,
         });
     }
-    let right = to(disc.outer / 2.0, 0.0).x + 16.0;
+    let x = to(disc.outer / 2.0, 0.0).x + 12.0;
     dim_line(
         painter,
-        Pos2::new(right, to(0.0, 0.0).y),
-        Pos2::new(right, to(0.0, total).y),
+        Pos2::new(x, to(0.0, 0.0).y),
+        Pos2::new(x, to(0.0, total).y),
         ink,
     );
-    dims.push(Dim {
-        label: "",
-        text: format!("L = {}", f(total)),
-        at: Pos2::new(right + 30.0, (to(0.0, 0.0).y + to(0.0, total).y) / 2.0),
-        unit: " mm",
-        value: total,
-    });
+    let y = rect.bottom() - 14.0;
     for (k, (label, sym, v)) in [
         ("Thickness", "t = ", disc.thickness),
         ("Free Height", "H0 = ", disc.free_height),
+        ("", "L = ", total),
     ]
     .into_iter()
     .enumerate()
@@ -429,7 +432,7 @@ fn belleville(
         dims.push(Dim {
             label,
             text: format!("{sym}{}", f(v)),
-            at: Pos2::new(rect.right() - 50.0, rect.bottom() - 54.0 + 18.0 * k as f32),
+            at: Pos2::new(rect.left() + 50.0 + 90.0 * k as f32, y),
             unit: " mm",
             value: v,
         });

@@ -231,6 +231,16 @@ mod tests {
         assert!(tube(&[[0.0; 3], [0.0; 3]], 1.0, 8).is_err());
     }
 
+    /// A stretched wire keeps its point count; its part must still get a new
+    /// body signature, or the display cache shows the old shape.
+    #[test]
+    fn stretched_mesh_has_a_new_signature() {
+        let wire = |len: f64| -> Vec<V3> { (0..=10).map(|k| [0.0, 0.0, k as f64 * len]).collect() };
+        let a = mesh_part("A", &tube(&wire(5.0), 1.0, 16).unwrap()).unwrap();
+        let b = mesh_part("A", &tube(&wire(7.0), 1.0, 16).unwrap()).unwrap();
+        assert_ne!(a.body_signature(), b.body_signature());
+    }
+
     /// A turned rectangle: π (Ro² − Ri²) h; it faces out.
     #[test]
     fn revolved_ring() {
