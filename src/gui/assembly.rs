@@ -2382,6 +2382,8 @@ impl CadCraftApp {
         self.pattern_preview_scene(g);
         self.shaft_preview_scene(g);
         self.gear_preview_scene(g);
+        self.cam_preview_scene(g);
+        self.pin_preview_scene(g);
         self.belt_preview_scene(g);
         self.spring_preview_scene(g);
     }
@@ -2869,6 +2871,9 @@ impl CadCraftApp {
         self.bolt_follow();
         self.shaft_follow(&ctx);
         self.gear_follow(&ctx);
+        self.cam_follow(&ctx);
+        self.pin_follow();
+        self.pin_preview_follow(&ctx);
         self.belt_follow(&ctx);
         self.spring_follow(&ctx);
         self.design_follow();

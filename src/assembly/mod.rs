@@ -14,6 +14,7 @@ pub mod belt_drive;
 pub mod bolted;
 pub mod bom;
 pub mod browser;
+pub mod cam_drive;
 pub mod context;
 pub mod copy;
 pub mod create;

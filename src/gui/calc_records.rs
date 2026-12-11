@@ -99,6 +99,12 @@ fn planned_of(command: &str) -> Option<AsmPlanned> {
         crate::design::explain_springs::EXTENSION => AsmPlanned::ExtensionSpring,
         crate::design::explain_springs::TORSION => AsmPlanned::TorsionSpring,
         crate::design::explain_springs::BELLEVILLE => AsmPlanned::BellevilleSpring,
+        crate::design::explain_cams::DISC => AsmPlanned::DiscCam,
+        crate::design::explain_cams::LINEAR => AsmPlanned::LinearCam,
+        crate::design::explain_cams::CYLINDRICAL => AsmPlanned::CylindricalCam,
+        crate::design::explain_cams::CLEVIS => AsmPlanned::ClevisPin,
+        crate::design::explain_cams::SECURE => AsmPlanned::SecurePin,
+        crate::design::explain_cams::RADIAL => AsmPlanned::RadialPin,
         crate::design::explain_belts::V_BELTS => AsmPlanned::VBelts,
         crate::design::explain_belts::SYNC_BELTS => AsmPlanned::SyncBelts,
         crate::design::explain_belts::CHAINS => AsmPlanned::RollerChains,
@@ -1313,6 +1319,12 @@ impl CadCraftApp {
                 | AsmPlanned::TorsionSpring
                 | AsmPlanned::BellevilleSpring,
             ) => self.spring_kind_ok(d),
+            super::part_planned::Planned::Asm(
+                AsmPlanned::DiscCam | AsmPlanned::LinearCam | AsmPlanned::CylindricalCam,
+            ) => self.cam_ok(d),
+            super::part_planned::Planned::Asm(
+                AsmPlanned::ClevisPin | AsmPlanned::SecurePin | AsmPlanned::RadialPin,
+            ) => self.pin_ok(d),
             super::part_planned::Planned::Asm(
                 AsmPlanned::VBelts | AsmPlanned::SyncBelts | AsmPlanned::RollerChains,
             ) => self.belt_ok(d),
