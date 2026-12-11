@@ -194,6 +194,7 @@ pub(super) fn row_later(d: &PartDialog, label: &str) -> Option<&'static str> {
         Planned::Asm(AsmPlanned::VBelts | AsmPlanned::SyncBelts | AsmPlanned::RollerChains) => {
             super::belt_window::ROWS_LATER
         }
+        Planned::Asm(AsmPlanned::BeamColumn) => super::beam_window::ROWS_LATER,
         _ => &[],
     };
     if let Some(why) = super::spring_window::row_off(d, label) {
@@ -311,6 +312,7 @@ pub(super) fn lines_of(d: &PartDialog) -> Option<Lines> {
             .map(|w| super::belt_window::lines(w, d))
             .or_else(|| super::cam_window::lines_of(d))
             .or_else(|| super::pin_window::lines_of(d))
+            .or_else(|| super::beam_window::lines_of(d))
     }
 }
 

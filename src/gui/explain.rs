@@ -218,6 +218,7 @@ pub(super) fn generator_of(d: &super::part_planned::PartDialog) -> Option<&'stat
         Planned::Asm(A::VBelts) => Some(crate::design::explain_belts::V_BELTS),
         Planned::Asm(A::SyncBelts) => Some(crate::design::explain_belts::SYNC_BELTS),
         Planned::Asm(A::RollerChains) => Some(crate::design::explain_belts::CHAINS),
+        Planned::Asm(A::BeamColumn) => Some(crate::design::explain_beam::BEAM),
         _ => None,
     }
 }
@@ -257,6 +258,7 @@ mod tests {
             (A::VBelts, crate::design::explain_belts::V_BELTS),
             (A::SyncBelts, crate::design::explain_belts::SYNC_BELTS),
             (A::RollerChains, crate::design::explain_belts::CHAINS),
+            (A::BeamColumn, crate::design::explain_beam::BEAM),
         ] {
             for page in kind.pages() {
                 for r in page.1 {

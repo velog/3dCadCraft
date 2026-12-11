@@ -588,6 +588,56 @@ const TABLE: &[(&str, &str)] = &[
         "Drawn to scale; click a dimension to change it",
         "В мащаб; щракнете размер, за да го промените",
     ),
+    ("Supports", "Опори"),
+    ("Force", "Сила"),
+    ("Torque", "Усукващ момент"),
+    ("Delete", "Изтрий"),
+    ("Loads", "Натоварвания"),
+    ("Fixed Support", "Неподвижна опора"),
+    ("Free Support", "Подвижна опора"),
+    ("Restraint", "Запъване"),
+    ("Axial Force", "Осова сила"),
+    ("Continuous Load", "Разпределено натоварване"),
+    ("Bending Moment", "Огъващ момент"),
+    (
+        "Adds it at the beam's middle",
+        "Добавя го в средата на гредата",
+    ),
+    ("Graph", "Графика"),
+    (
+        "Shear Force, vertical plane",
+        "Срязваща сила, вертикална равнина",
+    ),
+    (
+        "Bending Moment, vertical plane",
+        "Огъващ момент, вертикална равнина",
+    ),
+    (
+        "Deflection Angle, vertical plane",
+        "Ъгъл на провисване, вертикална равнина",
+    ),
+    (
+        "Deflection, vertical plane",
+        "Провисване, вертикална равнина",
+    ),
+    (
+        "Shear Force, horizontal plane",
+        "Срязваща сила, хоризонтална равнина",
+    ),
+    (
+        "Bending Moment, horizontal plane",
+        "Огъващ момент, хоризонтална равнина",
+    ),
+    (
+        "Deflection Angle, horizontal plane",
+        "Ъгъл на провисване, хоризонтална равнина",
+    ),
+    (
+        "Deflection, horizontal plane",
+        "Провисване, хоризонтална равнина",
+    ),
+    ("Reduced Stress", "Еквивалентно напрежение"),
+    ("Beams and Columns", "Греди и колони"),
     (
         "Click to type the value",
         "Щракнете, за да въведете стойността",

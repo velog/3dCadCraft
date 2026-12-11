@@ -1551,55 +1551,7 @@ impl AsmPlanned {
                     ),
                 ],
             )],
-            BeamColumn => &[
-                Page(
-                    "Model",
-                    &[
-                        Sel(
-                            "member",
-                            "Frame Member",
-                            "select the member to check",
-                            MEMBERS,
-                        ),
-                        Num("Beam Length", 1000.0, " mm"),
-                        Combo(
-                            "Material",
-                            &[
-                                "Steel S235",
-                                "Steel S355",
-                                "Stainless Steel 304",
-                                "Aluminium 6061-T6",
-                            ],
-                            0,
-                        ),
-                        Head("Supports"),
-                        Combo("Support A", &["Fixed", "Pinned", "Free"], 1),
-                        Combo("Support B", &["Fixed", "Pinned", "Free"], 1),
-                    ],
-                ),
-                Page(
-                    "Loads",
-                    &[
-                        Combo(
-                            "Load",
-                            &["Force", "Continuous Load", "Bending Moment", "Axial Force"],
-                            0,
-                        ),
-                        Num("Force", 1000.0, " N"),
-                        Num("Position", 500.0, " mm"),
-                        Num("Angle", 270.0, "°"),
-                    ],
-                ),
-                Page(
-                    "Calculation",
-                    &[
-                        Radio("Calculation", &["Beam", "Column", "Beam and Column"], 0),
-                        Num("Safety Factor", 1.5, ""),
-                        Check("Include Own Weight", true),
-                        Button("Calculate"),
-                    ],
-                ),
-            ],
+            BeamColumn => super::beam_window::PAGES,
             Shaft => &[Page(
                 "Design",
                 &[

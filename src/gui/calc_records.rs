@@ -108,6 +108,7 @@ fn planned_of(command: &str) -> Option<AsmPlanned> {
         crate::design::explain_belts::V_BELTS => AsmPlanned::VBelts,
         crate::design::explain_belts::SYNC_BELTS => AsmPlanned::SyncBelts,
         crate::design::explain_belts::CHAINS => AsmPlanned::RollerChains,
+        crate::design::explain_beam::BEAM => AsmPlanned::BeamColumn,
         _ => return None,
     })
 }
@@ -126,9 +127,25 @@ fn dialog_inputs(d: &PartDialog) -> serde_json::Value {
         command: kind_of(d).unwrap_or_default().to_owned(),
         index: 0,
         values: d.values(),
-        extra: Default::default(),
+        extra: if super::beam_window::is_beam(d) {
+            d.beam.to_extra()
+        } else {
+            Default::default()
+        },
     };
     serde_json::to_value(e).unwrap_or_default()
+}
+
+/// The panel of a stored generator input (the Beam and Column Calculator's
+/// supports and loads too).
+fn dialog_from(p: AsmPlanned, e: &crate::design::Element) -> PartDialog {
+    let mut d = PartDialog::from_values(p, &e.values);
+    if p == AsmPlanned::BeamColumn
+        && let Some(b) = super::beam_window::BeamList::from_extra(&e.extra)
+    {
+        d.beam = b;
+    }
+    d
 }
 
 /// The calculation of panel `d` as a revision with `inputs`.
@@ -153,6 +170,14 @@ pub(super) fn revision_from_dialog(d: &PartDialog, inputs: serde_json::Value) ->
             &super::gear_key::value_text(d, &v),
             unit,
         );
+    }
+    if super::beam_window::is_beam(d) {
+        for (label, text) in d.beam.input_lines() {
+            rev.input(&label, "", &text, "");
+        }
+        if let Ok(c) = super::beam_window::calculate(d, &d.beam) {
+            rev.graphs = super::beam_window::graphs(&c);
+        }
     }
     rev.results = lines.rows;
     for w in lines.warnings {
@@ -194,7 +219,7 @@ pub(super) fn revision_from_inputs(
     };
     let e: crate::design::Element =
         serde_json::from_value(inputs.clone()).map_err(|e| format!("the stored input: {e}"))?;
-    let d = PartDialog::from_values(p, &e.values);
+    let d = dialog_from(p, &e);
     revision_from_dialog(&d, inputs.clone()).ok_or_else(|| "nothing to calculate".into())
 }
 
@@ -229,6 +254,7 @@ fn kind_icon(kind: &str) -> Icon {
         crate::design::explain_springs::BELLEVILLE => Icon::Belleville,
         record::BOLTED => Icon::Bolt,
         record::FRAME_ANALYSIS => Icon::BeamColumn,
+        crate::design::explain_beam::BEAM => Icon::BeamColumn,
         _ => Icon::CalcReport,
     }
 }
@@ -404,6 +430,52 @@ impl CadCraftApp {
         let mut rec = CalcRecord::new(kind, &name, rev);
         rec.owners = owners;
         self.calc_save(doc, rec);
+    }
+
+    /// OK of the Beam and Column Calculator: the panel's calculation as a
+    /// record owned by frame member `member` (an occurrence of the active
+    /// assembly; a member of a frame subassembly names the record only), a
+    /// new revision of the member's last one. One Undo step; the record's
+    /// name.
+    pub(super) fn beam_save(
+        &mut self,
+        d: &PartDialog,
+        member: Option<u32>,
+    ) -> Result<String, String> {
+        let kind = crate::design::explain_beam::BEAM;
+        let rev = revision_from_dialog(d, dialog_inputs(d)).ok_or("nothing to calculate")?;
+        let pick = d
+            .picks_of("member")
+            .first()
+            .map(|w| super::frame_select::pick_name(w).to_owned());
+        let owner = member.filter(|&o| {
+            self.assembly()
+                .and_then(|a| a.find(o))
+                .is_some_and(|x| Some(&x.name) == pick.as_ref())
+        });
+        let name = pick.unwrap_or_else(|| d.kind.title().to_owned());
+        let doc = self.part_id;
+        let title = d.kind.title();
+        self.calcs_edit(doc, title, |c| {
+            if let Some(o) = owner {
+                let who = Owner::occurrence(o);
+                if let Some(id) = c
+                    .records
+                    .iter()
+                    .rev()
+                    .find(|r| r.kind == kind && r.owners.contains(&who))
+                    .map(|r| r.id)
+                    && let Some(r) = c.get_mut(id)
+                {
+                    r.push_revision(rev);
+                    return Ok(r.name.clone());
+                }
+                let id = c.add(CalcRecord::new(kind, &name, rev).owned_by(who));
+                return Ok(c.get(id).map(|r| r.name.clone()).unwrap_or_default());
+            }
+            let id = c.add(CalcRecord::new(kind, &name, rev));
+            Ok(c.get(id).map(|r| r.name.clone()).unwrap_or_default())
+        })
     }
 
     /// Save Calculation of the open generator: a record without a component
@@ -680,7 +752,7 @@ impl CadCraftApp {
             )));
             return;
         };
-        let mut d = PartDialog::from_values(p, &e.values);
+        let mut d = dialog_from(p, &e);
         d.active = None;
         self.part_planned = Some(d);
     }

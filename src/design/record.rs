@@ -201,6 +201,7 @@ pub fn kind_title(kind: &str) -> String {
         super::explain_springs::BELLEVILLE => "Belleville Springs".into(),
         BOLTED => "Bolted Connections".into(),
         FRAME_ANALYSIS => "Frame Analysis".into(),
+        super::explain_beam::BEAM => "Beams and Columns".into(),
         super::explain_cams::DISC => "Disc Cams".into(),
         super::explain_cams::LINEAR => "Linear Cams".into(),
         super::explain_cams::CYLINDRICAL => "Cylindrical Cams".into(),

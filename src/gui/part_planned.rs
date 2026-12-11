@@ -1850,6 +1850,7 @@ impl Planned {
                     | super::asm_planned::AsmPlanned::Notch
                     | super::asm_planned::AsmPlanned::EditFrame
                     | super::asm_planned::AsmPlanned::FrameMemberInfo
+                    | super::asm_planned::AsmPlanned::BeamColumn
                     | super::asm_planned::AsmPlanned::PlaceImported
                     | super::asm_planned::AsmPlanned::BoltedConnection
                     | super::asm_planned::AsmPlanned::Shaft
@@ -2183,6 +2184,8 @@ pub(super) struct PartDialog {
     pub shaft: super::shaft::ShaftPanel,
     /// Spur Gears: the preview and the proposal from picks (`gui/gear_window.rs`).
     pub gear: super::gear_window::GearPanel,
+    /// Beam and Column Calculator's supports and loads.
+    pub beam: super::beam_window::BeamList,
     /// Simplify: the preset the fields were last filled from (`gui/simplify.rs`).
     pub simplify_preset: Option<usize>,
     /// Edit of generated machine elements (gears, key, bearing, spring): the
@@ -2426,6 +2429,7 @@ impl PartDialog {
             bolt: Default::default(),
             shaft: Default::default(),
             gear: Default::default(),
+            beam: Default::default(),
             simplify_preset: None,
             element_edit: Vec::new(),
             busy: false,
@@ -3034,6 +3038,9 @@ impl PartDialog {
 
     /// Rule Fillet's rule tabs appear one by one: the next is there once the last has a source.
     fn tab_hidden(&self, ti: usize) -> bool {
+        if super::beam_window::tab_hidden(self, ti) {
+            return true;
+        }
         if self.kind != Planned::Part(PartPlanned::RuleFillet) || ti == 0 || ti >= RULE_TABS {
             return false;
         }
@@ -3468,6 +3475,9 @@ impl PartDialog {
                 ui.label(RichText::new(t).strong());
                 ui.end_row();
             }
+            Note(t) if t == super::beam_window::LIST && super::beam_window::is_beam(self) => {
+                super::beam_window::list_ui(self, ui);
+            }
             Note(t) if t == super::repair::RESULTS && super::repair::is_repair(self) => {
                 super::repair::results_ui(self, ui);
             }
@@ -3604,7 +3614,8 @@ impl PartDialog {
             Check(label, _) | Num(label, ..) | Combo(label, ..)
                 if super::bolted::row_hidden(self, at.0, label)
                     || super::gear_window::row_hidden(self, at.0, label)
-                    || super::cam_window::row_hidden(self, at.0, label) => {}
+                    || super::cam_window::row_hidden(self, at.0, label)
+                    || super::beam_window::row_hidden(self, at.0, label) => {}
             Check(label, on) => {
                 let off = self
                     .kind
@@ -4231,6 +4242,7 @@ impl CadCraftApp {
                                 }
                                 super::cam_picture::picture(&mut d, ui);
                                 super::pin_picture::picture(&mut d, ui);
+                                super::beam_picture::picture(&mut d, ui);
                                 super::belt_picture::picture(&mut d, ui);
                                 super::spring_picture::picture(&mut d, ui);
                                 super::gear_key::results_pane(&mut d, ui);
@@ -4433,6 +4445,11 @@ impl CadCraftApp {
             }
             Planned::Asm(super::asm_planned::AsmPlanned::FrameChange) => {
                 if self.change_ok(&d) {
+                    self.part_planned = None;
+                }
+            }
+            Planned::Asm(super::asm_planned::AsmPlanned::BeamColumn) => {
+                if self.beam_ok(&d) {
                     self.part_planned = None;
                 }
             }

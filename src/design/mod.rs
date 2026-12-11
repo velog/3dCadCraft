@@ -8,6 +8,7 @@
 //! Machine Design* (1909, keys and springs).
 //! Units: N, mm, MPa (N/mm²), N·mm, radians, unless a function says otherwise.
 
+pub mod beam_column;
 pub mod bearing;
 pub mod belt;
 pub mod belt_model;
@@ -16,6 +17,7 @@ pub mod cam_model;
 pub mod chain;
 pub mod disc_spring;
 pub mod explain;
+pub mod explain_beam;
 pub mod explain_belts;
 pub mod explain_cams;
 pub mod explain_springs;
