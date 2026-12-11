@@ -189,8 +189,10 @@ pub const BOLTED: &str = "design.bolted";
 
 /// The display name of a record kind (the browser's sub-folders).
 pub fn kind_title(kind: &str) -> String {
-    use super::explain::{BEARING, GEARS, KEY, SHAFT, SPRING};
+    use super::explain::{BEARING, BEVEL, GEARS, KEY, SHAFT, SPRING, WORM};
     match kind {
+        BEVEL => "Bevel Gears".into(),
+        WORM => "Worm Gears".into(),
         SHAFT => "Shafts".into(),
         GEARS => "Spur Gears".into(),
         KEY => "Keys".into(),

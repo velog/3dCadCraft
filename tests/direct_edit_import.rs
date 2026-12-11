@@ -1,7 +1,7 @@
 //! Direct Edit on imported STEP bodies (`docs/spec/5.5a-direct-edit.md`, Imported bodies): planes
 //! and cylinders of a supplier's part are moved, pulled and resized like those of a modelled
-//! part; cones, B-spline faces and rounds that the kernel's offset cannot follow are refused, and
-//! a refusal leaves the part as it was (rule 5).
+//! part, and so is a B-spline dome; cones and rounds that the kernel's offset cannot follow are
+//! refused, and a refusal leaves the part as it was (rule 5).
 
 use std::f64::consts::PI;
 
@@ -145,15 +145,28 @@ fn a_cone_face_offset_is_refused() {
     );
 }
 
+/// A B-spline dome (a hemisphere of r 20 on its base) offset 1 mm is the hemisphere of r 21: the
+/// kernel refused it ("opens across its seam") until the solidcore pin of 2026-12-08.
 #[test]
-fn a_b_spline_face_offset_is_refused() {
-    refuses(
-        "tests/step_corpus/conformance/dome_nurbs.step",
-        |s| matches!(s, FaceShape::Other),
-        |r| DirectStep::Offset {
+fn a_b_spline_dome_is_offset() {
+    let mut p = import("tests/step_corpus/conformance/dome_nurbs.step");
+    let hemisphere = |r: Real| 2.0 / 3.0 * PI * r.powi(3);
+    assert!((volume(&p) - hemisphere(20.0)).abs() < 1e-2 * hemisphere(20.0));
+    let (_, r, _) = face(&p, |s| matches!(s, FaceShape::Other));
+    edit(
+        &mut p,
+        DirectStep::Offset {
             faces: vec![r],
             distance: 1.0,
         },
+    )
+    .unwrap();
+    assert!(p.feature_health.is_empty(), "{:?}", p.feature_health);
+    let v = volume(&p);
+    assert!(
+        (v - hemisphere(21.0)).abs() < 1e-3 * hemisphere(21.0),
+        "{v} vs {}",
+        hemisphere(21.0)
     );
 }
 
