@@ -308,7 +308,7 @@ impl LoftFeature {
     /// Whether it needs the guided builder (rails, a centre line, Area
     /// Loft, conditions, point mapping, Closed Loop, a rounded tip or a
     /// pointed tip with more than one other section). Merge Tangent Faces
-    /// takes it too, but only where it can merge (see [`Self::build_in`]).
+    /// takes it too, but only where it can merge (see `build_in`).
     pub fn guided(&self) -> bool {
         let points = self
             .sections

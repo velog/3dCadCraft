@@ -659,6 +659,249 @@ const TABLE: &[(&str, &str)] = &[
         "Ширината на зъбите на колело 1.",
     ),
     (
+        "The module at the gears' outer (back) end: pitch diameter = module × teeth there; the teeth shrink towards the apex.",
+        "Модулът при външния (задния) край на колелата: делителният диаметър там = модул × зъби; зъбите намаляват към върха на конуса.",
+    ),
+    (
+        "Chosen for strength like a spur gear's; standard series 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10 mm.",
+        "Избира се по якост както при цилиндрично колело; стандартен ред 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10 mm.",
+    ),
+    (
+        "Too small; the teeth break in bending.",
+        "Твърде малък: зъбите се чупят при огъване.",
+    ),
+    (
+        "Too large; large, heavy gears for the load.",
+        "Твърде голям: големи и тежки колела за товара.",
+    ),
+    (
+        "The angle between the two shafts; the pitch cones' angles add up to it.",
+        "Ъгълът между двата вала; ъглите на делителните конуси дават сбор равен на него.",
+    ),
+    (
+        "90° for most right-angle drives; any angle between 5° and 175° is possible.",
+        "90° за повечето ъглови предавки; възможен е всеки ъгъл между 5° и 175°.",
+    ),
+    (
+        "The length of the teeth along the cone, measured from the back end towards the apex.",
+        "Дължината на зъбите по конуса, от задния край към върха.",
+    ),
+    (
+        "Up to a third of the cone distance R and up to 10 modules.",
+        "До една трета от конусното разстояние R и до 10 модула.",
+    ),
+    (
+        "Too narrow; high bending stress, short life.",
+        "Твърде тясно: голямо огъвно напрежение, кратък живот.",
+    ),
+    (
+        "Too wide; the small end's teeth become tiny and carry little; the load gathers at one end.",
+        "Твърде широко: зъбите при малкия край стават много малки и носят малко; товарът се събира в единия край.",
+    ),
+    (
+        "The pinion's teeth (gear 1).",
+        "Зъбите на малкото колело (колело 1).",
+    ),
+    (
+        "16 or more for 20° gears; the virtual teeth z / cos γ decide undercut.",
+        "16 или повече при 20°; подрязването се определя от приведените зъби z / cos γ.",
+    ),
+    (
+        "Too few; the teeth are undercut and weak.",
+        "Твърде малко: зъбите са подрязани и слаби.",
+    ),
+    (
+        "The gear's teeth (gear 2); the ratio is z2 / z1.",
+        "Зъбите на голямото колело (колело 2); предавателното отношение е z2 / z1.",
+    ),
+    (
+        "The ratio of a bevel pair rarely exceeds 6.",
+        "Предавателното отношение на конична двойка рядко е над 6.",
+    ),
+    (
+        "Whether OK models the pinion as a part (Component), as a feature of a picked part (Feature) or not at all (No Model).",
+        "Дали OK моделира малкото колело като детайл (Component), като елемент в избран детайл (Feature) или изобщо не (No Model).",
+    ),
+    (
+        "Whether OK models the gear as a part (Component), as a feature of a picked part (Feature) or not at all (No Model).",
+        "Дали OK моделира колелото като детайл (Component), като елемент в избран детайл (Feature) или изобщо не (No Model).",
+    ),
+    ("Component.", "Component."),
+    (
+        "The power the pair transmits, at the pinion.",
+        "Мощността, която предава двойката, при малкото колело.",
+    ),
+    (
+        "The motor's rated power times the service factor of the machine.",
+        "Номиналната мощност на двигателя по експлоатационния коефициент на машината.",
+    ),
+    (
+        "The pinion's speed; with the power it gives the torque and the life in hours.",
+        "Оборотите на малкото колело; с мощността дават въртящия момент и живота в часове.",
+    ),
+    (
+        "The motor's speed, or the speed of the shaft the pinion sits on.",
+        "Оборотите на двигателя или на вала, на който е малкото колело.",
+    ),
+    (
+        "The worm's axial module, equal to the worm gear's transverse module: the axial pitch is π m.",
+        "Аксиалният модул на червяка, равен на челния модул на червячното колело: аксиалната стъпка е π m.",
+    ),
+    (
+        "Standard series 1, 1.25, 1.6, 2, 2.5, 3.15, 4, 5, 6.3, 8, 10 mm.",
+        "Стандартен ред 1, 1.25, 1.6, 2, 2.5, 3.15, 4, 5, 6.3, 8, 10 mm.",
+    ),
+    (
+        "Too small; the gear's teeth break in bending.",
+        "Твърде малък: зъбите на колелото се чупят при огъване.",
+    ),
+    (
+        "Too large; a large drive for the load.",
+        "Твърде голям: голяма предавка за товара.",
+    ),
+    (
+        "The flank angle of the worm's thread in its axial section.",
+        "Ъгълът на профила на нишката на червяка в аксиалното сечение.",
+    ),
+    (
+        "20°; 25° or 30° for lead angles above about 25°.",
+        "20°; 25° или 30° при ъгъл на подема над около 25°.",
+    ),
+    (
+        "The worm's pitch diameter in modules, d1 = q·m; with the starts it sets the lead angle (tan γ = z1 / q).",
+        "Делителният диаметър на червяка в модули, d1 = q·m; с броя на нишките определя ъгъла на подема (tan γ = z1 / q).",
+    ),
+    (
+        "8 to 16; smaller is more efficient, larger makes a stiffer worm.",
+        "8 до 16; по-малък дава по-висок к.п.д., по-голям — по-корав червяк.",
+    ),
+    (
+        "Too small; a thin worm that bends under the tooth forces.",
+        "Твърде малък: тънък червяк, който се огъва от силите в зацепването.",
+    ),
+    (
+        "Too large; a small lead angle, more sliding and lower efficiency (it may self-lock).",
+        "Твърде голям: малък ъгъл на подема, повече хлъзгане и по-нисък к.п.д. (може да се самозаключва).",
+    ),
+    (
+        "Whether OK models the worm as a part (Component), as a feature of a picked part (Feature) or not at all (No Model).",
+        "Дали OK моделира червяка като детайл (Component), като елемент в избран детайл (Feature) или изобщо не (No Model).",
+    ),
+    (
+        "The threads of the worm; one turn of the worm moves the gear by this many teeth.",
+        "Броят нишки на червяка; един оборот на червяка завърта колелото с толкова зъба.",
+    ),
+    (
+        "1 for large ratios and self-locking drives, 2–4 for efficiency.",
+        "1 за големи предавателни отношения и самозаключващи предавки, 2–4 за по-висок к.п.д.",
+    ),
+    (
+        "One start; a large ratio, low efficiency, often self-locking.",
+        "Една нишка: голямо предавателно отношение, нисък к.п.д., често самозаключване.",
+    ),
+    (
+        "Many starts; efficient but a small ratio.",
+        "Много нишки: висок к.п.д., но малко предавателно отношение.",
+    ),
+    (
+        "The hand of the worm's thread (and of the gear's teeth); it decides which way the gear turns.",
+        "Посоката на нишката на червяка (и на зъбите на колелото); определя накъде се върти колелото.",
+    ),
+    ("Right.", "Дясна."),
+    (
+        "The length of the worm's thread; 0 takes the usual (11 + 0.06·z2)·m, rounded up to whole axial pitches.",
+        "Дължината на нарязаната част на червяка; 0 взема обичайната (11 + 0.06·z2)·m, закръглена нагоре до цели аксиални стъпки.",
+    ),
+    ("0 (the usual length).", "0 (обичайната дължина)."),
+    (
+        "Too short; fewer teeth in mesh, the load on one tooth grows.",
+        "Твърде къс: по-малко зъби в зацепване, товарът на един зъб расте.",
+    ),
+    (
+        "Whether OK models the worm gear as a part (Component), as a feature of a picked part (Feature) or not at all (No Model).",
+        "Дали OK моделира червячното колело като детайл (Component), като елемент в избран детайл (Feature) или изобщо не (No Model).",
+    ),
+    (
+        "The worm gear's teeth; the ratio is z2 / z1.",
+        "Зъбите на червячното колело; предавателното отношение е z2 / z1.",
+    ),
+    (
+        "28 or more (fewer need a larger pressure angle).",
+        "28 или повече (при по-малко е нужен по-голям ъгъл на профила).",
+    ),
+    (
+        "Too few; the teeth are undercut.",
+        "Твърде малко: зъбите са подрязани.",
+    ),
+    (
+        "The width of the worm gear.",
+        "Ширината на червячното колело.",
+    ),
+    (
+        "About 0.75 of the worm's tip diameter.",
+        "Около 0.75 от външния диаметър на червяка.",
+    ),
+    (
+        "Too narrow; high bending stress.",
+        "Твърде тясно: голямо огъвно напрежение.",
+    ),
+    (
+        "Wider than the worm's pitch diameter: its corners cannot touch the worm.",
+        "По-широко от делителния диаметър на червяка: краищата му не могат да докоснат червяка.",
+    ),
+    (
+        "The power at the worm (the input).",
+        "Мощността на червяка (входът).",
+    ),
+    (
+        "The worm's speed; the gear turns z2 / z1 times slower.",
+        "Оборотите на червяка; колелото се върти z2 / z1 пъти по-бавно.",
+    ),
+    (
+        "The motor's speed, 750–3000 rpm.",
+        "Оборотите на двигателя, 750–3000 об/мин.",
+    ),
+    (
+        "The friction between the worm's thread and the gear's teeth; it decides the efficiency and self-locking.",
+        "Триенето между нишката на червяка и зъбите на колелото; определя к.п.д. и самозаключването.",
+    ),
+    (
+        "0.03–0.05 for a hardened, ground steel worm on a bronze gear, well lubricated, at a few m/s of sliding; 0.08–0.1 slow or poorly lubricated.",
+        "0.03–0.05 за закален шлифован стоманен червяк с бронзово колело, добре смазани, при няколко m/s хлъзгане; 0.08–0.1 при бавно движение или лошо мазане.",
+    ),
+    (
+        "Higher; lower efficiency, more heat; the drive locks itself sooner.",
+        "По-голямо: по-нисък к.п.д., повече топлина; предавката се самозаключва по-лесно.",
+    ),
+    (
+        "The bending stress the worm gear's material takes in the tooth's root.",
+        "Огъвното напрежение, което материалът на червячното колело понася в основата на зъба.",
+    ),
+    (
+        "Tin bronze 50–80 MPa, cast iron 40–60 MPa.",
+        "Калаен бронз 50–80 MPa, чугун 40–60 MPa.",
+    ),
+    (
+        "From the bearing chosen in the list",
+        "От лагера, избран в списъка",
+    ),
+    (
+        "The cone distance follows from module, teeth and shaft angle",
+        "Конусното разстояние следва от модула, зъбите и ъгъла между валовете",
+    ),
+    (
+        "The pitch diameters follow from module and teeth",
+        "Делителните диаметри следват от модула и зъбите",
+    ),
+    (
+        "The centre distance follows from module, q and the gear's teeth",
+        "Междуосието следва от модула, q и зъбите на колелото",
+    ),
+    (
+        "The key's section b × h follows from the shaft's diameter (DIN 6885)",
+        "Сечението на шпонката b × h следва от диаметъра на вала (DIN 6885)",
+    ),
+    (
         "The width of gear 2's teeth.",
         "Ширината на зъбите на колело 2.",
     ),
@@ -1722,7 +1965,186 @@ const TABLE: &[(&str, &str)] = &[
         "The pressure the pins may bear on their projected area (pin diameter × bush length).",
         "Натискът, който шарнирите могат да понесат върху проекционната си площ (диаметър на болта × дължина на втулката).",
     ),
+    // ---- spring generators' results (spring_window, shown through lines_body)
+    ("Allowed Bending Stress", "Допустимо напрежение на огъване"),
+    ("Allowed Stress", "Допустимо напрежение"),
+    ("Body Length", "Дължина на тялото"),
+    ("Check", "Проверка"),
+    (
+        "Coiled Length at the Working Torque",
+        "Дължина на навивките при работния момент",
+    ),
+    ("Cone Height", "Височина на конуса"),
+    (
+        "Deflection at the Minimum Torque",
+        "Ъглова деформация при минималния момент",
+    ),
+    (
+        "Deflection at the Working Torque",
+        "Ъглова деформация при работния момент",
+    ),
+    (
+        "Deflection to Cone Height",
+        "Деформация спрямо височината на конуса",
+    ),
+    ("Deformation Energy", "Енергия на деформацията"),
+    ("Diameter Ratio", "Отношение на диаметрите"),
+    ("Discs in the Set", "Дискове в пакета"),
+    ("Force", "Сила"),
+    ("Free Angle Between Arms", "Свободен ъгъл между рамената"),
+    ("Free Length", "Свободна дължина"),
+    ("Height to Thickness", "Височина към дебелина"),
+    (
+        "Inside Diameter at the Working Torque",
+        "Вътрешен диаметър при работния момент",
+    ),
+    ("Installed Length L1", "Монтажна дължина L1"),
+    (
+        "Load at the Allowed Stress",
+        "Сила при допустимото напрежение",
+    ),
+    ("Minimum Load F1", "Минимална сила F1"),
+    ("Minimum Torque M1", "Минимален момент M1"),
+    ("Rate", "Коравина"),
+    ("Set Free Height", "Свободна височина на пакета"),
+    ("Set Loaded Height", "Височина на натоварения пакет"),
+    ("Set Stroke", "Ход на пакета"),
+    ("Spring Index", "Индекс на пружината"),
+    ("Spring Mass", "Маса на пружината"),
+    (
+        "Stress at the Initial Tension",
+        "Напрежение при началното натягане",
+    ),
+    (
+        "Stress at the Minimum Load",
+        "Напрежение при минималната сила",
+    ),
+    (
+        "Stress at the Minimum Torque",
+        "Напрежение при минималния момент",
+    ),
+    (
+        "Stress at the Working Load",
+        "Напрежение при работната сила",
+    ),
+    (
+        "Stress at the Working Torque",
+        "Напрежение при работния момент",
+    ),
+    (
+        "Torque at the Allowed Stress",
+        "Момент при допустимото напрежение",
+    ),
+    ("Total Hook Length", "Обща дължина на куките"),
+    ("Wire Length", "Дължина на телта"),
+    ("Working Length L8", "Работна дължина L8"),
+    ("Working Load F8", "Работна сила F8"),
+    ("Working Stroke", "Работен ход"),
+    ("Working Torque M8", "Работен момент M8"),
+    (
+        "Kimball and Barr, Elements of Machine Design, §43 (pull springs as push springs, torsion of the wire, no curvature correction); allowed stress two thirds of eq. 12 per Machinery's Handbook 1924 unless typed; the hooks are not checked",
+        "Kimball и Barr, Elements of Machine Design, §43 (теглителните пружини като натискови, усукване на телта, без корекция за кривината); допустимо напрежение две трети от ур. 12 по Machinery's Handbook 1924, освен ако е въведено; куките не се проверяват",
+    ),
+    (
+        "Kimball and Barr, Elements of Machine Design, §44 (after Reuleaux): the coils bend, ϑ = M·l / (E·I), σ = M / Z; arms rigid, no curvature correction; allowed stress 50 000 psi (§41) unless typed",
+        "Kimball и Barr, Elements of Machine Design, §44 (по Reuleaux): навивките се огъват, ϑ = M·l / (E·I), σ = M / Z; рамената са твърди, без корекция за кривината; допустимо напрежение 50 000 psi (§41), освен ако е въведено",
+    ),
+    (
+        "Geometry only; the disc's load–deflection relation is in no free source, so no force or stress is calculated",
+        "Само геометрия; зависимостта сила–деформация на диска не е дадена в свободен източник, затова сила и напрежение не се изчисляват",
+    ),
+    (
+        "Extension Spring Design (sizes from the loads) comes later; the spring is checked as typed",
+        "Extension Spring Design (размери от силите) идва по-късно; пружината се проверява както е въведена",
+    ),
+    (
+        "Torsion Spring Design (sizes from the loads) comes later; the spring is checked as typed",
+        "Torsion Spring Design (размери от моментите) идва по-късно; пружината се проверява както е въведена",
+    ),
+    (
+        "Warning: the installed length is shorter than the free length; the spring is loose there",
+        "Внимание: монтажната дължина е по-малка от свободната; там пружината е хлабава",
+    ),
+    (
+        "Warning: the minimum load is below the initial tension; the spring stays at its free length",
+        "Внимание: минималната сила е под началното натягане; пружината остава със свободната си дължина",
+    ),
+    (
+        "The washer deflection is more than the cone height; the disc would be past flat",
+        "Деформацията на шайбата е по-голяма от височината на конуса; дискът би минал отвъд плоското положение",
+    ),
+    (
+        "the coils close on the rod",
+        "навивките се затварят върху пръта",
+    ),
+    (
+        "not calculated (no free source)",
+        "не се изчислява (няма свободен източник)",
+    ),
 ];
+
+/// Results' values with words in them (`{}` = any text, kept).
+const VALUE_PATTERNS: &[(&str, &str)] = &[
+    ("stress {} of {} allowed", "напрежение {} от допустими {}"),
+    (
+        "deflection {} of {} h0 allowed",
+        "деформация {} от допустими {} h0",
+    ),
+    (
+        "{} ({} in series × {} in parallel)",
+        "{} ({} последователно × {} паралелно)",
+    ),
+    (
+        "The coils close on the Ø{} rod under the working torque",
+        "Навивките се затварят върху пръта Ø{} при работния момент",
+    ),
+    ("{} at {}", "{} при {}"),
+];
+
+/// A result's value, warning or note in the hint language: an entry of the
+/// table, else the first of [`VALUE_PATTERNS`] it fits; else as it is.
+pub fn tr_value(s: &str) -> Cow<'_, str> {
+    if !bulgarian() {
+        return Cow::Borrowed(s);
+    }
+    if let Some((_, bg)) = TABLE.iter().find(|(en, _)| *en == s) {
+        return Cow::Borrowed(bg);
+    }
+    for (en, bg) in VALUE_PATTERNS {
+        if let Some(caps) = captures(en, s) {
+            let mut out = String::new();
+            let mut caps = caps.into_iter();
+            for (k, piece) in bg.split("{}").enumerate() {
+                if k > 0 {
+                    out.push_str(caps.next().unwrap_or_default());
+                }
+                out.push_str(piece);
+            }
+            return Cow::Owned(out);
+        }
+    }
+    Cow::Borrowed(s)
+}
+
+/// The texts `s` holds where `pattern` has `{}`, its other pieces in order;
+/// `None` when it does not fit or a hole is empty.
+fn captures<'a>(pattern: &str, s: &'a str) -> Option<Vec<&'a str>> {
+    let pieces: Vec<&str> = pattern.split("{}").collect();
+    let (first, last) = (pieces.first()?, pieces.last()?);
+    let mut rest = s.strip_prefix(first)?;
+    if pieces.len() == 1 {
+        return rest.is_empty().then(Vec::new);
+    }
+    rest = rest.strip_suffix(last)?;
+    let mut caps = Vec::new();
+    for piece in &pieces[1..pieces.len() - 1] {
+        let at = rest.find(piece)?;
+        caps.push(&rest[..at]);
+        rest = &rest[at + piece.len()..];
+    }
+    caps.push(rest);
+    caps.iter().all(|c| !c.is_empty()).then_some(caps)
+}
 
 #[cfg(test)]
 mod tests {
@@ -1739,10 +2161,37 @@ mod tests {
             if let Some((cmd, _)) = en.split_once(": ")
                 && cmd.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ')
                 && cmd.chars().next().is_some_and(char::is_uppercase)
-                && !matches!(cmd, "Centre" | "Base point" | "Targets" | "Left")
+                && !matches!(
+                    cmd,
+                    "Centre" | "Base point" | "Targets" | "Left" | "Warning"
+                )
             {
                 assert!(bg.starts_with(cmd), "{en} -> {bg}");
             }
+        }
+    }
+
+    /// A value fits a pattern piece by piece; the Bulgarian keeps its holes.
+    #[test]
+    fn value_patterns_fit_and_keep_their_holes() {
+        assert_eq!(
+            captures("stress {} of {} allowed", "stress 537 of 1278 MPa allowed"),
+            Some(vec!["537", "1278 MPa"])
+        );
+        assert_eq!(
+            captures(
+                "{} ({} in series × {} in parallel)",
+                "8 (4 in series × 2 in parallel)"
+            ),
+            Some(vec!["8", "4", "2"])
+        );
+        assert_eq!(
+            captures("stress {} of {} allowed", "stress  of 5 allowed"),
+            None
+        );
+        assert_eq!(captures("{} at {}", "12.5 N"), None);
+        for (en, bg) in VALUE_PATTERNS {
+            assert_eq!(en.matches("{}").count(), bg.matches("{}").count(), "{en}");
         }
     }
 }

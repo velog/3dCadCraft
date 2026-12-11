@@ -307,6 +307,10 @@ pub(super) fn lines_of(d: &PartDialog) -> Option<Lines> {
         Some(bearing_lines(d))
     } else if is_spring(d) {
         Some(spring_lines(d))
+    } else if super::gear_more::is_bevel(d) {
+        Some(super::gear_more::bevel_lines(d))
+    } else if super::gear_more::is_worm(d) {
+        Some(super::gear_more::worm_lines(d))
     } else {
         super::belt_window::which_of(d)
             .map(|w| super::belt_window::lines(w, d))
@@ -334,8 +338,13 @@ fn lines_body(ui: &mut egui::Ui, generator: &str, l: &Lines) {
         let tok = super::theme::tokens();
         let units = super::calc_records::units(ui.ctx());
         for r in &l.rows {
+            // Shown in the interface's language; records keep the English.
             let value = crate::design::record::convert_text(&r.value, units);
-            let text = RichText::new(format!("{}: {value}", r.label));
+            let text = RichText::new(format!(
+                "{}: {}",
+                super::i18n::tr(&r.label),
+                super::i18n::tr_value(&value)
+            ));
             let text = match r.status {
                 Status::Ok => text.color(tok.ok),
                 Status::Fail => text.color(tok.error),
@@ -346,13 +355,13 @@ fn lines_body(ui: &mut egui::Ui, generator: &str, l: &Lines) {
             result_row(ui, generator, &r.label, text, f);
         }
         for w in &l.warnings {
-            ui.colored_label(tok.warning, w);
+            ui.colored_label(tok.warning, super::i18n::tr_value(w));
         }
         if let Some(e) = &l.error {
-            ui.colored_label(tok.error, e);
+            ui.colored_label(tok.error, super::i18n::tr_value(e));
         }
         if !l.note.is_empty() {
-            ui.label(RichText::new(l.note).weak());
+            ui.label(RichText::new(super::i18n::tr(l.note)).weak());
         }
     }
 }
@@ -760,8 +769,8 @@ impl super::CadCraftApp {
 
     fn gear_make(&mut self, d: &PartDialog) -> Result<(), String> {
         let layout = self.gear_layout(d)?;
-        if layout.items.is_empty() {
-            return Err("both gears are set to No Model or Feature".into());
+        if layout.items.is_empty() && layout.features.is_empty() {
+            return Err("both gears are set to No Model".into());
         }
         let mut todo: Vec<Recipe> = Vec::new();
         let mut rest = Vec::new();
@@ -780,7 +789,23 @@ impl super::CadCraftApp {
                 part.element = Some(element);
                 regenerated(part)
             }));
-            rest.push((place, k));
+            rest.push((place, k, None));
+        }
+        // Feature: the teeth cut into a copy of the picked part.
+        for f in layout.features.clone() {
+            let Some(DocumentData::Part(part)) = self.project.document(f.doc).map(|x| &x.data)
+            else {
+                return Err("the picked part no longer exists".into());
+            };
+            let mut part = part.clone();
+            let (pair, g) = (layout.pair, layout.geometry.clone());
+            let n = f.k + 1;
+            todo.push(Box::new(move || {
+                gear_parts::cut_gear_teeth(&mut part, &f.local, &pair, &g, f.k, f.radius)
+                    .map_err(|e| format!("gear {n} as a feature: {e} (Flip {n} turns its side)"))?;
+                Ok(part)
+            }));
+            rest.push((f.local, f.k, Some((f.occurrence, f.doc))));
         }
         self.generator_job(
             "Spur Gears",
@@ -790,7 +815,7 @@ impl super::CadCraftApp {
                 let parts = built
                     .into_iter()
                     .zip(rest)
-                    .map(|(p, (t, k))| (p, t, k))
+                    .map(|(p, (t, k, f))| (p, t, k, f))
                     .collect();
                 app.gear_place(d, parts)
             },
@@ -802,20 +827,40 @@ impl super::CadCraftApp {
     /// layout put them (gear 2 turned to mesh), seated, the pair's motion
     /// link (a rack: held by three planes, its slide linked to the pinion's
     /// turn). One Undo step.
-    fn gear_place(
-        &mut self,
-        d: &PartDialog,
-        parts: Vec<(PartDocument, Transform3, usize)>,
-    ) -> Result<String, String> {
+    fn gear_place(&mut self, d: &PartDialog, parts: Vec<GearBuilt>) -> Result<String, String> {
         let layout = self.gear_layout(d)?;
         let (pair, g) = (layout.pair, layout.geometry.clone());
         let rack = super::gear_window::is_rack(d);
         let asm_id = self.part_id;
         let mut trial = self.project.clone();
         let mut occs = Vec::new();
-        let mut mates = Vec::new();
+        let mut mates: [Option<u32>; 2] = [None, None];
         let mut rack_slide = None;
-        for (part, place, k) in parts {
+        let mut cut = 0;
+        // Nothing picked for either gear: both sit on one free carrier, so
+        // the pair moves as one and meshes as it turns.
+        let free_pair = !rack
+            && parts.len() == 2
+            && parts.iter().all(|p| p.3.is_none())
+            && nothing_picked(d, &super::gear_window::GEAR_KEYS);
+        let carrier = if free_pair {
+            let places: Vec<Transform3> = parts.iter().map(|p| p.1).collect();
+            Some(elements::carrier_seats(&mut trial, asm_id, "Spur Gears Carrier", &places)?.1)
+        } else {
+            None
+        };
+        for (i, (part, place, k, feature)) in parts.into_iter().enumerate() {
+            if let Some((occ, doc)) = feature {
+                // The teeth cut into the picked part: its own seat (a Mate of
+                // its axis, when it has one) drives the pair's link.
+                if let Some(x) = trial.document_mut(doc) {
+                    x.data = DocumentData::Part(part);
+                }
+                let a = asm_copy(&trial, asm_id)?;
+                mates[k.min(1)] = elements::axis_mate(&a, occ);
+                cut += 1;
+                continue;
+            }
             let name = if rack && k == 1 {
                 "Rack".to_owned()
             } else {
@@ -824,19 +869,26 @@ impl super::CadCraftApp {
             let occ = self.place_generated(&mut trial, part, &name, place)?;
             if rack && k == 1 {
                 rack_slide = Some(elements::rack_seat(&mut trial, asm_id, occ, &place)?);
+            } else if let Some((z, xy)) = carrier.as_ref().and_then(|c| c.get(i)).cloned() {
+                let mut a = asm_copy(&trial, asm_id)?;
+                let seat = elements::seat(&trial, &mut a, occ, z, xy)?;
+                put_asm(&mut trial, asm_id, a);
+                mates[k.min(1)] = Some(seat.axis);
             } else {
                 let keys = super::gear_window::GEAR_KEYS[k];
                 let seat = seat_on(&mut trial, asm_id, d, occ, keys.0, keys.1, &place)?;
-                mates.push(seat.axis);
+                mates[k.min(1)] = Some(seat.axis);
             }
             occs.push(occ);
         }
-        if let [m1, m2] = mates[..] {
+        if let [Some(m1), Some(m2)] = mates
+            && !rack
+        {
             let mut a = asm_copy(&trial, asm_id)?;
             elements::gear_link(&trial, &mut a, m1, m2, pair.teeth)?;
             put_asm(&mut trial, asm_id, a);
         }
-        if let (Some(&m1), Some(slide)) = (mates.first(), rack_slide) {
+        if let (Some(m1), Some(slide)) = (mates[0], rack_slide) {
             let mut a = asm_copy(&trial, asm_id)?;
             let r = g.pitch[0] / 2.0;
             elements::rack_link(&trial, &mut a, m1, slide, r)?;
@@ -863,8 +915,11 @@ impl super::CadCraftApp {
                 g.center_distance
             )
         };
-        if occs.len() == 2 && !rack {
+        if occs.len() + cut == 2 && !rack {
             text.push_str(&format!(", ratio {} : {}", pair.teeth[0], pair.teeth[1]));
+        }
+        if cut > 0 {
+            text.push_str(&format!(", {cut} cut as a feature"));
         }
         if let Some(w) = layout.warning {
             text.push_str(&format!(" (Warning: {w})"));
@@ -949,7 +1004,7 @@ impl super::CadCraftApp {
             let t1 = a.find(o1).ok_or("gear 1 is gone")?.transform;
             let t2 = a.find(o2).ok_or("gear 2 is gone")?.transform;
             let m2 = elements::axis_mate(&a, o2);
-            if let Some(ucs) = m2.and_then(|m| elements::ucs_of(&a, m)) {
+            if let Some((seat, ucs)) = m2.and_then(|m| elements::seat_ucs(&trial, &a, m)) {
                 // Along the old centre line, at the new distance.
                 let (c1, c2) = (t1 * Point3::origin(), t2 * Point3::origin());
                 let dir = (c2 - c1)
@@ -958,7 +1013,7 @@ impl super::CadCraftApp {
                 let mut t = t2;
                 t.translation.vector = (c1 + dir * g.center_distance).coords;
                 let t = elements::mesh_turn(&t1, &t, pair.teeth);
-                elements::move_ucs(&mut trial, asm_id, &ucs, &t)?;
+                elements::move_seat_ucs(&mut trial, asm_id, seat, &ucs, &t)?;
                 let mut a = asm_copy(&trial, asm_id)?;
                 if let Some(o) = a.find_mut(o2) {
                     o.transform = t;
@@ -1005,22 +1060,31 @@ impl super::CadCraftApp {
             return None;
         }
         let doc = o.component.base().document;
-        Some((doc, element_in(&self.project, doc)?))
+        let e = element_in(&self.project, doc)?;
+        // A carrier of free gears holds no input of its own.
+        (e.command != elements::CARRIER).then_some((doc, e))
     }
 
-    /// The right-click menu's label to edit a generated element.
-    pub(super) fn element_menu_label(&self, occ: u32) -> Option<&'static str> {
+    /// The first of `ids` when every one is a part the same generator made
+    /// (one element, or the gears one OK placed and selected together).
+    pub(super) fn element_set(&self, ids: &[u32]) -> Option<u32> {
+        let first = *ids.first()?;
+        let (_, e) = self.element_of(first)?;
+        ids.iter()
+            .all(|&i| {
+                self.element_of(i)
+                    .is_some_and(|(_, x)| x.command == e.command)
+            })
+            .then_some(first)
+    }
+
+    /// The right-click menu's label to edit a generated element (Inventor:
+    /// Edit using Design Accelerator): `Edit <generator>...` for every
+    /// generator whose OK can rebuild what it made.
+    pub(super) fn element_menu_label(&self, occ: u32) -> Option<String> {
         let (_, e) = self.element_of(occ)?;
-        Some(match e.command.as_str() {
-            GEAR_ID => "Edit Spur Gears...",
-            KEY_ID => "Edit Key...",
-            BEARING_ID => "Edit Bearing...",
-            SPRING_ID => "Edit Compression Spring...",
-            crate::design::explain_springs::EXTENSION => "Edit Extension Spring...",
-            crate::design::explain_springs::TORSION => "Edit Torsion Spring...",
-            crate::design::explain_springs::BELLEVILLE => "Edit Belleville Spring...",
-            _ => return None,
-        })
+        let kind = editable(&e.command)?;
+        Some(format!("Edit {}...", Planned::Asm(kind).title()))
     }
 
     /// Edit using the generator (Inventor: Edit using Design Accelerator): the
@@ -1030,21 +1094,16 @@ impl super::CadCraftApp {
         let Some((doc, e)) = self.element_of(occ) else {
             return;
         };
-        let kind = match e.command.as_str() {
-            GEAR_ID => AsmPlanned::SpurGear,
-            KEY_ID => AsmPlanned::Key,
-            BEARING_ID => AsmPlanned::Bearing,
-            SPRING_ID => AsmPlanned::CompressionSpring,
-            id => match super::spring_window::Which::of_id(id) {
-                Some(k) => k,
-                None => return,
-            },
+        let Some(kind) = editable(&e.command) else {
+            return;
         };
         let mut d = PartDialog::new(kind);
         d.set_values(&e.values);
         d.element_edit.push((occ, doc));
-        if kind == AsmPlanned::SpurGear
-            && let Some(a) = self.assembly()
+        if matches!(
+            kind,
+            AsmPlanned::SpurGear | AsmPlanned::BevelGear | AsmPlanned::WormGear
+        ) && let Some(a) = self.assembly()
             && let Some(m) = elements::axis_mate(a, occ).or_else(|| elements::rack_slide(a, occ))
         {
             let other = a.motion.links.iter().find_map(|l| {
@@ -1062,13 +1121,71 @@ impl super::CadCraftApp {
                 .filter(|&o| o != occ);
             if let Some(o) = partner
                 && let Some((pdoc, pe)) = self.element_of(o)
-                && pe.command == GEAR_ID
+                && pe.command == e.command
             {
                 d.element_edit.push((o, pdoc));
             }
         }
         d.active = None;
+        let occs: Vec<u32> = d.element_edit.iter().map(|e| e.0).collect();
+        self.seat_picks(&mut d, &occs);
+        if kind == AsmPlanned::SpurGear {
+            super::gear_window::picks_seen(&mut d);
+        } else {
+            super::spring_window::picks_seen(&d);
+        }
         self.part_planned = Some(d);
+    }
+
+    /// Edit: the selectors show what the element was seated on, read back from
+    /// its relationships (its Z axis with the picked axis, its XY plane with
+    /// the start plane). A hidden coordinate system of an element placed
+    /// without picks shows nothing; a key's shaft is held by its frame, not by
+    /// a pick, so only its start plane shows.
+    pub(super) fn seat_picks(&self, d: &mut PartDialog, occs: &[u32]) {
+        use crate::assembly::relation::OriginItem;
+        let Some(a) = self.assembly() else {
+            return;
+        };
+        let tools = a.features.as_ref().map(|f| f.occurrence);
+        for &occ in occs {
+            let (axis, start): (Option<&'static str>, &'static str) = match d.kind {
+                Planned::Asm(AsmPlanned::SpurGear) => {
+                    let k = self.element_of(occ).map_or(0, |(_, e)| e.index.min(1));
+                    let (c, s) = super::gear_window::GEAR_KEYS[k];
+                    (Some(c), s)
+                }
+                Planned::Asm(AsmPlanned::Bearing) => (Some("cyl"), "start"),
+                Planned::Asm(AsmPlanned::Key) => (None, "start"),
+                // Pulleys keep their shafts and plane through `belt_old_drive`.
+                Planned::Asm(
+                    AsmPlanned::VBelts | AsmPlanned::SyncBelts | AsmPlanned::RollerChains,
+                ) => return,
+                _ => (Some("axis"), "start"),
+            };
+            for (item, key) in [
+                (OriginItem::ZAxis, axis),
+                (OriginItem::XyPlane, Some(start)),
+            ] {
+                let Some(key) = key else { continue };
+                let me = elements::origin(occ, item);
+                let other = a.constraints.iter().find_map(|c| {
+                    if c.a == me {
+                        Some(c.b.clone())
+                    } else if c.b == me {
+                        Some(c.a.clone())
+                    } else {
+                        None
+                    }
+                });
+                if let Some(g) =
+                    other.filter(|g| g.occurrence() != occ && Some(g.occurrence()) != tools)
+                {
+                    let label = self.geom_label(&g);
+                    d.set_ref(key, label, g);
+                }
+            }
+        }
     }
 
     /// Key OK: the DIN 6885 key for the shaft (the picked cylinder, else the
@@ -1463,13 +1580,21 @@ fn key_ends(d: &PartDialog) -> Ends {
 }
 
 /// The command ids of the planned-panel generators (`design::Element::command`).
+/// The generator whose OK rebuilds what it made (Edit) for an element's
+/// command; belts and chains have no Edit yet.
+pub(super) fn editable(command: &str) -> Option<AsmPlanned> {
+    super::calc_records::planned_of(command)
+}
+
 pub(super) const GEAR_ID: &str = "design.spur_gear";
 pub(super) const KEY_ID: &str = "design.key";
-pub(super) const BEARING_ID: &str = "design.bearing";
 pub(super) const SPRING_ID: &str = "design.compression_spring";
 
 /// The stored input of part document `doc`, when a generator made it.
-fn element_in(p: &crate::document::Project, doc: DocumentId) -> Option<crate::design::Element> {
+pub(super) fn element_in(
+    p: &crate::document::Project,
+    doc: DocumentId,
+) -> Option<crate::design::Element> {
     match &p.document(doc)?.data {
         DocumentData::Part(part) => part.element.clone(),
         _ => None,
@@ -1477,7 +1602,10 @@ fn element_in(p: &crate::document::Project, doc: DocumentId) -> Option<crate::de
 }
 
 /// A copy of assembly `id` of `p`.
-fn asm_copy(p: &crate::document::Project, id: DocumentId) -> Result<AssemblyDocument, String> {
+pub(super) fn asm_copy(
+    p: &crate::document::Project,
+    id: DocumentId,
+) -> Result<AssemblyDocument, String> {
     match p.document(id).map(|x| &x.data) {
         Some(DocumentData::Assembly(a)) => Ok(a.clone()),
         _ => Err("no assembly is open".into()),
@@ -1485,7 +1613,7 @@ fn asm_copy(p: &crate::document::Project, id: DocumentId) -> Result<AssemblyDocu
 }
 
 /// Puts assembly `a` back as document `id` of `p`.
-fn put_asm(p: &mut crate::document::Project, id: DocumentId, a: AssemblyDocument) {
+pub(super) fn put_asm(p: &mut crate::document::Project, id: DocumentId, a: AssemblyDocument) {
     if let Some(x) = p.document_mut(id) {
         x.data = DocumentData::Assembly(a);
     }
@@ -1506,6 +1634,13 @@ fn part_doc_of(
         return Err("the component is a library part".into());
     }
     Ok(o.component.base().document)
+}
+
+/// Whether none of the selectors `keys` (axis, start plane) holds a pick.
+pub(super) fn nothing_picked(d: &PartDialog, keys: &[(&str, &str)]) -> bool {
+    keys.iter()
+        .flat_map(|(a, b)| [*a, *b])
+        .all(|k| d.refs.get(k).is_none_or(|v| v.is_empty()))
 }
 
 /// Seats occurrence `occ` of assembly `asm` on the picks of selectors
@@ -1826,6 +1961,11 @@ impl super::CadCraftApp {
 }
 
 /// The spring's ends and coils from the panel (spec 6.2 §3.5a).
+/// The spring the Compression Spring panel builds (for its picture).
+pub(super) fn spring_model_of(d: &PartDialog) -> crate::design::spring_model::SpringModel {
+    model_of(d)
+}
+
 pub(super) fn model_of(d: &PartDialog) -> crate::design::spring_model::SpringModel {
     use crate::design::spring_model::{End, EndType, SpringModel};
     let n0 = |l: &str, def: f64| d.num(0, l).unwrap_or(def);
@@ -1943,3 +2083,7 @@ fn spring_extra(
             .push("Warning: the minimum load is larger than the working load".into());
     }
 }
+
+/// A built gear part, its place, which gear it is (0 / 1) and, for a
+/// Feature, the occurrence and document whose part it replaces.
+type GearBuilt = (PartDocument, Transform3, usize, Option<(u32, DocumentId)>);

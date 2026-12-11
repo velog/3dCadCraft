@@ -20,6 +20,17 @@ pub const KEY: &str = "design.key";
 pub const BEARING: &str = "design.bearing";
 /// Compression Spring.
 pub const SPRING: &str = "design.compression_spring";
+/// Bevel Gears.
+pub const BEVEL: &str = "design.bevel_gear";
+/// Worm Gear.
+pub const WORM: &str = "design.worm_gear";
+
+/// The generator whose entries a field of `generator` shares when it has
+/// none of its own (Bevel Gears and Worm Gear take Spur Gears' bending and
+/// life fields: the same quantities).
+fn shared(generator: &str) -> Option<&'static str> {
+    matches!(generator, BEVEL | WORM).then_some(GEARS)
+}
 
 use super::explain_beam as beam;
 use super::explain_belts as belts;
@@ -70,6 +81,10 @@ pub fn input(generator: &str, id: &str) -> Option<&'static Entry> {
         .find(|e| e.generator == generator && e.id == id)
         .or_else(|| cams::find(cams::INPUTS, generator, id))
         .or_else(|| belts::find(belts::INPUTS, generator, id))
+        .or_else(|| {
+            let g = shared(generator)?;
+            INPUTS.iter().find(|e| e.generator == g && e.id == id)
+        })
         .or_else(|| springs::find(springs::INPUTS, generator, id))
         .or_else(|| beam::find(beam::INPUTS, generator, id))
 }
@@ -146,6 +161,18 @@ pub fn method(generator: &str) -> &'static str {
             "The basic rating life of NASA RP-1105 §12 (the Lundberg–Palmgren theory ISO 281 rates with); the life at another \
              reliability by the Weibull slope; ISO 281's modified life (a_ISO, lubrication and contamination) is not in the \
              source and stays out."
+        }
+        BEVEL => {
+            "Straight bevel gears by Tredgold's approximation (Kimball and Barr): the tooth at the middle of the face is that \
+             of a spur gear of the back cone's radius (z / cos γ teeth of the mean module). Its bending (eq. 53, J laid out \
+             from the tooth) and surface life (eq. 65–70) are those of NASA RP-1152 for that virtual pair. A first approach, \
+             not a bevel gear rating standard; the teeth are modelled as cones of the back-cone outline (no crowning)."
+        }
+        WORM => {
+            "A cylindrical worm with the basic rack's straight flanks in its axial section and its gear on a shaft at a \
+             right angle. Geometry, forces and efficiency as a screw (Kimball and Barr): η = tan γ / tan(γ + ρ'). The gear's \
+             teeth are checked in bending by eq. 53 of NASA RP-1152 against the worm's axial section (a rack). Wear and \
+             heat, usually the limits of a worm drive, are not checked: no free source gives their factors."
         }
         SPRING => {
             "Round wire in torsion only (Kimball and Barr §43): the direct shear and the curvature of the wire are left out, as \
@@ -1362,6 +1389,238 @@ pub const INPUTS: &[Entry] = &[
         "—",
         "—"
     ),
+    // ------------------------------------------------------- Bevel Gears
+    e!(
+        BEVEL,
+        "Module",
+        "m",
+        "mm",
+        "The module at the gears' outer (back) end: pitch diameter = module × teeth there; the teeth shrink towards the apex.",
+        "Chosen for strength like a spur gear's; standard series 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10 mm.",
+        "Too small; the teeth break in bending.",
+        "Too large; large, heavy gears for the load."
+    ),
+    e!(
+        BEVEL,
+        "Shaft Angle",
+        "Σ",
+        "°",
+        "The angle between the two shafts; the pitch cones' angles add up to it.",
+        "90° for most right-angle drives; any angle between 5° and 175° is possible.",
+        "—",
+        "—"
+    ),
+    e!(
+        BEVEL,
+        "Facewidth",
+        "b",
+        "mm",
+        "The length of the teeth along the cone, measured from the back end towards the apex.",
+        "Up to a third of the cone distance R and up to 10 modules.",
+        "Too narrow; high bending stress, short life.",
+        "Too wide; the small end's teeth become tiny and carry little; the load gathers at one end."
+    ),
+    e!(
+        BEVEL,
+        "Number of Teeth 1",
+        "z1",
+        "",
+        "The pinion's teeth (gear 1).",
+        "16 or more for 20° gears; the virtual teeth z / cos γ decide undercut.",
+        "Too few; the teeth are undercut and weak.",
+        "—"
+    ),
+    e!(
+        BEVEL,
+        "Number of Teeth 2",
+        "z2",
+        "",
+        "The gear's teeth (gear 2); the ratio is z2 / z1.",
+        "The ratio of a bevel pair rarely exceeds 6.",
+        "—",
+        "—"
+    ),
+    e!(
+        BEVEL,
+        "Gear 1",
+        "",
+        "",
+        "Whether OK models the pinion as a part (Component), as a feature of a picked part (Feature) or not at all (No Model).",
+        "Component.",
+        "—",
+        "—"
+    ),
+    e!(
+        BEVEL,
+        "Gear 2",
+        "",
+        "",
+        "Whether OK models the gear as a part (Component), as a feature of a picked part (Feature) or not at all (No Model).",
+        "Component.",
+        "—",
+        "—"
+    ),
+    e!(
+        BEVEL,
+        "Power (kW)",
+        "P",
+        "kW",
+        "The power the pair transmits, at the pinion.",
+        "The motor's rated power times the service factor of the machine.",
+        "—",
+        "—"
+    ),
+    e!(
+        BEVEL,
+        "Speed (rpm)",
+        "n1",
+        "rpm",
+        "The pinion's speed; with the power it gives the torque and the life in hours.",
+        "The motor's speed, or the speed of the shaft the pinion sits on.",
+        "—",
+        "—"
+    ),
+    // ------------------------------------------------------- Worm Gear
+    e!(
+        WORM,
+        "Module",
+        "m",
+        "mm",
+        "The worm's axial module, equal to the worm gear's transverse module: the axial pitch is π m.",
+        "Standard series 1, 1.25, 1.6, 2, 2.5, 3.15, 4, 5, 6.3, 8, 10 mm.",
+        "Too small; the gear's teeth break in bending.",
+        "Too large; a large drive for the load."
+    ),
+    e!(
+        WORM,
+        "Pressure Angle",
+        "αx",
+        "°",
+        "The flank angle of the worm's thread in its axial section.",
+        "20°; 25° or 30° for lead angles above about 25°.",
+        "—",
+        "—"
+    ),
+    e!(
+        WORM,
+        "Diameter Factor",
+        "q",
+        "",
+        "The worm's pitch diameter in modules, d1 = q·m; with the starts it sets the lead angle (tan γ = z1 / q).",
+        "8 to 16; smaller is more efficient, larger makes a stiffer worm.",
+        "Too small; a thin worm that bends under the tooth forces.",
+        "Too large; a small lead angle, more sliding and lower efficiency (it may self-lock)."
+    ),
+    e!(
+        WORM,
+        "Worm",
+        "",
+        "",
+        "Whether OK models the worm as a part (Component), as a feature of a picked part (Feature) or not at all (No Model).",
+        "Component.",
+        "—",
+        "—"
+    ),
+    e!(
+        WORM,
+        "Number of Starts",
+        "z1",
+        "",
+        "The threads of the worm; one turn of the worm moves the gear by this many teeth.",
+        "1 for large ratios and self-locking drives, 2–4 for efficiency.",
+        "One start; a large ratio, low efficiency, often self-locking.",
+        "Many starts; efficient but a small ratio."
+    ),
+    e!(
+        WORM,
+        "Hand",
+        "",
+        "",
+        "The hand of the worm's thread (and of the gear's teeth); it decides which way the gear turns.",
+        "Right.",
+        "—",
+        "—"
+    ),
+    e!(
+        WORM,
+        "Worm Length",
+        "L",
+        "mm",
+        "The length of the worm's thread; 0 takes the usual (11 + 0.06·z2)·m, rounded up to whole axial pitches.",
+        "0 (the usual length).",
+        "Too short; fewer teeth in mesh, the load on one tooth grows.",
+        "—"
+    ),
+    e!(
+        WORM,
+        "Worm Gear",
+        "",
+        "",
+        "Whether OK models the worm gear as a part (Component), as a feature of a picked part (Feature) or not at all (No Model).",
+        "Component.",
+        "—",
+        "—"
+    ),
+    e!(
+        WORM,
+        "Number of Teeth 2",
+        "z2",
+        "",
+        "The worm gear's teeth; the ratio is z2 / z1.",
+        "28 or more (fewer need a larger pressure angle).",
+        "Too few; the teeth are undercut.",
+        "—"
+    ),
+    e!(
+        WORM,
+        "Facewidth 2",
+        "b2",
+        "mm",
+        "The width of the worm gear.",
+        "About 0.75 of the worm's tip diameter.",
+        "Too narrow; high bending stress.",
+        "Wider than the worm's pitch diameter: its corners cannot touch the worm."
+    ),
+    e!(
+        WORM,
+        "Power (kW)",
+        "P",
+        "kW",
+        "The power at the worm (the input).",
+        "The motor's rated power times the service factor of the machine.",
+        "—",
+        "—"
+    ),
+    e!(
+        WORM,
+        "Speed (rpm)",
+        "n1",
+        "rpm",
+        "The worm's speed; the gear turns z2 / z1 times slower.",
+        "The motor's speed, 750–3000 rpm.",
+        "—",
+        "—"
+    ),
+    e!(
+        WORM,
+        "Friction Coefficient",
+        "μ",
+        "",
+        "The friction between the worm's thread and the gear's teeth; it decides the efficiency and self-locking.",
+        "0.03–0.05 for a hardened, ground steel worm on a bronze gear, well lubricated, at a few m/s of sliding; 0.08–0.1 slow or poorly lubricated.",
+        "—",
+        "Higher; lower efficiency, more heat; the drive locks itself sooner."
+    ),
+    e!(
+        WORM,
+        "Allowable Bending Stress (MPa)",
+        "σb,allow",
+        "MPa",
+        "The bending stress the worm gear's material takes in the tooth's root.",
+        "Tin bronze 50–80 MPa, cast iron 40–60 MPa.",
+        "—",
+        "—"
+    ),
 ];
 
 /// Every result.
@@ -2175,7 +2434,7 @@ mod tests {
                 f.id
             );
         }
-        for g in [SHAFT, GEARS, KEY, BEARING, SPRING] {
+        for g in [SHAFT, GEARS, KEY, BEARING, SPRING, BEVEL, WORM] {
             assert!(!method(g).is_empty());
         }
     }

@@ -97,6 +97,7 @@ mod drawing_styles;
 mod drawing_symbols;
 mod drawing_text;
 mod drive;
+mod elem_picture;
 mod explain;
 mod feature_cmd;
 mod file_explorer;
@@ -115,6 +116,7 @@ mod frame_select;
 mod frame_trace;
 mod freeform;
 mod gear_key;
+mod gear_more;
 mod gear_picture;
 mod gear_window;
 mod hole;
@@ -6122,6 +6124,10 @@ impl CadCraftApp {
         }
         // With the field off, multi-letter aliases gather in the status bar.
         if self.alias_buffer_keys(ctx) {
+            return;
+        }
+        // The Enter confirming an alias whose command already started.
+        if self.alias_confirm_keys(ctx) {
             return;
         }
         let pressed = |k: Key| ctx.input(|i| i.key_pressed(k));

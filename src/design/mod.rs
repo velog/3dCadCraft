@@ -12,6 +12,7 @@ pub mod beam_column;
 pub mod bearing;
 pub mod belt;
 pub mod belt_model;
+pub mod bevel;
 pub mod cam;
 pub mod cam_model;
 pub mod chain;
@@ -24,6 +25,7 @@ pub mod explain_springs;
 pub mod extension_spring;
 pub mod fit_note;
 pub mod gear;
+pub mod gear_mesh;
 pub mod gear_model;
 pub mod key;
 pub mod pin;
@@ -36,6 +38,7 @@ pub mod spring;
 pub mod spring_model;
 pub mod torsion_spring;
 pub mod wire_mesh;
+pub mod worm;
 
 /// Standard gravity, mm/s².
 pub const G_MM_S2: f64 = 9_806.65;

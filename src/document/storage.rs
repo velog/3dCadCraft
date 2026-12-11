@@ -518,7 +518,9 @@ mod tests {
         let d = std::env::temp_dir().join(format!("cadcraft-store-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
-        d
+        // The canonical form: Windows runners give the temp folder as an
+        // 8.3 short name (`RUNNER~1`), and saved paths are canonical.
+        canonical(&d).unwrap()
     }
 
     /// A saved design file: Part1 (a box), Assembly1 placing it twice.

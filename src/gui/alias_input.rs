@@ -61,12 +61,29 @@ pub(super) struct AliasTail {
     pub rest: String,
     /// When the last letter of the alias came (egui time, s).
     pub last: f64,
+    /// The command started by itself (the letters could only mean it): the
+    /// Enter or Space the user types to confirm the alias is still to come
+    /// and belongs to the alias, not to the panel that opened (it pressed the
+    /// generator windows' OK with their default values).
+    pub confirm: bool,
 }
 
 impl AliasTail {
     /// Expects `rest` after a start at time `now`.
     pub fn expect(rest: String, now: f64) -> Self {
-        Self { rest, last: now }
+        Self {
+            rest,
+            last: now,
+            confirm: true,
+        }
+    }
+
+    /// Whether an Enter / Space at `now` confirms the alias of a command that
+    /// started by itself (then it is taken, once, within [`ALIAS_CLEAR`]).
+    pub fn take_confirm(&mut self, now: f64) -> bool {
+        let fits = self.confirm && now - self.last <= ALIAS_CLEAR;
+        self.confirm = false;
+        fits
     }
 
     /// Whether letter `t` typed at `now` is the alias's next letter (then it is
@@ -177,6 +194,7 @@ impl CadCraftApp {
                 && let Some(c) = m.exact
             {
                 self.alias_buf = AliasBuffer::default();
+                self.alias_tail = AliasTail::expect(String::new(), now);
                 self.start_command(c);
                 return true;
             }
@@ -234,6 +252,7 @@ impl CadCraftApp {
                 && m.longer == 0
             {
                 self.alias_buf = AliasBuffer::default();
+                self.alias_tail = AliasTail::expect(String::new(), now);
                 self.start_command(c);
             } else {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(ALIAS_WAIT + 0.05));
@@ -346,6 +365,40 @@ impl CadCraftApp {
             choosing: false,
         };
         true
+    }
+
+    /// Takes this frame's Enter / Space when it confirms the alias of a command
+    /// that started by itself; any other key or click ends the wait.
+    pub(super) fn alias_confirm_keys(&mut self, ctx: &egui::Context) -> bool {
+        if !self.alias_tail.confirm {
+            return false;
+        }
+        let now = ctx.input(|i| i.time);
+        let (enter, other) = ctx.input(|i| {
+            let enter = i.modifiers.is_none()
+                && (i.key_pressed(Key::Enter) || i.key_pressed(Key::Space));
+            let other = i.pointer.any_pressed()
+                || i.events.iter().any(|e| {
+                    matches!(e, egui::Event::Key { key, pressed: true, .. }
+                        if !matches!(key, Key::Enter | Key::Space)
+                            && !(key.name().len() == 1 && key.name().chars().all(|c| c.is_ascii_alphabetic())))
+                });
+            (enter, other)
+        });
+        if other {
+            self.alias_tail.confirm = false;
+            return false;
+        }
+        if enter && self.alias_tail.take_confirm(now) {
+            ctx.input_mut(|i| {
+                i.consume_key(egui::Modifiers::NONE, Key::Enter);
+                i.consume_key(egui::Modifiers::NONE, Key::Space);
+                i.events
+                    .retain(|e| !matches!(e, egui::Event::Text(t) if t == " "));
+            });
+            return true;
+        }
+        false
     }
 
     /// Starts command `c` like a click on its button (the ribbon tab of
@@ -543,10 +596,13 @@ impl CadCraftApp {
             }
         }
         if let Some(c) = run {
+            let now = ctx.input(|i| i.time);
             if auto {
-                let now = ctx.input(|i| i.time);
                 self.alias_tail =
                     AliasTail::expect(commands::alias_rest(c, &self.alias.text, &self.keymap), now);
+            } else if !enter {
+                // Started after the pause: the Enter still to come confirms it.
+                self.alias_tail = AliasTail::expect(String::new(), now);
             }
             self.alias = AliasInput::default();
             self.start_command(c);
@@ -576,6 +632,19 @@ mod tests {
         assert!(tail.rest.is_empty());
         // Nothing more is expected: the next letter is a new alias.
         assert!(!tail.take("r", 10.3));
+    }
+
+    /// `ESP` + Enter: the command started by itself at the last letter; the
+    /// Enter confirms the alias once and never reaches the panel's OK, but a
+    /// second Enter or one after a pause is the panel's again.
+    #[test]
+    fn enter_after_an_alias_confirms_it_once() {
+        let mut tail = AliasTail::expect(String::new(), 5.0);
+        assert!(tail.take_confirm(5.4));
+        assert!(!tail.take_confirm(5.5));
+        let mut tail = AliasTail::expect("R".into(), 5.0);
+        assert!(!tail.take_confirm(5.0 + ALIAS_CLEAR + 0.1));
+        assert!(!AliasTail::default().take_confirm(0.0));
     }
 
     #[test]

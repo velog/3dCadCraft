@@ -90,12 +90,14 @@ fn kind_of(d: &PartDialog) -> Option<&'static str> {
     }
 }
 
-fn planned_of(command: &str) -> Option<AsmPlanned> {
+pub(super) fn planned_of(command: &str) -> Option<AsmPlanned> {
     Some(match command {
         explain::GEARS => AsmPlanned::SpurGear,
         explain::KEY => AsmPlanned::Key,
         explain::BEARING => AsmPlanned::Bearing,
         explain::SPRING => AsmPlanned::CompressionSpring,
+        explain::BEVEL => AsmPlanned::BevelGear,
+        explain::WORM => AsmPlanned::WormGear,
         crate::design::explain_springs::EXTENSION => AsmPlanned::ExtensionSpring,
         crate::design::explain_springs::TORSION => AsmPlanned::TorsionSpring,
         crate::design::explain_springs::BELLEVILLE => AsmPlanned::BellevilleSpring,
@@ -258,6 +260,8 @@ fn kind_icon(kind: &str) -> Icon {
         explain::KEY => Icon::KeyJoint,
         explain::BEARING => Icon::Bearing,
         explain::SPRING => Icon::CompSpring,
+        explain::BEVEL => Icon::BevelGear,
+        explain::WORM => Icon::WormGear,
         crate::design::explain_springs::EXTENSION => Icon::ExtSpring,
         crate::design::explain_springs::TORSION => Icon::TorsionSpring,
         crate::design::explain_springs::BELLEVILLE => Icon::Belleville,
@@ -1395,6 +1399,9 @@ impl CadCraftApp {
             super::part_planned::Planned::Asm(AsmPlanned::Key) => self.key_ok(d),
             super::part_planned::Planned::Asm(AsmPlanned::Bearing) => self.bearing_ok(d),
             super::part_planned::Planned::Asm(AsmPlanned::CompressionSpring) => self.spring_ok(d),
+            super::part_planned::Planned::Asm(AsmPlanned::BevelGear | AsmPlanned::WormGear) => {
+                self.more_ok(d)
+            }
             super::part_planned::Planned::Asm(
                 AsmPlanned::ExtensionSpring
                 | AsmPlanned::TorsionSpring

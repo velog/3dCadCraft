@@ -22,14 +22,14 @@ use crate::kernel::{Point3, Transform3, Vector3};
 use crate::part::PartDocument;
 
 /// What the preview built: the parts by gear index (1 = gear 2 or the rack).
-type Built = Result<Vec<(usize, Arc<PartDocument>)>, String>;
+pub(super) type Built = Result<Vec<(usize, Arc<PartDocument>)>, String>;
 
 /// The preview job's state, shared with its worker thread.
 #[derive(Debug, Default)]
 pub struct PreviewSlot {
-    running: Option<String>,
-    done: Option<(String, Built)>,
-    rev: u64,
+    pub(super) running: Option<String>,
+    pub(super) done: Option<(String, Built)>,
+    pub(super) rev: u64,
 }
 
 /// The window's own state (`PartDialog::gear`).
@@ -38,9 +38,9 @@ pub struct GearPanel {
     /// The preview's parts.
     pub preview: Arc<Mutex<PreviewSlot>>,
     /// The picks the centre distance was last proposed from.
-    picks: String,
+    pub(super) picks: String,
     /// What the scene shows (parts and places): a change rebuilds it.
-    scene: String,
+    pub(super) scene: String,
     /// A note for the messages strip (the proposed centre distance).
     pub note: Option<String>,
     /// The picture's dimension being edited in place.
@@ -233,8 +233,60 @@ pub(super) struct GearLayout {
     pub geometry: Geometry,
     /// (gear index, place, bore diameter, the rack when gear 2 is one).
     pub items: Vec<(usize, Transform3, f64, Option<RackShape>)>,
+    /// The gears cut as features into existing parts (Gear k = Feature).
+    pub features: Vec<FeatureTarget>,
     /// The picked axes do not stand at the centre distance.
     pub warning: Option<String>,
+}
+
+/// The start of the panel's note while the layout cannot be made.
+const NO_PREVIEW: &str = "Spur Gears, no preview: ";
+
+/// Gear `k`'s bore from its picked cylinder of radius `r`: none when the
+/// cylinder is wider than the gear can take (a rim of two modules under the
+/// root circle) — a plate's hole the gear only stands over — with a warning
+/// instead of a refused OK (generator rules).
+fn bore_for(
+    g: &Geometry,
+    pair: &GearPair,
+    k: usize,
+    r: Option<f64>,
+    warning: &mut Option<String>,
+) -> f64 {
+    let Some(d) = r.map(|r| 2.0 * r) else {
+        return 0.0;
+    };
+    let most = g.root[k] - 4.0 * pair.module;
+    if d <= most {
+        return d;
+    }
+    let w = format!(
+        "gear {}'s picked cylinder (Ø{d:.2}) is wider than its bore can be (Ø{most:.2} under the \
+         root circle Ø{:.2}): built without a bore",
+        k + 1,
+        g.root[k]
+    );
+    *warning = Some(match warning.take() {
+        Some(o) => format!("{o}; {w}"),
+        None => w,
+    });
+    0.0
+}
+
+/// A gear cut as a feature (Gear k = Feature): into the part of the picked
+/// cylinder's occurrence.
+#[derive(Clone, Debug)]
+pub(super) struct FeatureTarget {
+    /// The gear (0, 1).
+    pub k: usize,
+    /// The occurrence whose part takes the teeth.
+    pub occurrence: u32,
+    /// Its document.
+    pub doc: crate::document::DocumentId,
+    /// The gear's frame in the part's coordinates.
+    pub local: Transform3,
+    /// The cylinder's radius.
+    pub radius: f64,
 }
 
 impl GearLayout {
@@ -251,6 +303,23 @@ impl GearLayout {
 
 /// The gear selectors of each gear: axis, start plane.
 pub(super) const GEAR_KEYS: [(&str, &str); 2] = [("cyl1", "start1"), ("cyl2", "start2")];
+
+/// What the gears' proposals follow: their picks (a change proposes again).
+fn picks_key(d: &PartDialog) -> String {
+    format!(
+        "{:?}{:?}{:?}{:?}",
+        d.refs.get("cyl1"),
+        d.refs.get("cyl2"),
+        d.refs.get("start1"),
+        d.check(0, "Flip 1")
+    )
+}
+
+/// Edit: the picks read back from the gears' relationships count as seen, so
+/// they propose nothing over the stored values.
+pub(super) fn picks_seen(d: &mut PartDialog) {
+    d.gear.picks = picks_key(d);
+}
 
 /// Builds the parts of `l` (the worker of the preview and of OK).
 pub(super) fn build_part(
@@ -283,12 +352,21 @@ impl CadCraftApp {
         let flip = |k: usize| d.check(0, if k == 0 { "Flip 1" } else { "Flip 2" });
         let (base, r1) = self.axis_placement(d, GEAR_KEYS[0].0, GEAR_KEYS[0].1, flip(0))?;
         let mut items = Vec::new();
+        let mut features = Vec::new();
         let mut warning = None;
-        if d.index(0, "Gear 1") == 0 {
-            items.push((0, base, r1.map_or(0.0, |r| 2.0 * r), None));
+        let model = |k: usize| d.index(0, if k == 0 { "Gear 1" } else { "Gear 2" });
+        match model(0) {
+            0 => items.push((0, base, bore_for(&g, &pair, 0, r1, &mut warning), None)),
+            1 => features.push(self.gear_feature_target(d, 0, base, r1)?),
+            _ => {}
         }
-        if d.index(0, "Gear 2") == 0 {
+        if model(1) < 2 {
             if rack_mode {
+                if model(1) == 1 {
+                    return Err(
+                        "a rack cannot be cut as a feature yet: set Gear 2 to Component".into(),
+                    );
+                }
                 let s = rack_shape(d, &typed);
                 s.check()?;
                 let at = base * gear_parts::rack_in_pinion(&pair, &s, 0.0);
@@ -312,19 +390,69 @@ impl CadCraftApp {
                 let v = c2 - c1;
                 let apart = (v - n * n.dot(&v)).norm();
                 if (apart - g.center_distance).abs() > 1e-3 {
-                    warning = Some(format!(
+                    let w = format!(
                         "the axes stand {apart:.3} mm apart, the gears need {:.3} mm",
                         g.center_distance
-                    ));
+                    );
+                    warning = Some(match warning.take() {
+                        Some(o) => format!("{o}; {w}"),
+                        None => w,
+                    });
                 }
-                items.push((1, place, r2.map_or(0.0, |r| 2.0 * r), None));
+                if model(1) == 0 {
+                    let bore = bore_for(&g, &pair, 1, r2, &mut warning);
+                    items.push((1, place, bore, None));
+                } else {
+                    features.push(self.gear_feature_target(d, 1, place, r2)?);
+                }
             }
         }
         Ok(GearLayout {
             pair,
             geometry: g,
             items,
+            features,
             warning,
+        })
+    }
+
+    /// Gear `k` = Feature: the part of its picked cylinder (a part of this
+    /// file placed directly in the assembly) and the gear's frame in it.
+    fn gear_feature_target(
+        &self,
+        d: &PartDialog,
+        k: usize,
+        place: Transform3,
+        radius: Option<f64>,
+    ) -> Result<FeatureTarget, String> {
+        let n = k + 1;
+        let r = d.ref_of(GEAR_KEYS[k].0).ok_or(format!(
+            "Gear {n} = Feature: pick the cylindrical face to cut the teeth into"
+        ))?;
+        let radius = radius.ok_or(format!(
+            "Gear {n} = Feature: the pick must be a cylindrical face"
+        ))?;
+        let a = self.assembly().ok_or("no assembly")?;
+        let o = a
+            .find(r.occurrence())
+            .filter(|_| r.sub().is_empty())
+            .ok_or(format!("Gear {n} = Feature: pick a part of this assembly"))?;
+        if o.component.library.is_some() {
+            return Err(format!(
+                "Gear {n} = Feature: the teeth cannot be cut into a library or linked part"
+            ));
+        }
+        let doc = o.component.base().document;
+        match self.project.document(doc).map(|x| &x.data) {
+            Some(crate::document::DocumentData::Part(_)) => {}
+            _ => return Err(format!("Gear {n} = Feature: the pick is not on a part")),
+        }
+        Ok(FeatureTarget {
+            k,
+            occurrence: o.id,
+            doc,
+            local: o.transform.inverse() * place,
+            radius,
         })
     }
 
@@ -343,13 +471,7 @@ impl CadCraftApp {
         };
         ctx.data_mut(|m| m.insert_temp(shown_key, true));
         // Two axes picked: their distance is the centre distance.
-        let picks = format!(
-            "{:?}{:?}{:?}{:?}",
-            d.refs.get("cyl1"),
-            d.refs.get("cyl2"),
-            d.refs.get("start1"),
-            d.check(0, "Flip 1")
-        );
+        let picks = picks_key(d);
         let mut proposal = None;
         if picks != d.gear.picks {
             let both = ["cyl1", "cyl2"]
@@ -388,10 +510,25 @@ impl CadCraftApp {
         sync_guide(d);
         // The preview.
         let d = d.clone();
-        let Ok(layout) = self.gear_layout(&d) else {
-            self.gear_scene_follow(ctx, &d, String::new());
-            return;
+        let layout = match self.gear_layout(&d) {
+            Ok(l) => l,
+            Err(e) => {
+                // Why there is no preview (a planar face picked as the axis…).
+                if let Some(p) = self.part_planned.as_mut() {
+                    p.gear.note = Some(format!("{NO_PREVIEW}{e}"));
+                }
+                self.gear_scene_follow(ctx, &d, String::new());
+                return;
+            }
         };
+        if let Some(p) = self.part_planned.as_mut()
+            && p.gear
+                .note
+                .as_ref()
+                .is_some_and(|n| n.starts_with(NO_PREVIEW))
+        {
+            p.gear.note = None;
+        }
         let key = layout.key();
         if let Ok(mut slot) = d.gear.preview.lock() {
             let current = slot.done.as_ref().is_some_and(|(k, _)| *k == key);
@@ -427,7 +564,7 @@ impl CadCraftApp {
     }
 
     /// Rebuilds the scene when what the preview shows changed.
-    fn gear_scene_follow(&mut self, ctx: &egui::Context, d: &PartDialog, scene: String) {
+    pub(super) fn gear_scene_follow(&mut self, ctx: &egui::Context, d: &PartDialog, scene: String) {
         if d.gear.scene != scene {
             if let Some(p) = self.part_planned.as_mut() {
                 p.gear.scene = scene;

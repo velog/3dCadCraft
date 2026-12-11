@@ -1037,6 +1037,7 @@ impl super::CadCraftApp {
         let r = (|| -> Result<(), String> {
             let (drive, _, _, _) = sized(which, d)?;
             let frame = self.belt_frame(d)?;
+            let edit = self.belt_old_drive(which, d)?;
             // Pulleys 1 and 2 sit on their picked shafts and the drive's plane.
             let pick = |k: &str| d.ref_of(k).cloned();
             let seats: Vec<crate::assembly::belt_drive::Seat> = vec![
@@ -1052,7 +1053,9 @@ impl super::CadCraftApp {
                 d,
                 move || {
                     let mut out = super::belt_picture::build_parts(&build)?;
-                    for (i, part) in out.iter_mut().take(n).enumerate() {
+                    // The belt carries the element too (index n), so Edit
+                    // finds it with its pulleys.
+                    for (i, part) in out.iter_mut().take(n + 1).enumerate() {
                         part.element = Some(crate::design::Element {
                             command: command.into(),
                             index: i,
@@ -1071,18 +1074,23 @@ impl super::CadCraftApp {
                         Which::Sync => ("Timing Pulley", "Timing Belt"),
                         Which::Chain => ("Sprocket", "Chain"),
                     };
-                    let placed = crate::assembly::belt_drive::place_on(
-                        &mut trial,
-                        asm_id,
-                        &frame,
-                        &drive,
-                        parts.into_iter().map(Some).collect(),
-                        belt,
-                        names,
-                        &seats,
-                    )?;
+                    let parts = parts.into_iter().map(Some).collect();
+                    let placed = match &edit {
+                        // Edit: the old drive gives way to the new one in its
+                        // plane, on its seats.
+                        Some(old) => crate::assembly::belt_drive::replace(
+                            &mut trial, asm_id, old, &drive, parts, belt, names,
+                        )?,
+                        None => crate::assembly::belt_drive::place_on(
+                            &mut trial, asm_id, &frame, &drive, parts, belt, names, &seats,
+                        )?,
+                    };
                     app.history.break_coalescing();
-                    app.checkpoint(d.kind.title());
+                    if edit.is_some() {
+                        app.checkpoint(&format!("Edit {}", d.kind.title()));
+                    } else {
+                        app.checkpoint(d.kind.title());
+                    }
                     app.project = trial;
                     app.history.break_coalescing();
                     app.asm_solve(None);
@@ -1090,9 +1098,10 @@ impl super::CadCraftApp {
                     app.asm.sub.clear();
                     app.scene_dirty = true;
                     let mut text = format!(
-                        "{}: {} placed",
+                        "{}: {} {}",
                         d.kind.title(),
-                        placed.pulleys.len() + usize::from(placed.belt.is_some())
+                        placed.pulleys.len() + usize::from(placed.belt.is_some()),
+                        if edit.is_some() { "rebuilt" } else { "placed" }
                     );
                     let (_, warn, _) = record_rows(which, d);
                     if let Some(w) = warn.first() {
@@ -1107,6 +1116,45 @@ impl super::CadCraftApp {
             self.file_status = Some(Err(format!("{title}: {e}")));
         }
         false
+    }
+
+    /// The drive Edit opened the panel on (`PartDialog::element_edit`),
+    /// found from its pulley; `None` for a new drive.
+    pub(super) fn belt_old_drive(
+        &self,
+        which: Which,
+        d: &super::part_planned::PartDialog,
+    ) -> Result<Option<crate::assembly::belt_drive::OldDrive>, String> {
+        let Some(&(occ, doc)) = d.element_edit.first() else {
+            return Ok(None);
+        };
+        let a = self.assembly().ok_or("no assembly is open")?;
+        let e = match self.project.document(doc).map(|x| &x.data) {
+            Some(crate::document::DocumentData::Part(p)) => p.element.clone(),
+            _ => None,
+        }
+        .ok_or("the edited pulley is gone")?;
+        // The old drive's own values give its members' count and centres.
+        let mut old = super::part_planned::PartDialog::new(d.kind);
+        old.set_values(&e.values);
+        let (drive, _, _, _) = sized(which, &old)?;
+        let c0 = drive.members.first().map_or([0.0, 0.0], |m| m.center);
+        let belt = match which {
+            Which::VBelt => "V-Belt",
+            Which::Sync => "Timing Belt",
+            Which::Chain => "Chain",
+        };
+        crate::assembly::belt_drive::old_drive(
+            &self.project,
+            a,
+            occ,
+            generator(which),
+            drive.members.len(),
+            belt,
+            c0,
+        )
+        .map(Some)
+        .ok_or_else(|| "the edited drive cannot be found".into())
     }
 }
 

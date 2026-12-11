@@ -411,6 +411,16 @@ impl super::CadCraftApp {
     /// the assembly's XY plane at the origin; moved by Mid Plane Offset.
     /// Pulley 2 runs towards its picked axis when there is one.
     pub(super) fn belt_frame(&self, d: &PartDialog) -> Result<Transform3, String> {
+        // Edit without new picks: the drive's own plane.
+        if !d.element_edit.is_empty()
+            && ["pulley1", "pulley2", "plane"]
+                .iter()
+                .all(|k| d.ref_of(k).is_none())
+            && let Some(which) = super::belt_window::which_of(d)
+            && let Ok(Some(old)) = self.belt_old_drive(which, d)
+        {
+            return Ok(old.frame);
+        }
         let (frame, _) = self.axis_placement(d, "pulley1", "plane", false)?;
         let frame = match self.belt_pulley2_at(d, &frame)? {
             Some(q) => frame * Transform3::new(Vector3::zeros(), Vector3::z() * q[1].atan2(q[0])),
