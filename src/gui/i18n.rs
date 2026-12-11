@@ -456,6 +456,26 @@ const TABLE: &[(&str, &str)] = &[
         "Дали стоманата е закалена над 200 по Бринел; коефициентът на умора на шпонковия канал (RP-1123, табл. V) е по-нисък за закалени стомани, които са по-чувствителни към концентратори.",
     ),
     (
+        "Two flats across a cylinder section, parallel to each other, so a spanner can hold or turn the shaft; cut into the model as an Extrude Cut through both sides.",
+        "Две успоредни плоскости напречно на цилиндричен участък, за да се хване или завърти валът с гаечен ключ; изрязват се в модела с Extrude Cut от двете страни.",
+    ),
+    (
+        "The distance between the two flats (the spanner size); the calculation takes the circle of this diameter where the flats are.",
+        "Разстоянието между двете плоскости (размерът на ключа); изчислението приема кръг с този диаметър там, където са плоскостите.",
+    ),
+    (
+        "Where the flats begin, measured from the section's start (its left end in the picture).",
+        "Откъде започват плоскостите, мерено от началото на участъка (левия му край на чертежа).",
+    ),
+    (
+        "How long the flats are along the axis.",
+        "Колко дълги са плоскостите по оста.",
+    ),
+    (
+        "A hole on the axis through the whole shaft (for oil, a pull rod, wiring or less weight); the calculation takes the hollow section, as for the bores (RP-1123 eq. 4).",
+        "Отвор по оста през целия вал (за масло, теглич, кабели или по-малко тегло); изчислението приема кухото сечение, както при отворите в краищата (RP-1123, ур. 4).",
+    ),
+    (
         "Adds the shaft's own weight as a load spread along it (gravity along the load angle 0).",
         "Добавя собственото тегло на вала като товар, разпределен по него (гравитацията по ъгъл на товара 0).",
     ),

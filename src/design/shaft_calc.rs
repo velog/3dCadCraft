@@ -362,6 +362,40 @@ pub struct ShaftLoads {
     pub fatigue: FatigueFactors,
 }
 
+impl ShaftLoads {
+    /// The supports and loads after the shaft's length went from `old` to
+    /// `new`: what stood at the old end stays at the end, what would lie past
+    /// the new end moves in proportion (so the calculation keeps working
+    /// while the shaft is drawn); the rest keeps its place.
+    pub fn follow_length(&mut self, old: f64, new: f64) {
+        if !(old > 0.0 && new > 0.0) || (old - new).abs() < 1e-12 {
+            return;
+        }
+        let at = |z: &mut f64| {
+            if (*z - old).abs() < 1e-6 {
+                *z = new;
+            } else if *z > new {
+                *z *= new / old;
+            }
+        };
+        for s in &mut self.supports {
+            at(&mut s.z);
+        }
+        for l in &mut self.loads {
+            match l {
+                Load::Radial { z, .. }
+                | Load::Axial { z, .. }
+                | Load::Torque { z, .. }
+                | Load::Moment { z, .. } => at(z),
+                Load::Continuous { z0, z1, .. } => {
+                    at(z0);
+                    at(z1);
+                }
+            }
+        }
+    }
+}
+
 impl Default for ShaftLoads {
     fn default() -> ShaftLoads {
         ShaftLoads {
@@ -1192,5 +1226,41 @@ mod tests {
         let mut one = loads;
         one.supports.pop();
         assert!(calculate(&s, &one).is_err());
+    }
+    /// A shorter shaft keeps the calculation's places inside it; the end's
+    /// stay at the end, the others where they were.
+    #[test]
+    fn loads_follow_the_length() {
+        let mut l = ShaftLoads {
+            supports: vec![
+                Support {
+                    z: 20.0,
+                    kind: SupportKind::Fixed,
+                },
+                Support {
+                    z: 150.0,
+                    kind: SupportKind::Free,
+                },
+            ],
+            loads: vec![
+                Load::Axial {
+                    z: 180.0,
+                    force: 1.0,
+                },
+                Load::Radial {
+                    z: 130.0,
+                    force: 1.0,
+                    angle: 0.0,
+                },
+            ],
+            ..ShaftLoads::default()
+        };
+        l.follow_length(180.0, 140.0);
+        assert_eq!(l.supports[0].z, 20.0);
+        assert!((l.supports[1].z - 150.0 * 140.0 / 180.0).abs() < 1e-9);
+        assert!(matches!(l.loads[0], Load::Axial { z, .. } if z == 140.0));
+        assert!(matches!(l.loads[1], Load::Radial { z, .. } if z == 130.0));
+        l.follow_length(140.0, 200.0);
+        assert!(matches!(l.loads[0], Load::Axial { z, .. } if z == 200.0));
     }
 }
