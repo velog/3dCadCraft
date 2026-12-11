@@ -460,6 +460,7 @@ impl CadCraftApp {
             self.adapt_follow();
             self.context_follow();
             self.follow_frames();
+            self.belt_drives_follow();
         }
     }
 

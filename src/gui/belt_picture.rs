@@ -12,15 +12,26 @@ use std::sync::{Arc, Mutex, OnceLock};
 use super::belt_window::{Which, sized, which_of};
 use super::part_planned::PartDialog;
 use super::valuefield::ExprValue;
+use crate::design::belt_layout::Place;
 use crate::design::belt_model::{Drive, DriveKind};
 use crate::kernel::{Point3, Transform3, Vector3};
 use crate::part::PartDocument;
 
-/// A dimension being edited in place: the panel field's label, where the
-/// box stands, its unit, the value shown and a countdown to focus it.
+/// What a dimension of the picture edits: a number row of the panel, a
+/// pulley's size, or the distance from pulley 1 to pulley `i` (moving `i`
+/// along that line).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Target {
+    Row(&'static str),
+    Size(usize),
+    Distance(usize),
+}
+
+/// A dimension being edited in place: what it edits, where the box stands,
+/// its unit, the value shown and a countdown to focus it.
 #[derive(Clone, Debug)]
 struct DimBox {
-    label: &'static str,
+    label: Target,
     at: Pos2,
     unit: &'static str,
     value: f64,
@@ -52,14 +63,12 @@ fn preview() -> &'static Mutex<Preview> {
 }
 
 /// Rows the window keeps on automatic: the value it last wrote into each
-/// (a row still holding it is automatic; one typed otherwise is the user's),
-/// and the picks it last proposed values from.
+/// (a row still holding it is automatic; one typed otherwise is the user's).
 #[derive(Default)]
 struct Auto {
     which: Option<Which>,
     title: &'static str,
     held: Vec<(&'static str, f64)>,
-    picks: String,
 }
 
 fn auto() -> &'static Mutex<Auto> {
@@ -89,8 +98,8 @@ impl super::belt_window::Values for Masked<'_> {
     fn check(&self, tab: usize, label: &str) -> bool {
         self.d.check(tab, label)
     }
-    fn fixed_centres(&self) -> bool {
-        super::belt_window::Values::fixed_centres(self.d)
+    fn rows(&self) -> Option<Vec<crate::design::belt_layout::Row>> {
+        super::belt_window::Values::rows(self.d)
     }
 }
 
@@ -101,20 +110,6 @@ fn dim_box() -> &'static Mutex<Option<DimBox>> {
 
 /// The picture's height in the window.
 const HEIGHT: f32 = 230.0;
-
-/// The rows of the pulleys' sizes and their symbols.
-fn size_rows(which: Which) -> [(&'static str, &'static str, &'static str); 2] {
-    match which {
-        Which::VBelt => [
-            ("Datum Diameter 1", "Ø", " mm"),
-            ("Datum Diameter 2", "Ø", " mm"),
-        ],
-        Which::Sync | Which::Chain => [
-            ("Number of Teeth 1", "z1 = ", ""),
-            ("Number of Teeth 2", "z2 = ", ""),
-        ],
-    }
-}
 
 /// Draws the picture of panel `d` (nothing for another command) and the
 /// dimension being edited.
@@ -165,10 +160,36 @@ pub(super) fn picture(d: &mut PartDialog, ui: &mut egui::Ui) {
         )
     };
     let ink = ui.visuals().text_color();
+    let current = d.belt.current;
+    let rows = super::belt_window::rows_of(d);
+    // The sliding pulley's way and a tensioner's arm, under everything.
+    let way = Stroke::new(1.0, ink.gamma_multiply(0.45));
+    for (i, r) in rows.iter().enumerate().take(n) {
+        let c = drive.members[i].center;
+        match r.place {
+            Place::Rotation => {
+                painter.line_segment([to(r.pivot[0], r.pivot[1]), to(c[0], c[1])], way);
+                painter.circle_stroke(to(r.pivot[0], r.pivot[1]), 3.0, way);
+            }
+            Place::FreeSliding | Place::ControlledSliding => {
+                let dir = crate::design::belt_layout::slide_direction(&drive, &rows, i);
+                let l = 0.6 * drive.pitch_radius(i) + 20.0 / s;
+                painter.line_segment(
+                    [
+                        to(c[0] - dir[0] * l, c[1] - dir[1] * l),
+                        to(c[0] + dir[0] * l, c[1] + dir[1] * l),
+                    ],
+                    way,
+                );
+            }
+            _ => {}
+        }
+    }
     let colours = [
         Color32::from_rgb(90, 160, 255),
         Color32::from_rgb(100, 200, 120),
     ];
+    let mut clicked_member = None;
     for (i, m) in drive.members.iter().enumerate() {
         let c = to(m.center[0], m.center[1]);
         let col = if m.flat {
@@ -176,8 +197,29 @@ pub(super) fn picture(d: &mut PartDialog, ui: &mut egui::Ui) {
         } else {
             colours[usize::from(i > 0)]
         };
-        painter.circle_stroke(c, (drive.pitch_radius(i) * s) as f32, Stroke::new(1.2, col));
+        let pr = (drive.pitch_radius(i) * s) as f32;
+        let width = if i == current { 2.6 } else { 1.2 };
+        painter.circle_stroke(c, pr, Stroke::new(width, col));
         painter.circle_filled(c, 2.0, ink);
+        // The row's number beside its centre; a click on the pulley makes
+        // its row the current one.
+        painter.text(
+            c + Vec2::new(-pr * 0.7 - 2.0, -pr * 0.7 - 2.0),
+            egui::Align2::RIGHT_BOTTOM,
+            format!("{}", i + 1),
+            egui::FontId::proportional(11.0),
+            col,
+        );
+        let hit = Rect::from_center_size(c, Vec2::splat((2.0 * pr).max(12.0)));
+        if ui
+            .interact(hit, ui.id().with(("belt_member", i)), Sense::click())
+            .clicked()
+        {
+            clicked_member = Some(i);
+        }
+    }
+    if let Some(i) = clicked_member {
+        d.belt.current = i;
     }
     // The belt's pitch line: spans and arcs.
     let belt = Color32::from_rgb(230, 170, 60);
@@ -200,7 +242,7 @@ pub(super) fn picture(d: &mut PartDialog, ui: &mut egui::Ui) {
         painter.add(egui::Shape::line(pts, Stroke::new(1.6, belt)));
     }
     // The dimensions: click one to edit it.
-    let mut dims: Vec<(&'static str, String, Pos2, &'static str, f64)> = Vec::new();
+    let mut dims: Vec<(Option<Target>, String, Pos2, &'static str, f64)> = Vec::new();
     let top = rect.top() + 12.0;
     let length = match drive.kind {
         DriveKind::VBelt { .. } => format!("Ld = {} mm", fmt(value)),
@@ -212,9 +254,9 @@ pub(super) fn picture(d: &mut PartDialog, ui: &mut egui::Ui) {
         }
     };
     let length_row = match which {
-        Which::VBelt => "Datum Length",
-        Which::Sync => "Belt Teeth",
-        Which::Chain => "",
+        Which::VBelt => Some(Target::Row("Datum Length")),
+        Which::Sync => Some(Target::Row("Belt Teeth")),
+        Which::Chain => None,
     };
     dims.push((
         length_row,
@@ -223,37 +265,28 @@ pub(super) fn picture(d: &mut PartDialog, ui: &mut egui::Ui) {
         if which == Which::VBelt { " mm" } else { "" },
         value,
     ));
-    let rows = size_rows(which);
-    let mut k = 0;
     for (i, m) in drive.members.iter().enumerate() {
         let c = to(m.center[0], m.center[1]);
-        if m.flat {
-            dims.push((
-                "Idler Diameter",
-                format!("Ø{}", fmt(m.size)),
-                c + Vec2::new(0.0, 12.0),
-                " mm",
-                m.size,
-            ));
-            continue;
-        }
-        let (label, sym, unit) = rows[k.min(1)];
-        k += 1;
+        let (sym, unit) = match (which, m.flat) {
+            (Which::VBelt, _) | (_, true) => ("Ø", " mm"),
+            _ => ("z = ", ""),
+        };
         let big = drive.pitch_radius(i) * s > 26.0;
         let at = if big {
             c + Vec2::new(0.0, 12.0)
         } else {
             c - Vec2::new(0.0, (drive.pitch_radius(i) * s) as f32 + 10.0)
         };
-        dims.push((label, format!("{sym}{}", fmt(m.size)), at, unit, m.size));
+        dims.push((
+            Some(Target::Size(i)),
+            format!("{sym}{}", fmt(m.size)),
+            at,
+            unit,
+            m.size,
+        ));
     }
-    // Centre distance between pulleys 1 and 2, under them.
-    if let Some(j) = drive
-        .members
-        .iter()
-        .rposition(|m| !m.flat)
-        .filter(|&j| j > 0)
-    {
+    // The distance from pulley 1 to the next pulley, under them.
+    if let Some(j) = (1..n).find(|&k| !drive.members[k].flat) {
         let (c1, c2) = (drive.members[0].center, drive.members[j].center);
         let y = lo[1];
         let (p0, p1) = (to(c1[0], y), to(c2[0], y));
@@ -262,15 +295,15 @@ pub(super) fn picture(d: &mut PartDialog, ui: &mut egui::Ui) {
         dim_line(&painter, p0, p1, ink);
         let a = ((c2[0] - c1[0]).powi(2) + (c2[1] - c1[1]).powi(2)).sqrt();
         dims.push((
-            "Center Distance",
+            Some(Target::Distance(j)),
             format!("C = {}", fmt(a)),
             Pos2::new((p0.x + p1.x) / 2.0, p0.y + 10.0),
             " mm",
             a,
         ));
     }
-    for (label, text, at, unit, value) in dims {
-        let editable = !label.is_empty();
+    for (k, (label, text, at, unit, value)) in dims.into_iter().enumerate() {
+        let editable = label.is_some();
         let galley = painter.layout_no_wrap(
             text,
             egui::FontId::proportional(12.0),
@@ -281,7 +314,7 @@ pub(super) fn picture(d: &mut PartDialog, ui: &mut egui::Ui) {
             },
         );
         let r = Rect::from_center_size(at, galley.size()).expand(2.0);
-        let id = ui.id().with(("belt_dim", label));
+        let id = ui.id().with(("belt_dim", k));
         let resp = ui.interact(
             r,
             id,
@@ -300,7 +333,7 @@ pub(super) fn picture(d: &mut PartDialog, ui: &mut egui::Ui) {
             );
         }
         painter.galley(r.min + Vec2::splat(2.0), galley, ink);
-        if editable
+        if let Some(label) = label
             && resp.clicked()
             && let Ok(mut b) = dim_box().lock()
         {
@@ -383,7 +416,34 @@ fn edit_box(d: &mut PartDialog, ctx: &egui::Context) {
             });
         });
     if done && (v - before).abs() > 0.0 && v.is_finite() {
-        d.set_num(0, e.label, v);
+        match e.label {
+            Target::Row(l) => d.set_num(0, l, v),
+            Target::Size(i) if v > 0.0 => {
+                d.belt.ensure();
+                if let Some(r) = d.belt.rows.get_mut(i) {
+                    r.size = if e.unit.is_empty() { v.round() } else { v };
+                }
+            }
+            Target::Distance(j) if v > 0.0 => {
+                // Pulley j moves along the line from pulley 1 (a fixed one
+                // by its X / Y, a sliding one by where it starts).
+                d.belt.ensure();
+                let c0 = d.belt.rows[0].at;
+                if let Some(r) = d.belt.rows.get_mut(j) {
+                    let dv = [r.at[0] - c0[0], r.at[1] - c0[1]];
+                    let l = dv[0].hypot(dv[1]);
+                    let u = if l > 1e-9 {
+                        [dv[0] / l, dv[1] / l]
+                    } else {
+                        [1.0, 0.0]
+                    };
+                    let shift = [c0[0] + u[0] * v - r.at[0], c0[1] + u[1] * v - r.at[1]];
+                    r.at = [r.at[0] + shift[0], r.at[1] + shift[1]];
+                    r.pivot = [r.pivot[0] + shift[0], r.pivot[1] + shift[1]];
+                }
+            }
+            _ => {}
+        }
     }
     let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
     let away = fresh == 0
@@ -407,63 +467,92 @@ pub(super) fn build_parts(drive: &Drive) -> Result<Vec<PartDocument>, String> {
 }
 
 impl super::CadCraftApp {
-    /// Where the drive stands: the picked plane and pulley 1's axis, else
-    /// the assembly's XY plane at the origin; moved by Mid Plane Offset.
-    /// Pulley 2 runs towards its picked axis when there is one.
+    /// Where the drive stands: Edit keeps the drive's own plane; else the
+    /// picked plane and pulley 1's shaft (the X axis towards the next row's
+    /// shaft), else the assembly's XY plane at the origin; moved by Mid
+    /// Plane Offset.
     pub(super) fn belt_frame(&self, d: &PartDialog) -> Result<Transform3, String> {
-        // Edit without new picks: the drive's own plane.
-        if !d.element_edit.is_empty()
-            && ["pulley1", "pulley2", "plane"]
-                .iter()
-                .all(|k| d.ref_of(k).is_none())
-            && let Some(which) = super::belt_window::which_of(d)
-            && let Ok(Some(old)) = self.belt_old_drive(which, d)
-        {
-            return Ok(old.frame);
+        if let Some(f) = d.belt.edit_frame {
+            return Ok(f);
         }
-        let (frame, _) = self.axis_placement(d, "pulley1", "plane", false)?;
-        let frame = match self.belt_pulley2_at(d, &frame)? {
-            Some(q) => frame * Transform3::new(Vector3::zeros(), Vector3::z() * q[1].atan2(q[0])),
-            None => frame,
+        let s0 = d.belt.shaft_of(0);
+        let (frame, _) = self.axis_placement_of(s0, d.ref_of("plane"), false)?;
+        let other = (1..d.belt.rows.len()).find_map(|i| d.belt.shaft_of(i));
+        let frame = match (s0, other) {
+            (Some(_), Some(g)) => {
+                let q = self.belt_axis_at(g, &frame)?;
+                frame * Transform3::new(Vector3::zeros(), Vector3::z() * q[1].atan2(q[0]))
+            }
+            _ => frame,
         };
         let off = d.num(0, "Mid Plane Offset").unwrap_or(0.0);
         Ok(frame * Transform3::new(Vector3::new(0.0, 0.0, off), Vector3::zeros()))
     }
 
-    /// Where pulley 2's picked axis crosses the drive's plane, in the
-    /// coordinates of `frame` (pulley 1's): `None` without a pick.
-    fn belt_pulley2_at(
+    /// Where the picked shaft `g` crosses the drive's plane, in the
+    /// coordinates of `frame`.
+    fn belt_axis_at(
         &self,
-        d: &PartDialog,
+        g: &crate::assembly::GeomRef,
         frame: &Transform3,
-    ) -> Result<Option<[f64; 2]>, String> {
-        if d.ref_of("pulley2").is_none() {
-            return Ok(None);
-        }
-        let (f2, _) = self.axis_placement(d, "pulley2", "", false)?;
+    ) -> Result<[f64; 2], String> {
+        let (f2, _) = self.axis_placement_of(Some(g), None, false)?;
         let (z1, z2) = (frame * Vector3::z(), f2 * Vector3::z());
         if z1.dot(&z2).abs() < 0.9995 {
-            return Err("the pulleys' axes are not parallel".into());
+            return Err("the shaft is not square to the belt's plane".into());
         }
         // The axis's point in the plane: along the axis from its origin.
         let o = frame.inverse() * (f2 * Point3::origin());
         let dz = frame.inverse() * z2;
         let o = o - dz * (o.z / dz.z);
-        if o.x.hypot(o.y) < 1e-6 {
-            return Err("the two pulleys share one axis".into());
-        }
-        Ok(Some([o.x, o.y]))
+        Ok([o.x, o.y])
     }
 
-    /// Once a frame while a belt or chain panel is open: picks propose
-    /// values (a picked shaft its bore, both shafts the centre distance, once
-    /// per new pick), and the rows on automatic (sizes, the belt's length)
-    /// show what the drive takes.
+    /// Once a frame while a belt or chain panel is open: the Shaft selector
+    /// shows the current row's shaft and gives a new pick to it (the row
+    /// then stands on it); a row's new shaft places the row where the shaft
+    /// crosses the drive's plane and proposes its bore (once per pick); the
+    /// length row on automatic shows the length taken.
     fn belt_rows_follow(&mut self) {
-        let Some(d) = self.part_planned.as_ref() else {
+        let Some(d) = self.part_planned.as_mut() else {
             return;
         };
         let Some(which) = which_of(d) else {
+            return;
+        };
+        d.belt.ensure();
+        // The selector and the current row.
+        let cur = d.belt.current;
+        if d.belt.shown != Some(cur) {
+            match d.belt.shafts[cur].clone() {
+                Some((label, g)) => d.set_ref(super::belt_window::SHAFT, label, g),
+                None => {
+                    d.refs.remove(super::belt_window::SHAFT);
+                    d.picks.remove(super::belt_window::SHAFT);
+                }
+            }
+            d.belt.shown = Some(cur);
+        } else {
+            let now = d
+                .refs
+                .get(super::belt_window::SHAFT)
+                .and_then(|v| v.first())
+                .cloned();
+            let label = d
+                .picks
+                .get(super::belt_window::SHAFT)
+                .and_then(|v| v.first())
+                .cloned()
+                .unwrap_or_default();
+            let before = d.belt.shafts[cur].as_ref().map(|s| &s.1);
+            if now.as_ref() != before {
+                d.belt.shafts[cur] = now.map(|g| (label, g));
+                if d.belt.shafts[cur].is_some() {
+                    d.belt.rows[cur].place = crate::design::belt_layout::Place::Geometry;
+                }
+            }
+        }
+        let Some(d) = self.part_planned.as_ref() else {
             return;
         };
         let Ok(mut st) = auto().lock() else {
@@ -476,44 +565,47 @@ impl super::CadCraftApp {
                 ..Default::default()
             };
         }
-        let key = format!(
-            "{:?}|{:?}|{:?}",
-            d.ref_of("pulley1"),
-            d.ref_of("pulley2"),
-            d.ref_of("plane")
-        );
-        let mut set: Vec<(&'static str, f64)> = Vec::new();
+        // Rows on shafts: where the shafts are, once per new pick or plane.
+        let frame = self.belt_frame(d);
+        let mut moves: Vec<(usize, [f64; 2], Option<f64>)> = Vec::new();
         let mut error = None;
-        let picks_changed = st.picks != key;
-        if picks_changed {
-            st.picks = key;
-            for (sel, row) in [("pulley1", "Bore 1"), ("pulley2", "Bore 2")] {
-                if d.ref_of(sel).is_some()
-                    && let Ok((_, Some(r))) = self.axis_placement(d, sel, "", false)
-                {
-                    set.push((row, 2.0 * r));
+        let mut picks_changed = false;
+        if let Ok(frame) = &frame {
+            let fkey = format!("{:?}", frame.to_homogeneous());
+            for i in 0..d.belt.rows.len() {
+                let Some(g) = d.belt.shaft_of(i) else {
+                    continue;
+                };
+                let k = format!("{g:?}|{fkey}");
+                if d.belt.proposed[i] == k {
+                    continue;
                 }
-            }
-            if d.ref_of("pulley1").is_some() {
-                let at = self
-                    .axis_placement(d, "pulley1", "plane", false)
-                    .and_then(|(f, _)| self.belt_pulley2_at(d, &f));
-                match at {
-                    Ok(Some(q)) => {
-                        set.push((
-                            "Center Distance",
-                            (q[0].hypot(q[1]) * 100.0).round() / 100.0,
-                        ));
+                picks_changed = true;
+                let bore_new = !d.belt.proposed[i].starts_with(&format!("{g:?}|"));
+                match self.belt_axis_at(g, frame) {
+                    Ok(q) => {
+                        let bore = if bore_new {
+                            self.axis_placement_of(Some(g), None, false)
+                                .ok()
+                                .and_then(|(_, r)| r)
+                                .map(|r| 2.0 * r)
+                        } else {
+                            None
+                        };
+                        let q = [
+                            (q[0] * 100.0).round() / 100.0,
+                            (q[1] * 100.0).round() / 100.0,
+                        ];
+                        moves.push((i, q, bore));
                     }
-                    Ok(None) => {}
                     Err(e) => error = Some(format!("{}: {e}", d.kind.title())),
                 }
             }
         }
         match error {
             Some(e) => self.file_status = Some(Err(e)),
-            // A good pick, or a generator opened anew, clears what an
-            // earlier pick of these generators said.
+            // A good pick clears what an earlier pick of these generators
+            // said.
             None if picks_changed => {
                 let ours = ["V-Belts:", "Synchronous Belts:", "Roller Chains:"];
                 if matches!(&self.file_status, Some(Err(e)) if ours.iter().any(|t| e.starts_with(t)))
@@ -523,38 +615,39 @@ impl super::CadCraftApp {
             }
             None => {}
         }
+        let fkey = frame
+            .as_ref()
+            .map(|f| format!("{:?}", f.to_homogeneous()))
+            .unwrap_or_default();
         let Some(d) = self.part_planned.as_mut() else {
             return;
         };
-        for (row, v) in set {
-            d.set_num(0, row, v);
+        for (i, q, bore) in moves {
+            let r = &mut d.belt.rows[i];
+            let shift = [q[0] - r.at[0], q[1] - r.at[1]];
+            r.at = q;
+            r.pivot = [r.pivot[0] + shift[0], r.pivot[1] + shift[1]];
+            if let Some(b) = bore {
+                r.bore = b;
+            }
+            if let Some(g) = d.belt.shaft_of(i) {
+                d.belt.proposed[i] = format!("{g:?}|{fkey}");
+            }
         }
-        let Ok((drive, value, ..)) = sized(which, &Masked { d, held: &st.held }) else {
+        let Ok((_, value, ..)) = sized(which, &Masked { d, held: &st.held }) else {
             return;
         };
-        let (l1, l2) = super::belt_window::size_rows(which);
-        let second = drive.members.iter().skip(1).find(|m| !m.flat);
-        let mut rows = vec![
-            (l1, drive.members[0].size),
-            (
-                super::belt_window::length_row(which),
-                (value * 100.0).round() / 100.0,
-            ),
-        ];
-        if let Some(m) = second {
-            rows.push((l2, m.size));
-        }
-        for (row, v) in rows {
-            let cur = d.num(0, row);
-            let automatic =
-                cur.is_none_or(|c| c <= 0.0 || st.held.iter().any(|(l, h)| *l == row && *h == c));
-            st.held.retain(|(l, _)| *l != row);
-            if automatic {
-                if cur != Some(v) {
-                    d.set_num(0, row, v);
-                }
-                st.held.push((row, v));
+        let row = super::belt_window::length_row(which);
+        let v = (value * 100.0).round() / 100.0;
+        let cur = d.num(0, row);
+        let automatic =
+            cur.is_none_or(|c| c <= 0.0 || st.held.iter().any(|(l, h)| *l == row && *h == c));
+        st.held.retain(|(l, _)| *l != row);
+        if automatic {
+            if cur != Some(v) {
+                d.set_num(0, row, v);
             }
+            st.held.push((row, v));
         }
     }
 
@@ -659,6 +752,8 @@ impl super::CadCraftApp {
                         ),
                     if i == 0 {
                         [0.35, 0.65, 1.0]
+                    } else if m.flat {
+                        [0.7, 0.7, 0.72]
                     } else {
                         [0.4, 0.85, 0.45]
                     },

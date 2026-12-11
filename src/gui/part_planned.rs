@@ -2181,6 +2181,9 @@ pub(super) struct PartDialog {
     pub skel: SkeletonList,
     /// Bolted Connection: the library and the fastener stack (`gui/bolted.rs`).
     pub bolt: super::bolted::BoltPanel,
+    /// V-Belts, Synchronous Belts, Roller Chains: the pulley list and the
+    /// library's choice (`gui/belt_window.rs`).
+    pub belt: super::belt_window::BeltPanel,
     /// Shaft: the sections, loads and results (`gui/shaft.rs`).
     pub shaft: super::shaft::ShaftPanel,
     /// Spur Gears: the preview and the proposal from picks (`gui/gear_window.rs`).
@@ -2426,6 +2429,7 @@ impl PartDialog {
             members: MemberEditState::default(),
             skel: SkeletonList::default(),
             bolt: Default::default(),
+            belt: Default::default(),
             shaft: Default::default(),
             gear: Default::default(),
             simplify_preset: None,
@@ -2475,6 +2479,11 @@ impl PartDialog {
                 out.push(v);
             }
         }
+        if super::belt_window::which_of(self).is_some() {
+            let mut b = self.belt.clone();
+            b.ensure();
+            out.extend(super::belt_window::encode(&b));
+        }
         out
     }
 
@@ -2517,6 +2526,9 @@ impl PartDialog {
             if let Some(c) = v.check {
                 self.set_check(v.tab, &v.label, c);
             }
+        }
+        if let Some(which) = super::belt_window::which_of(self) {
+            self.belt = super::belt_window::decode(which, values, self);
         }
     }
 
@@ -2750,7 +2762,10 @@ impl PartDialog {
 
     /// A selector the options chosen have no use for: it is not shown and takes no pick.
     pub(super) fn sel_hidden(&self, key: &str) -> bool {
-        if super::bolted::sel_hidden(self, key) || super::gear_window::sel_hidden(self, key) {
+        if super::bolted::sel_hidden(self, key)
+            || super::gear_window::sel_hidden(self, key)
+            || super::belt_window::sel_hidden(self, key)
+        {
             return true;
         }
         let Planned::Part(k) = self.kind else {
@@ -3316,6 +3331,8 @@ impl PartDialog {
         let mut ev = RowEvents::default();
         if super::gear_key::is_spur(self) && ti == 0 {
             self.spur_design_page(ui, ti, page.1, &flow, &mut ev);
+        } else if ti == 0 && super::belt_window::which_of(self).is_some() {
+            self.belt_design_page(ui, ti, page.1, &flow, &mut ev);
         } else {
             egui::Grid::new(("part_planned", self.kind.title(), ti))
                 .num_columns(2)

@@ -10,6 +10,8 @@
 
 pub mod bearing;
 pub mod belt;
+pub mod belt_layout;
+pub mod belt_library;
 pub mod belt_model;
 pub mod bevel;
 pub mod cam;
