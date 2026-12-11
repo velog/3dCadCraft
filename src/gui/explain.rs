@@ -220,6 +220,7 @@ pub(super) fn generator_of(d: &super::part_planned::PartDialog) -> Option<&'stat
         Planned::Asm(A::VBelts) => Some(crate::design::explain_belts::V_BELTS),
         Planned::Asm(A::SyncBelts) => Some(crate::design::explain_belts::SYNC_BELTS),
         Planned::Asm(A::RollerChains) => Some(crate::design::explain_belts::CHAINS),
+        Planned::Asm(A::BoltedConnection) => Some(crate::design::record::BOLTED),
         Planned::Asm(A::ButtWeld) => Some(crate::design::explain_calcs::BUTT),
         Planned::Asm(A::FilletWeldPlane) => Some(crate::design::explain_calcs::FILLET_PLANE),
         Planned::Asm(A::FilletWeldSpatial) => Some(crate::design::explain_calcs::FILLET_SPATIAL),
@@ -270,6 +271,7 @@ mod tests {
             (A::VBelts, crate::design::explain_belts::V_BELTS),
             (A::SyncBelts, crate::design::explain_belts::SYNC_BELTS),
             (A::RollerChains, crate::design::explain_belts::CHAINS),
+            (A::BoltedConnection, crate::design::record::BOLTED),
             (A::ButtWeld, crate::design::explain_calcs::BUTT),
             (
                 A::FilletWeldPlane,

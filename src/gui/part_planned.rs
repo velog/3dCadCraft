@@ -2605,6 +2605,13 @@ impl PartDialog {
     /// The status-bar prompt: `<Command>: <prompt>`.
     pub(super) fn prompt(&self) -> String {
         let t = self.kind.title();
+        // The Bolted Connection's calculation tabs take no picks.
+        if self.tab > 0 && super::bolted::is_bolted(self) {
+            return format!(
+                "{t}: {}",
+                super::i18n::tr("set the loads and materials, the results below follow them")
+            );
+        }
         match self.flow().current() {
             Some(s) => format!("{t}: {}", super::i18n::tr(s.prompt)),
             None if self.kind.is_import() => {
@@ -3514,6 +3521,9 @@ impl PartDialog {
             Button("Insert Cylinder") if super::shaft::is_shaft(self) => {
                 super::shaft::sections_ui(self, ui);
             }
+            Button("Calculate") if super::bolted::is_bolted(self) => {
+                super::bolted_calc::calc_ui(self, ui);
+            }
             // In the generator's window the results have their own pane.
             Button("Calculate") if super::gear_key::in_window(self) => {}
             Button("Calculate") if super::gear_key::is_spur(self) => {
@@ -3756,7 +3766,16 @@ impl PartDialog {
                 let on = !off && why.is_none();
                 let r = ui.add_enabled_ui(on, |ui| {
                     // A disabled field is no input of the value next to the cursor.
-                    let field = ExprValue::new(v).suffix(unit);
+                    // ` mm` and `°` are lengths and angles; any other
+                    // suffix (` N`, ` MPa`, ` %`) is a quantity shown with
+                    // its unit, where a typed `2 kN` converts.
+                    let label_unit = unit.trim();
+                    let field = if label_unit.is_empty() || label_unit == "mm" || unit.contains('°')
+                    {
+                        ExprValue::new(v).suffix(unit)
+                    } else {
+                        ExprValue::new(v).unit(label_unit)
+                    };
                     ui.add(if on { field.cursor(label) } else { field });
                 });
                 if let Some(t) = why {

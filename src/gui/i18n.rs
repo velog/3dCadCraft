@@ -2139,6 +2139,123 @@ const TABLE: &[(&str, &str)] = &[
         "not calculated (no free source)",
         "не се изчислява (няма свободен източник)",
     ),
+    (
+        "Type of Strength Calculation",
+        "Вид на якостното изчисление",
+    ),
+    ("Bolt Diameter Design", "Проектиране на диаметъра на болта"),
+    ("Bolt Number Design", "Проектиране на броя болтове"),
+    ("Bolt Material Design", "Проектиране на материала на болта"),
+    ("Check Calculation", "Проверочно изчисление"),
+    ("Loads", "Натоварвания"),
+    ("Max. Axial Force", "Макс. осова сила"),
+    ("Max. Tangent Force", "Макс. тангенциална сила"),
+    ("Tightness Factor", "Коефициент на плътност"),
+    ("Force Input Factor", "Коефициент на въвеждане на силата"),
+    (
+        "Joint Friction Factor",
+        "Коефициент на триене в съединението",
+    ),
+    ("Required Safety Factor", "Изискван коефициент на сигурност"),
+    ("Preload Scatter", "Разсейване на предварителното натягане"),
+    ("Plates Material", "Материал на плочите"),
+    ("From the parts", "От детайлите"),
+    ("Functional Width", "Функционална ширина"),
+    ("Number of Bolts", "Брой болтове"),
+    ("Bolt Material", "Материал на болта"),
+    ("Yield Strength", "Граница на провлачане"),
+    ("Tensile Strength", "Якост на опън"),
+    ("Allowable Thread Pressure", "Допустимо налягане в резбата"),
+    ("Thread Friction Factor", "Коефициент на триене в резбата"),
+    ("Head Friction Factor", "Коефициент на триене под главата"),
+    ("Fatigue Calculation", "Изчисление на умора"),
+    ("Load Type", "Вид на натоварването"),
+    ("Pulsating (0 to max)", "Пулсиращо (0 до макс.)"),
+    ("Alternating (± max)", "Знакопроменливо (± макс.)"),
+    ("Fatigue Limit", "Граница на умора"),
+    (
+        "Fatigue Stress Concentration",
+        "Концентрация на напрежения при умора",
+    ),
+    ("Required Fatigue Safety", "Изисквана сигурност при умора"),
+    ("Tensile Stress Area", "Площ на напречното сечение при опън"),
+    ("Nut Factor", "Коефициент на въртящия момент"),
+    ("Bolt Stiffness", "Коравина на болта"),
+    ("Joint Stiffness", "Коравина на съединението"),
+    ("Load Factor", "Коефициент на натоварване"),
+    ("Required Clamping Force", "Необходима сила на притягане"),
+    ("Prestress Force", "Сила на предварително натягане"),
+    (
+        "Maximum Prestress Force",
+        "Максимална сила на предварително натягане",
+    ),
+    ("Working Force", "Работна сила"),
+    ("Tightening Moment", "Момент на затягане"),
+    ("Tensile Stress", "Напрежение на опън"),
+    ("Torsion Stress", "Напрежение на усукване"),
+    (
+        "Stress from Maximum Force",
+        "Напрежение от максималната сила",
+    ),
+    ("Safety in Tightening", "Сигурност при затягане"),
+    ("Safety in Operation", "Сигурност при работа"),
+    (
+        "Bolt Thread Stripping Safety",
+        "Сигурност срещу срязване на резбата на болта",
+    ),
+    (
+        "Nut Thread Stripping Safety",
+        "Сигурност срещу срязване на резбата на гайката",
+    ),
+    (
+        "Tapped Thread Stripping Safety",
+        "Сигурност срещу срязване на нарязаната резба",
+    ),
+    ("Pressure under the Head", "Налягане под главата"),
+    ("Separation Safety", "Сигурност срещу разтваряне"),
+    ("Fatigue Safety", "Сигурност при умора"),
+    ("Stress Amplitude", "Амплитуда на напрежението"),
+    ("Mean Stress", "Средно напрежение"),
+    ("Allowed Amplitude", "Допустима амплитуда"),
+    ("Proposed Diameter", "Предложен диаметър"),
+    ("Proposed Number of Bolts", "Предложен брой болтове"),
+    ("Proposed Bolt Material", "Предложен материал на болта"),
+    (
+        "NASA RP-1228 nut factor, NASA TM-106943 preloaded joint (45° cones, loading plane n), Goodman line for fatigue",
+        "Коефициент на момента по NASA RP-1228, предварително натегнато съединение по NASA TM-106943 (конуси 45°, равнина на натоварване n), линия на Goodman за умора",
+    ),
+    (
+        "no load: enter the forces the connection carries",
+        "няма натоварване: въведете силите, които съединението поема",
+    ),
+    (
+        "set the loads and materials, the results below follow them",
+        "задайте натоварванията и материалите, резултатите отдолу ги следват",
+    ),
+    (
+        "pick the placement: the plates along the bolt give the joint",
+        "изберете разположението: плочите по болта определят съединението",
+    ),
+    (
+        "choose a thread and a diameter",
+        "изберете резба и диаметър",
+    ),
+    (
+        "no diameter of the thread type passes every check",
+        "нито един диаметър от този вид резба не издържа всички проверки",
+    ),
+    (
+        "no number of bolts up to 100 passes every check",
+        "никой брой болтове до 100 не издържа всички проверки",
+    ),
+    (
+        "no property class up to 12.9 passes every check",
+        "нито един клас на якост до 12.9 не издържа всички проверки",
+    ),
+    (
+        "Sets the panel to the proposal of the design mode",
+        "Задава в панела предложението на режима на проектиране",
+    ),
 ];
 
 /// Results' values with words in them (`{}` = any text, kept).
@@ -2189,6 +2306,36 @@ const VALUE_PATTERNS: &[(&str, &str)] = &[
         "Навивките се затварят върху пръта Ø{} при работния момент",
     ),
     ("{} at {}", "{} при {}"),
+    (
+        "the bolt yields while tightening: safety {} below {}",
+        "болтът провлачва при затягане: сигурност {} под {}",
+    ),
+    (
+        "the bolt is overloaded in service: safety {} below {}",
+        "болтът е претоварен при работа: сигурност {} под {}",
+    ),
+    (
+        "the thread pressure {} MPa exceeds {} MPa: a longer nut or engagement",
+        "налягането в резбата {} MPa надхвърля {} MPa: по-дълга гайка или по-дълго завиване",
+    ),
+    (
+        "the head presses {} MPa into the plate, which bears {} MPa: add a washer",
+        "главата натиска плочата с {} MPa, а тя поема {} MPa: добавете шайба",
+    ),
+    (
+        "the plates come close to separating: safety {} below {}",
+        "плочите са близо до разтваряне: сигурност {} под {}",
+    ),
+    (
+        "the bolt's thread may fail in fatigue: safety {} below {}",
+        "резбата на болта може да се разруши от умора: сигурност {} под {}",
+    ),
+    (
+        "the preload needs {} % of the bolt's yield load: a larger bolt or more bolts",
+        "предварителното натягане изисква {} % от товара на провлачане на болта: по-голям болт или повече болтове",
+    ),
+    ("Use {} bolts", "Използвай {} болта"),
+    ("Use {}", "Използвай {}"),
 ];
 
 /// A result's value, warning or note in the hint language: an entry of the
