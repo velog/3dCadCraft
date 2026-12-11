@@ -953,46 +953,47 @@ pub(super) fn list_ui(d: &mut PartDialog, ui: &mut egui::Ui) {
             }
         });
         for (i, l) in b.loads.iter_mut().enumerate() {
-            let r = ui.horizontal_wrapped(|ui| {
-                ui.label(format!("{}. {}", i + 1, tr(Load::KINDS[l.kind()])));
+            // Two lines a load: its name, value and delete button, then
+            // where it acts (a single wrapped line ran past the pane).
+            let r = ui.vertical(|ui| {
+                let qty = |ui: &mut egui::Ui, v: &mut f64, unit: &'static str| {
+                    ui.add(super::valuefield::ExprValue::new(v).unit(unit));
+                };
                 let field = |ui: &mut egui::Ui, v: &mut f64, unit: &'static str| {
                     ui.add(super::valuefield::ExprValue::new(v).suffix(unit));
                 };
-                match l {
-                    Load::Force { x, force, angle } => {
-                        field(ui, force, " N");
-                        ui.label("x");
-                        field(ui, x, " mm");
-                        field(ui, angle, "°");
+                ui.horizontal(|ui| {
+                    ui.label(format!("{}. {}", i + 1, tr(Load::KINDS[l.kind()])));
+                    match l {
+                        Load::Force { force, .. } | Load::Axial { force, .. } => {
+                            qty(ui, force, "N")
+                        }
+                        Load::Continuous { q, angle, .. } => {
+                            qty(ui, q, "N/mm");
+                            field(ui, angle, "°");
+                        }
+                        Load::Moment { moment, .. } => qty(ui, moment, "N·mm"),
+                        Load::Torque { torque, .. } => qty(ui, torque, "N·mm"),
                     }
-                    Load::Axial { x, force } => {
-                        field(ui, force, " N");
-                        ui.label("x");
-                        field(ui, x, " mm");
+                });
+                ui.horizontal(|ui| {
+                    ui.label("    x");
+                    match l {
+                        Load::Force { x, angle, .. } | Load::Moment { x, angle, .. } => {
+                            field(ui, x, " mm");
+                            field(ui, angle, "°");
+                        }
+                        Load::Axial { x, .. } | Load::Torque { x, .. } => field(ui, x, " mm"),
+                        Load::Continuous { x0, x1, .. } => {
+                            field(ui, x0, " mm");
+                            ui.label("…");
+                            field(ui, x1, " mm");
+                        }
                     }
-                    Load::Continuous { x0, x1, q, angle } => {
-                        field(ui, q, " N/mm");
-                        ui.label("x");
-                        field(ui, x0, " mm");
-                        ui.label("…");
-                        field(ui, x1, " mm");
-                        field(ui, angle, "°");
+                    if ui.small_button("x").on_hover_text(tr("Delete")).clicked() {
+                        drop_load = Some(i);
                     }
-                    Load::Moment { x, moment, angle } => {
-                        field(ui, moment, " N·mm");
-                        ui.label("x");
-                        field(ui, x, " mm");
-                        field(ui, angle, "°");
-                    }
-                    Load::Torque { x, torque } => {
-                        field(ui, torque, " N·mm");
-                        ui.label("x");
-                        field(ui, x, " mm");
-                    }
-                }
-                if ui.small_button("x").on_hover_text(tr("Delete")).clicked() {
-                    drop_load = Some(i);
-                }
+                });
             });
             if r.response.contains_pointer() {
                 lit = Some(Item::Load(i));

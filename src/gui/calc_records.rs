@@ -160,7 +160,16 @@ pub(super) fn revision_from_dialog(d: &PartDialog, inputs: serde_json::Value) ->
     let g = super::explain::generator_of(d)?;
     let lines = super::gear_key::lines_of(d)?;
     let mut rev = Revision::new(d.kind.title(), inputs).explained_by(g);
+    let beam = super::beam_window::is_beam(d);
     for v in d.values() {
+        // Rows the chosen modes hide (a typed section's sizes under
+        // Library) were no input of this calculation.
+        if beam
+            && (super::beam_window::tab_hidden(d, v.tab)
+                || super::beam_window::row_hidden(d, v.tab, &v.label))
+        {
+            continue;
+        }
         let e = explain::input(g, &v.label);
         let label = v.label.split(" (").next().unwrap_or(&v.label);
         let unit = e.map_or("", |e| e.unit);
@@ -171,13 +180,13 @@ pub(super) fn revision_from_dialog(d: &PartDialog, inputs: serde_json::Value) ->
             unit,
         );
     }
-    if super::beam_window::is_beam(d) {
+    if beam && !super::beam_window::tab_hidden(d, 1) {
         for (label, text) in d.beam.input_lines() {
             rev.input(&label, "", &text, "");
         }
-        if let Ok(c) = super::beam_window::calculate(d, &d.beam) {
-            rev.graphs = super::beam_window::graphs(&c);
-        }
+    }
+    if beam && let Ok(c) = super::beam_window::calculate(d, &d.beam) {
+        rev.graphs = super::beam_window::graphs(&c);
     }
     rev.results = lines.rows;
     for w in lines.warnings {

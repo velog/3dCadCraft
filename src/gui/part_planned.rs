@@ -2482,6 +2482,12 @@ impl PartDialog {
 
     /// The text of choice `i` of drop-down / radio row `label` of tab `ti`.
     pub(super) fn choice_text(&self, ti: usize, label: &str, i: usize) -> String {
+        // Lists read from a table (a section library's sizes, materials)
+        // name their choice there, not in the page's placeholder list.
+        if let Some(t) = super::frame::frame_combo(self, ti, label).and_then(|o| o.get(i).cloned())
+        {
+            return t;
+        }
         self.kind
             .pages()
             .get(ti)
@@ -3748,11 +3754,24 @@ impl PartDialog {
                     || super::gear_key::guide_computes(self, at.0, label);
                 let why = super::bolted::row_off(self, at.0, label)
                     .or_else(|| super::gear_key::row_later(self, label));
+                let calculator = super::explain::generator_of(self).is_some();
                 let v = self.nums.entry(at).or_insert(def);
                 let on = !off && why.is_none();
                 let r = ui.add_enabled_ui(on, |ui| {
                     // A disabled field is no input of the value next to the cursor.
-                    let field = ExprValue::new(v).suffix(unit);
+                    // A calculator's quantity (N, MPa, kg/m³) is shown with
+                    // its unit and converts what is typed in another one;
+                    // lengths and angles keep the suffix.
+                    let unit_label = unit.trim();
+                    let quantity = calculator
+                        && !unit_label.is_empty()
+                        && unit_label != "mm"
+                        && !unit_label.contains('°');
+                    let field = if quantity {
+                        ExprValue::new(v).unit(unit_label)
+                    } else {
+                        ExprValue::new(v).suffix(unit)
+                    };
                     ui.add(if on { field.cursor(label) } else { field });
                 });
                 if let Some(t) = why {

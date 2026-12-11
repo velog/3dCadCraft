@@ -456,7 +456,18 @@ fn graph(d: &PartDialog, ui: &mut egui::Ui) {
         .iter()
         .fold((0.0f64, 0.0f64), |(a, b), &y| (a.min(y), b.max(y)));
     let span = (hi - lo).max(1e-12);
-    let inner = rect.shrink2(Vec2::new(36.0, 16.0));
+    // The left margin holds the axis numbers: measured, not guessed (36 px
+    // cut "100.65" off).
+    let label_w = [hi, lo]
+        .iter()
+        .map(|v| {
+            p.layout_no_wrap(fmt_sig(*v), egui::FontId::proportional(11.0), faint)
+                .size()
+                .x
+        })
+        .fold(0.0f32, f32::max);
+    let mut inner = rect.shrink2(Vec2::new(12.0, 16.0));
+    inner.min.x = rect.left() + label_w + 10.0;
     let px = |x: f64| inner.left() + (x / l) as f32 * inner.width();
     let py = |y: f64| inner.bottom() - ((y - lo) / span) as f32 * inner.height();
     p.line_segment(
@@ -537,7 +548,8 @@ fn graph(d: &PartDialog, ui: &mut egui::Ui) {
 /// A value with about four significant digits.
 fn fmt_sig(v: f64) -> String {
     let a = v.abs();
-    if a == 0.0 {
+    // Below what any branch shows: a solver's -1e-12 read "-0.0000".
+    if a < 5e-5 {
         "0".into()
     } else if a >= 1000.0 {
         format!("{v:.0}")
