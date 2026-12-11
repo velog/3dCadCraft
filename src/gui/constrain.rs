@@ -323,6 +323,8 @@ pub(super) struct ConstrainUi {
     snap_dots: Vec<Pos2>,
     /// Relationship glyphs and free motions in the view.
     pub glyphs: super::asm_relations::RelGlyphs,
+    /// The relationship in focus: its highlight, the browser's reveal and filter.
+    pub focus: super::rel_focus::RelFocus,
     /// Select Other while Constrain is open: what lies behind the nearest
     /// item under the resting cursor.
     other: Option<AsmOther>,
@@ -402,8 +404,8 @@ fn same_item(a: &GeomRef, b: &GeomRef) -> bool {
 }
 
 /// The colours of Constrain's first and second selections.
-const CONS_FIRST: Color32 = Color32::from_rgb(80, 160, 255);
-const CONS_SECOND: Color32 = Color32::from_rgb(200, 110, 255);
+pub(super) const CONS_FIRST: Color32 = Color32::from_rgb(80, 160, 255);
+pub(super) const CONS_SECOND: Color32 = Color32::from_rgb(200, 110, 255);
 
 /// Pixels of depth an edge may lie behind another component's face and still show.
 const FRONT_SLACK_PX: Real = 2.0;
@@ -1449,55 +1451,67 @@ impl CadCraftApp {
     /// just outside the model, so the depth test hides what lies behind
     /// another face.
     pub(super) fn add_cons_faces(&self, g: &mut super::renderer::SceneGeometry) {
-        let opts = crate::kernel::TessellationOptions::default();
         for (geom, [r, gr, b], through) in &self.cons.scene_faces {
-            let GeomRef::Face { name, .. } = geom else {
-                continue;
-            };
-            let Some((component, t)) = self.geom_part(geom) else {
-                continue;
-            };
-            let eps = self
-                .asm_mesh(component)
-                .and_then(|m| m.bbox)
-                .map_or(1e-3, |(lo, hi)| ((hi - lo).norm() * 2e-4).max(1e-4));
-            let color = super::theme::scene_rgb(Color32::from_rgb(*r, *gr, *b));
-            self.with_part(component, |p| {
-                for (f, face) in p.body.faces() {
-                    if face.name.as_deref() != Some(name.as_str()) {
-                        continue;
-                    }
-                    let Ok(m) = p.body.face_mesh(f, &opts) else {
-                        continue;
-                    };
-                    let normals: Vec<_> = m.normals.iter().map(|n| t * n).collect();
-                    let pos: Vec<Point3> = m
+            self.add_face_tint(g, geom, Color32::from_rgb(*r, *gr, *b), *through);
+        }
+    }
+
+    /// Adds face `geom` (a [`GeomRef::Face`], else nothing) to the overlay in `col`, just
+    /// outside the model; `through`: seen through what stands in front of it too.
+    pub(super) fn add_face_tint(
+        &self,
+        g: &mut super::renderer::SceneGeometry,
+        geom: &GeomRef,
+        col: Color32,
+        through: bool,
+    ) {
+        let opts = crate::kernel::TessellationOptions::default();
+        let GeomRef::Face { name, .. } = geom else {
+            return;
+        };
+        let Some((component, t)) = self.geom_part(geom) else {
+            return;
+        };
+        let eps = self
+            .asm_mesh(component)
+            .and_then(|m| m.bbox)
+            .map_or(1e-3, |(lo, hi)| ((hi - lo).norm() * 2e-4).max(1e-4));
+        let color = super::theme::scene_rgb(col);
+        self.with_part(component, |p| {
+            for (f, face) in p.body.faces() {
+                if face.name.as_deref() != Some(name.as_str()) {
+                    continue;
+                }
+                let Ok(m) = p.body.face_mesh(f, &opts) else {
+                    continue;
+                };
+                let normals: Vec<_> = m.normals.iter().map(|n| t * n).collect();
+                let pos: Vec<Point3> = m
+                    .positions
+                    .iter()
+                    .zip(&normals)
+                    .map(|(q, n)| t * q + n * eps)
+                    .collect();
+                g.add_mesh(&pos, &normals, &m.triangles, color);
+                // A selection, or a face behind the nearest one: seen through
+                // what is in front of it, from either side (its back is not the
+                // red of a fault).
+                if through {
+                    let [x, y, z] = color;
+                    g.add_mesh_through(&pos, &normals, &m.triangles, [x, y, z, 0.45]);
+                    let back: Vec<Point3> = m
                         .positions
                         .iter()
                         .zip(&normals)
-                        .map(|(q, n)| t * q + n * eps)
+                        .map(|(q, n)| t * q - n * eps)
                         .collect();
-                    g.add_mesh(&pos, &normals, &m.triangles, color);
-                    // A selection, or a face behind the nearest one: seen through
-                    // what is in front of it, from either side (its back is not the
-                    // red of a fault).
-                    if *through {
-                        let [x, y, z] = color;
-                        g.add_mesh_through(&pos, &normals, &m.triangles, [x, y, z, 0.45]);
-                        let back: Vec<Point3> = m
-                            .positions
-                            .iter()
-                            .zip(&normals)
-                            .map(|(q, n)| t * q - n * eps)
-                            .collect();
-                        let flipped: Vec<_> = normals.iter().map(|n| -n).collect();
-                        let tris: Vec<[u32; 3]> =
-                            m.triangles.iter().map(|k| [k[0], k[2], k[1]]).collect();
-                        g.add_mesh(&back, &flipped, &tris, color);
-                    }
+                    let flipped: Vec<_> = normals.iter().map(|n| -n).collect();
+                    let tris: Vec<[u32; 3]> =
+                        m.triangles.iter().map(|k| [k[0], k[2], k[1]]).collect();
+                    g.add_mesh(&back, &flipped, &tris, color);
                 }
-            });
-        }
+            }
+        });
     }
 
     /// Whether the open Constrain's active selection takes `g` (rule 19).
