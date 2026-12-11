@@ -4127,7 +4127,12 @@ impl CadCraftApp {
                 .min_size([420.0, 240.0])
                 .default_pos(pos)
                 .default_size(size);
-            let note = d.gear.note.clone().filter(|_| super::gear_key::is_spur(&d));
+            let note = d
+                .gear
+                .note
+                .clone()
+                .filter(|_| super::gear_key::is_spur(&d))
+                .or_else(|| super::belt_window::first_warning(&d));
             let preview = Self::gear_preview_state(&d)
                 .filter(|_| super::gear_key::is_spur(&d))
                 .or_else(|| {

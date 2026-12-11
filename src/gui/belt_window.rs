@@ -16,7 +16,8 @@ use crate::design::chain::{self, ChainLoad, LinkRule};
 use Row::{Check, Combo, Head, Note, Num, Sel};
 
 const PLANE: &[PickKind] = &[PickKind::PlanarFace, PickKind::Plane];
-const CYLINDER: &[PickKind] = &[PickKind::Face];
+/// A shaft: its cylinder, a circular edge or an axis.
+const CYLINDER: &[PickKind] = &[PickKind::Face, PickKind::Edge, PickKind::Axis];
 
 /// V-belt sections in the panel's order (narrow first).
 pub(super) const V_BELTS: &[&str] = &["SPZ", "SPA", "SPB", "SPC", "Z", "A", "B", "C", "D", "E"];
@@ -41,7 +42,7 @@ macro_rules! drive_rows {
             Sel(
                 "pulley1",
                 "Pulley 1",
-                "select the driving pulley's cylindrical face or axis (optional)",
+                "select the driving pulley's shaft (a cylindrical face, circular edge or axis; optional)",
                 CYLINDER,
             ),
             Num($size1, 0.0, $unit),
@@ -50,7 +51,7 @@ macro_rules! drive_rows {
             Sel(
                 "pulley2",
                 "Pulley 2",
-                "select the second pulley's cylindrical face or axis (optional)",
+                "select the second pulley's shaft (a cylindrical face, circular edge or axis; optional)",
                 CYLINDER,
             ),
             Num($size2, 0.0, $unit),
@@ -314,7 +315,11 @@ fn default_size(kind: &DriveKind, second: bool, bore: f64) -> f64 {
         DriveKind::VBelt { section, .. } => {
             let need = 2.0 * bore + 2.0 * (section.below + 5.0);
             let d = (section.min_diameter * 1.25 * f).round();
-            if d >= need { d } else { (need / 5.0).ceil() * 5.0 }
+            if d >= need {
+                d
+            } else {
+                (need / 5.0).ceil() * 5.0
+            }
         }
         DriveKind::Sync { profile, .. } => {
             let z = (f64::from(profile.min_teeth.max(18)) * f).round();
@@ -387,7 +392,13 @@ pub(super) fn drive_of(which: Which, v: &dyn Values) -> Result<(Drive, Vec<Strin
             .unwrap_or_else(|| default_size(&kind, second, bore(b)))
     };
     let (l1, l2) = size_rows(which);
-    let (s1, s2) = (size(l1, false, "Bore 1"), size(l2, true, "Bore 2"));
+    let s1 = size(l1, false, "Bore 1");
+    // Pulley 2 on automatic keeps the ratio 2 to pulley 1, however large a
+    // bore made pulley 1.
+    let s2 = v
+        .num(0, l2)
+        .filter(|s| *s > 0.0)
+        .unwrap_or_else(|| default_size(&kind, true, bore("Bore 2")).max(2.0 * s1));
     let c = v.num(0, "Center Distance").unwrap_or(400.0);
     if !crate::design::belt::positive(c) {
         return Err("the centre distance must be positive".into());
@@ -979,6 +990,16 @@ pub(super) fn record_rows(
     }
 }
 
+/// The first warning of a belt or chain panel, for the window's messages
+/// strip (the rest stand under the results).
+pub(super) fn first_warning(d: &super::part_planned::PartDialog) -> Option<String> {
+    let which = which_of(d)?;
+    let (_, warn, error) = record_rows(which, d);
+    error
+        .or_else(|| warn.into_iter().next())
+        .map(|w| format!("Warning: {w}"))
+}
+
 /// The drive's results as the generator window's lines (drawn and saved
 /// like the other generators'); the method's note under them.
 pub(super) fn lines(which: Which, d: &super::part_planned::PartDialog) -> super::gear_key::Lines {
@@ -1280,7 +1301,10 @@ mod tests {
             let mut p = Panel::of(pages);
             p.nums.insert((0, "Center Distance"), 412.3);
             let (drive, value, path, warn) = sized(which, &Fixed(&p)).unwrap();
-            assert!((drive.members[1].center[0] - 412.3).abs() < 1e-9, "{which:?}");
+            assert!(
+                (drive.members[1].center[0] - 412.3).abs() < 1e-9,
+                "{which:?}"
+            );
             assert!(value > 0.0 && path.length() > 0.0);
             assert_eq!(warn.len(), 1, "{which:?}: {warn:?}");
         }
@@ -1299,7 +1323,11 @@ mod tests {
             p.nums.insert((0, "Bore 1"), 60.0);
             let (big, _) = drive_of(which, &p).unwrap();
             assert!(big.members[0].size > small.members[0].size, "{which:?}");
-            assert!(big.pitch_radius(0) >= 60.0, "{which:?}: {}", big.pitch_radius(0));
+            assert!(
+                big.pitch_radius(0) >= 60.0,
+                "{which:?}: {}",
+                big.pitch_radius(0)
+            );
         }
     }
 }

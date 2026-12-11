@@ -57,6 +57,7 @@ fn preview() -> &'static Mutex<Preview> {
 #[derive(Default)]
 struct Auto {
     which: Option<Which>,
+    title: &'static str,
     held: Vec<(&'static str, f64)>,
     picks: String,
 }
@@ -458,9 +459,10 @@ impl super::CadCraftApp {
         let Ok(mut st) = auto().lock() else {
             return;
         };
-        if st.which != Some(which) {
+        if st.which != Some(which) || d.kind.title() != st.title {
             *st = Auto {
                 which: Some(which),
+                title: d.kind.title(),
                 ..Default::default()
             };
         }
@@ -472,7 +474,8 @@ impl super::CadCraftApp {
         );
         let mut set: Vec<(&'static str, f64)> = Vec::new();
         let mut error = None;
-        if st.picks != key {
+        let picks_changed = st.picks != key;
+        if picks_changed {
             st.picks = key;
             for (sel, row) in [("pulley1", "Bore 1"), ("pulley2", "Bore 2")] {
                 if d.ref_of(sel).is_some()
@@ -486,14 +489,29 @@ impl super::CadCraftApp {
                     .axis_placement(d, "pulley1", "plane", false)
                     .and_then(|(f, _)| self.belt_pulley2_at(d, &f));
                 match at {
-                    Ok(Some(q)) => set.push(("Center Distance", q[0].hypot(q[1]))),
+                    Ok(Some(q)) => {
+                        set.push((
+                            "Center Distance",
+                            (q[0].hypot(q[1]) * 100.0).round() / 100.0,
+                        ));
+                    }
                     Ok(None) => {}
                     Err(e) => error = Some(format!("{}: {e}", d.kind.title())),
                 }
             }
         }
-        if let Some(e) = error {
-            self.file_status = Some(Err(e));
+        match error {
+            Some(e) => self.file_status = Some(Err(e)),
+            // A good pick, or a generator opened anew, clears what an
+            // earlier pick of these generators said.
+            None if picks_changed => {
+                let ours = ["V-Belts:", "Synchronous Belts:", "Roller Chains:"];
+                if matches!(&self.file_status, Some(Err(e)) if ours.iter().any(|t| e.starts_with(t)))
+                {
+                    self.file_status = None;
+                }
+            }
+            None => {}
         }
         let Some(d) = self.part_planned.as_mut() else {
             return;
@@ -501,29 +519,25 @@ impl super::CadCraftApp {
         for (row, v) in set {
             d.set_num(0, row, v);
         }
-        let Ok((drive, value, ..)) = sized(
-            which,
-            &Masked {
-                d,
-                held: &st.held,
-            },
-        ) else {
+        let Ok((drive, value, ..)) = sized(which, &Masked { d, held: &st.held }) else {
             return;
         };
         let (l1, l2) = super::belt_window::size_rows(which);
         let second = drive.members.iter().skip(1).find(|m| !m.flat);
         let mut rows = vec![
             (l1, drive.members[0].size),
-            (super::belt_window::length_row(which), value),
+            (
+                super::belt_window::length_row(which),
+                (value * 100.0).round() / 100.0,
+            ),
         ];
         if let Some(m) = second {
             rows.push((l2, m.size));
         }
         for (row, v) in rows {
             let cur = d.num(0, row);
-            let automatic = cur.is_none_or(|c| {
-                c <= 0.0 || st.held.iter().any(|(l, h)| *l == row && *h == c)
-            });
+            let automatic =
+                cur.is_none_or(|c| c <= 0.0 || st.held.iter().any(|(l, h)| *l == row && *h == c));
             st.held.retain(|(l, _)| *l != row);
             if automatic {
                 if cur != Some(v) {
