@@ -340,6 +340,22 @@ pub(super) fn window_place(screen: Rect) -> (Pos2, Vec2) {
     (Pos2::new(x, y.max(screen.top() + 120.0)), Vec2::new(w, h))
 }
 
+/// Where a machine element's generator window (gears, key, bearing, spring)
+/// opens: on a large screen as the shaft's; on a small one (under 1500 × 860)
+/// at the right, over Properties (which only says the generator is open) and
+/// the view's right edge, so the model in the middle of the view and its
+/// preview stay in sight.
+pub(super) fn element_window_place(screen: Rect) -> (Pos2, Vec2) {
+    if screen.width() >= 1500.0 && screen.height() >= 860.0 {
+        return window_place(screen);
+    }
+    let w = (screen.width() * 0.42).clamp(480.0, 620.0);
+    let h = (screen.height() - 140.0).max(360.0);
+    let x = screen.right() - w - 8.0;
+    let y = screen.top() + 100.0;
+    (Pos2::new(x.max(screen.left()), y), Vec2::new(w, h))
+}
+
 /// The part of the view `view` the generator window leaves free above it
 /// (where the preview is framed), a margin inside.
 fn shaft_free_rect(ctx: &egui::Context, view: Rect) -> Rect {

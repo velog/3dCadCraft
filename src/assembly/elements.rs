@@ -241,6 +241,48 @@ pub fn gear_link(
     Ok(id)
 }
 
+/// The Rotation motion link of two gears on any axes (bevel gears, a worm and
+/// its gear): `ratio` is gear 2's turn per turn of gear 1, each measured about
+/// its own axis `axes[i]` (world directions, right-hand rule); the link's
+/// ratio follows from the directions of the two axis Mates, offset so the
+/// teeth mesh where they stand. Returns its id.
+pub fn rotation_link(
+    project: &Project,
+    asm: &mut AssemblyDocument,
+    driver: u32,
+    driven: u32,
+    ratio: f64,
+    axes: [crate::kernel::Vector3; 2],
+) -> Result<u32, String> {
+    let c1 = asm
+        .constraint(driver)
+        .ok_or("the first gear's Mate is gone")?;
+    let c2 = asm
+        .constraint(driven)
+        .ok_or("the second gear's Mate is gone")?;
+    let sign = |c: &Constraint, a: &crate::kernel::Vector3| -> Result<f64, String> {
+        let n = world(project, asm, &c.a)?.direction();
+        Ok(if n.dot(a) >= 0.0 { 1.0 } else { -1.0 })
+    };
+    let ratio = ratio * sign(c1, &axes[0])? * sign(c2, &axes[1])?;
+    let v1 = value(project, asm, c1).ok_or("the first gear's turn cannot be read")?;
+    let v2 = value(project, asm, c2).ok_or("the second gear's turn cannot be read")?;
+    let id = asm.motion.next_id();
+    asm.motion.links.push(MotionLink {
+        id,
+        driver,
+        driven,
+        kind: LinkKind::Rotation,
+        ratio,
+        offset: v2 - ratio * v1,
+        cam: None,
+        suppressed: false,
+        last: None,
+        spec: None,
+    });
+    Ok(id)
+}
+
 /// Gear 2's place turned about its own axis so its teeth mesh with gear 1's
 /// (each gear has a tooth centred on its +X): seen along gear 1's axis with
 /// gear 1's X at angle 0 and the centre line at φ, gear 2's X stands at

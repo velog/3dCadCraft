@@ -96,6 +96,8 @@ fn planned_of(command: &str) -> Option<AsmPlanned> {
         explain::KEY => AsmPlanned::Key,
         explain::BEARING => AsmPlanned::Bearing,
         explain::SPRING => AsmPlanned::CompressionSpring,
+        explain::BEVEL => AsmPlanned::BevelGear,
+        explain::WORM => AsmPlanned::WormGear,
         _ => return None,
     })
 }
@@ -212,6 +214,8 @@ fn kind_icon(kind: &str) -> Icon {
         explain::KEY => Icon::KeyJoint,
         explain::BEARING => Icon::Bearing,
         explain::SPRING => Icon::CompSpring,
+        explain::BEVEL => Icon::BevelGear,
+        explain::WORM => Icon::WormGear,
         record::BOLTED => Icon::Bolt,
         record::FRAME_ANALYSIS => Icon::BeamColumn,
         _ => Icon::CalcReport,
@@ -1299,6 +1303,9 @@ impl CadCraftApp {
             super::part_planned::Planned::Asm(AsmPlanned::Key) => self.key_ok(d),
             super::part_planned::Planned::Asm(AsmPlanned::Bearing) => self.bearing_ok(d),
             super::part_planned::Planned::Asm(AsmPlanned::CompressionSpring) => self.spring_ok(d),
+            super::part_planned::Planned::Asm(AsmPlanned::BevelGear | AsmPlanned::WormGear) => {
+                self.more_ok(d)
+            }
             _ => return false,
         };
         if done {

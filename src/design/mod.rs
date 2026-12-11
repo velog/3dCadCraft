@@ -9,8 +9,10 @@
 //! Units: N, mm, MPa (N/mm²), N·mm, radians, unless a function says otherwise.
 
 pub mod bearing;
+pub mod bevel;
 pub mod explain;
 pub mod gear;
+pub mod gear_mesh;
 pub mod gear_model;
 pub mod key;
 pub mod rack;
@@ -20,6 +22,7 @@ pub mod shaft;
 pub mod shaft_calc;
 pub mod spring;
 pub mod spring_model;
+pub mod worm;
 
 /// Standard gravity, mm/s².
 pub const G_MM_S2: f64 = 9_806.65;

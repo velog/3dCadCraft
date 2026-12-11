@@ -300,6 +300,10 @@ pub(super) fn lines_of(d: &PartDialog) -> Option<Lines> {
         Some(bearing_lines(d))
     } else if is_spring(d) {
         Some(spring_lines(d))
+    } else if super::gear_more::is_bevel(d) {
+        Some(super::gear_more::bevel_lines(d))
+    } else if super::gear_more::is_worm(d) {
+        Some(super::gear_more::worm_lines(d))
     } else {
         None
     }
@@ -1456,7 +1460,10 @@ fn element_in(p: &crate::document::Project, doc: DocumentId) -> Option<crate::de
 }
 
 /// A copy of assembly `id` of `p`.
-fn asm_copy(p: &crate::document::Project, id: DocumentId) -> Result<AssemblyDocument, String> {
+pub(super) fn asm_copy(
+    p: &crate::document::Project,
+    id: DocumentId,
+) -> Result<AssemblyDocument, String> {
     match p.document(id).map(|x| &x.data) {
         Some(DocumentData::Assembly(a)) => Ok(a.clone()),
         _ => Err("no assembly is open".into()),
@@ -1464,7 +1471,7 @@ fn asm_copy(p: &crate::document::Project, id: DocumentId) -> Result<AssemblyDocu
 }
 
 /// Puts assembly `a` back as document `id` of `p`.
-fn put_asm(p: &mut crate::document::Project, id: DocumentId, a: AssemblyDocument) {
+pub(super) fn put_asm(p: &mut crate::document::Project, id: DocumentId, a: AssemblyDocument) {
     if let Some(x) = p.document_mut(id) {
         x.data = DocumentData::Assembly(a);
     }
@@ -1817,6 +1824,11 @@ impl super::CadCraftApp {
 }
 
 /// The spring's ends and coils from the panel (spec 6.2 §3.5a).
+/// The spring the Compression Spring panel builds (for its picture).
+pub(super) fn spring_model_of(d: &PartDialog) -> crate::design::spring_model::SpringModel {
+    model_of(d)
+}
+
 fn model_of(d: &PartDialog) -> crate::design::spring_model::SpringModel {
     use crate::design::spring_model::{End, EndType, SpringModel};
     let n0 = |l: &str, def: f64| d.num(0, l).unwrap_or(def);

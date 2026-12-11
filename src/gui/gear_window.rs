@@ -22,14 +22,14 @@ use crate::kernel::{Point3, Transform3, Vector3};
 use crate::part::PartDocument;
 
 /// What the preview built: the parts by gear index (1 = gear 2 or the rack).
-type Built = Result<Vec<(usize, Arc<PartDocument>)>, String>;
+pub(super) type Built = Result<Vec<(usize, Arc<PartDocument>)>, String>;
 
 /// The preview job's state, shared with its worker thread.
 #[derive(Debug, Default)]
 pub struct PreviewSlot {
-    running: Option<String>,
-    done: Option<(String, Built)>,
-    rev: u64,
+    pub(super) running: Option<String>,
+    pub(super) done: Option<(String, Built)>,
+    pub(super) rev: u64,
 }
 
 /// The window's own state (`PartDialog::gear`).
@@ -38,9 +38,9 @@ pub struct GearPanel {
     /// The preview's parts.
     pub preview: Arc<Mutex<PreviewSlot>>,
     /// The picks the centre distance was last proposed from.
-    picks: String,
+    pub(super) picks: String,
     /// What the scene shows (parts and places): a change rebuilds it.
-    scene: String,
+    pub(super) scene: String,
     /// A note for the messages strip (the proposed centre distance).
     pub note: Option<String>,
     /// The picture's dimension being edited in place.
@@ -427,7 +427,7 @@ impl CadCraftApp {
     }
 
     /// Rebuilds the scene when what the preview shows changed.
-    fn gear_scene_follow(&mut self, ctx: &egui::Context, d: &PartDialog, scene: String) {
+    pub(super) fn gear_scene_follow(&mut self, ctx: &egui::Context, d: &PartDialog, scene: String) {
         if d.gear.scene != scene {
             if let Some(p) = self.part_planned.as_mut() {
                 p.gear.scene = scene;
