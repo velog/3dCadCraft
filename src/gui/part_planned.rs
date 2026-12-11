@@ -1854,6 +1854,8 @@ impl Planned {
                     | super::asm_planned::AsmPlanned::BoltedConnection
                     | super::asm_planned::AsmPlanned::Shaft
                     | super::asm_planned::AsmPlanned::SpurGear
+                    | super::asm_planned::AsmPlanned::BevelGear
+                    | super::asm_planned::AsmPlanned::WormGear
                     | super::asm_planned::AsmPlanned::Key
                     | super::asm_planned::AsmPlanned::Bearing
                     | super::asm_planned::AsmPlanned::CompressionSpring
@@ -4128,7 +4130,7 @@ impl CadCraftApp {
             let ctx = ui.ctx().clone();
             let mut open = true;
             let mut res = (false, false);
-            let (pos, size) = super::shaft::window_place(ctx.content_rect());
+            let (pos, size) = super::shaft::element_window_place(ctx.content_rect());
             let w = egui::Window::new(title)
                 .id(egui::Id::new("design_generator_window"))
                 .open(&mut open)
@@ -4137,14 +4139,15 @@ impl CadCraftApp {
                 .min_size([420.0, 240.0])
                 .default_pos(pos)
                 .default_size(size);
+            let gears = super::gear_key::is_spur(&d) || super::gear_more::is_more(&d);
             let note = d
                 .gear
                 .note
                 .clone()
-                .filter(|_| super::gear_key::is_spur(&d))
+                .filter(|_| gears)
                 .or_else(|| super::belt_window::first_warning(&d));
             let preview = Self::gear_preview_state(&d)
-                .filter(|_| super::gear_key::is_spur(&d))
+                .filter(|_| gears)
                 .or_else(|| {
                     super::belt_window::which_of(&d)
                         .and_then(|_| Self::belt_preview_state())
@@ -4194,6 +4197,39 @@ impl CadCraftApp {
                     // What the footer left: `ui.columns` would reach the
                     // window's full height and run under the OK row.
                     let rest = ui.available_rect_before_wrap();
+                    if rest.width() < 640.0 {
+                        // A narrow window (at the screen's side): the picture,
+                        // the inputs and the results in one column.
+                        super::panels::set_label_width_override(
+                            &ctx,
+                            Some((rest.width() * 0.6).clamp(110.0, 300.0)),
+                        );
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(rest), |ui| {
+                            ui.set_clip_rect(rest.intersect(ui.clip_rect()));
+                            egui::ScrollArea::vertical()
+                                .id_salt("design_generator_column")
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    if super::gear_key::is_spur(&d) {
+                                        super::gear_picture::picture(&mut d, ui);
+                                    } else {
+                                        super::elem_picture::picture(&mut d, ui);
+                                    }
+                                    super::cam_picture::picture(&mut d, ui);
+                                    super::pin_picture::picture(&mut d, ui);
+                                    super::belt_picture::picture(&mut d, ui);
+                                    super::spring_picture::picture(&mut d, ui);
+                                    let r = d.ui(ui);
+                                    res.0 |= r.0;
+                                    res.1 |= r.1;
+                                    ui.separator();
+                                    super::gear_key::results_pane(&mut d, ui);
+                                });
+                        });
+                        super::panels::set_label_width_override(&ctx, None);
+                        ui.advance_cursor_after_rect(rest);
+                        return;
+                    }
                     let gap = 10.0;
                     let left_w = (rest.width() * 0.56).max(240.0).min(rest.width() - 160.0);
                     let left =
@@ -4206,7 +4242,7 @@ impl CadCraftApp {
                     // width Properties' label column has.
                     super::panels::set_label_width_override(
                         &ctx,
-                        Some((left_w * 0.45).clamp(110.0, 200.0)),
+                        Some((left_w * 0.5).clamp(110.0, 240.0)),
                     );
                     ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {
                         ui.set_clip_rect(left.intersect(ui.clip_rect()));
@@ -4228,6 +4264,8 @@ impl CadCraftApp {
                             .show(ui, |ui| {
                                 if super::gear_key::is_spur(&d) {
                                     super::gear_picture::picture(&mut d, ui);
+                                } else {
+                                    super::elem_picture::picture(&mut d, ui);
                                 }
                                 super::cam_picture::picture(&mut d, ui);
                                 super::pin_picture::picture(&mut d, ui);
@@ -4470,7 +4508,11 @@ impl CadCraftApp {
                     self.part_planned = None;
                 }
             }
-            Planned::Asm(super::asm_planned::AsmPlanned::SpurGear) => {
+            Planned::Asm(
+                super::asm_planned::AsmPlanned::SpurGear
+                | super::asm_planned::AsmPlanned::BevelGear
+                | super::asm_planned::AsmPlanned::WormGear,
+            ) => {
                 if self.design_ok(&d) {
                     self.part_planned = None;
                 }

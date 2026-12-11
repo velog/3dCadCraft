@@ -206,6 +206,8 @@ pub(super) fn generator_of(d: &super::part_planned::PartDialog) -> Option<&'stat
         Planned::Asm(A::Key) => Some(explain::KEY),
         Planned::Asm(A::Bearing) => Some(explain::BEARING),
         Planned::Asm(A::CompressionSpring) => Some(explain::SPRING),
+        Planned::Asm(A::BevelGear) => Some(explain::BEVEL),
+        Planned::Asm(A::WormGear) => Some(explain::WORM),
         Planned::Asm(A::ExtensionSpring) => Some(crate::design::explain_springs::EXTENSION),
         Planned::Asm(A::TorsionSpring) => Some(crate::design::explain_springs::TORSION),
         Planned::Asm(A::BellevilleSpring) => Some(crate::design::explain_springs::BELLEVILLE),
@@ -239,6 +241,8 @@ mod tests {
             (A::Key, KEY),
             (A::Bearing, BEARING),
             (A::CompressionSpring, SPRING),
+            (A::BevelGear, explain::BEVEL),
+            (A::WormGear, explain::WORM),
             (
                 A::ExtensionSpring,
                 crate::design::explain_springs::EXTENSION,

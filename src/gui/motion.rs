@@ -1369,11 +1369,25 @@ impl CadCraftApp {
             a.find(id)
                 .map_or_else(|| format!("#{id}"), |o| o.name.clone())
         };
-        let rows: Vec<(u32, String, bool)> = a
+        // A link reads as its two components (Inventor's rows name the
+        // components; the relationships are in the hover text).
+        let comp = |id: u32| {
+            a.constraint(id)
+                .and_then(|c| {
+                    [c.a.occurrence(), c.b.occurrence()]
+                        .into_iter()
+                        .filter(|&o| o != crate::assembly::relation::ASSEMBLY)
+                        .find_map(|o| a.find(o).filter(|o| o.visible).map(|o| o.name.clone()))
+                })
+                .unwrap_or_else(|| name(id))
+        };
+        let rows: Vec<(u32, String, bool, String)> = a
             .motion
             .links
             .iter()
             .map(|l| {
+                let hover = format!("{} : {}", name(l.driver), name(l.driven));
+                let (name, l) = (&comp, l);
                 let text = match l.kind {
                     LinkKind::Transitional => format!(
                         "Transitional: {} on {}",
@@ -1392,7 +1406,7 @@ impl CadCraftApp {
                         format!("Linear: {} : {}", name(l.driver), name(l.driven))
                     }
                 };
-                (l.id, text, l.suppressed)
+                (l.id, text, l.suppressed, hover)
             })
             .collect();
         let mut edit = None;
@@ -1406,7 +1420,7 @@ impl CadCraftApp {
             ui.label("Motion");
         })
         .body(|ui| {
-            for (id, text, off) in rows {
+            for (id, text, off, hover) in rows {
                 ui.horizontal(|ui| {
                     super::panels::tree_icon(ui, super::icons::Icon::Rotate);
                     let t = if off {
@@ -1415,7 +1429,7 @@ impl CadCraftApp {
                         RichText::new(text)
                     };
                     let picked = self.cons.focus.link_sel == Some(id);
-                    let r = ui.selectable_label(picked, t);
+                    let r = ui.selectable_label(picked, t).on_hover_text(hover);
                     // Selected or under the pointer: its two relationships light up in
                     // the view with the ratio (spec 3.1 §3.2c).
                     if r.hovered() {

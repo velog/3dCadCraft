@@ -258,5 +258,25 @@ mod tests {
         // The follower's slide reads where it stands and moves it along Y.
         let v = elements::value(&p, &asm, asm.constraint(placed.slide).unwrap());
         assert!(v.is_some());
+        // Turning the cam lifts the follower by the motion law (as a drag of
+        // the cam does): the law is symmetric here, so either way round the
+        // lift is s(|θ|); within the display meshes' sag.
+        let mut moved = asm2.clone();
+        let before = moved.find(placed.cam).unwrap().transform;
+        elements::turn_and_follow(&p, &mut moved, placed.drive, 0.3).unwrap();
+        let turn = elements::turned_about(
+            &before,
+            &moved.find(placed.cam).unwrap().transform,
+            &Vector3::z(),
+        );
+        assert!((turn.abs() - 0.3).abs() < 1e-6, "the cam turned {turn}");
+        let at = moved.find(placed.follower).unwrap().transform * Point3::origin();
+        let want = 38.0 + c.motion.at(turn.abs(), true).s;
+        assert!(at.x.abs() < 1e-6, "{at:?}");
+        assert!(
+            (at.y - want).abs() < 0.15,
+            "follower at {}, want {want}",
+            at.y
+        );
     }
 }

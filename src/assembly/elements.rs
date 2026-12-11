@@ -93,6 +93,63 @@ pub fn solve(project: &Project, asm: &AssemblyDocument) -> Solved {
     flexible::solve(asm, &l, None, &sub_of)
 }
 
+/// Turns relationship `mate` (an axis Mate or a joint) of `asm` by `angle`
+/// from where it stands, holding it there, solves and lets the motion links
+/// follow, as a drag of the driver does in the app (`motion_link::follow`;
+/// a Transitional link reads the components' whole meshes). For tests and
+/// the audit: the turns each member then shows are the drive's ratios.
+pub fn turn_and_follow(
+    project: &Project,
+    asm: &mut AssemblyDocument,
+    mate: u32,
+    angle: Real,
+) -> Result<(), String> {
+    use std::sync::Arc;
+    let c = asm
+        .constraint(mate)
+        .ok_or("the relationship is gone")?
+        .clone();
+    let now = value(project, asm, &c).ok_or("its value cannot be read")?;
+    if let Some(c) = asm.constraint_mut(mate) {
+        c.locked = true;
+        c.value = now + angle;
+    }
+    let s = solve(project, asm);
+    if !s.converged {
+        return Err(format!("the turn does not solve (residual {})", s.residual));
+    }
+    flexible::apply(&s, asm);
+    let snapshot = asm.clone();
+    let l = |r: &GeomRef| local(project, &snapshot, r);
+    let mesh = |o: &Occurrence| -> Option<Arc<super::PickMesh>> {
+        match &project.document(o.component.base().document)?.data {
+            DocumentData::Part(p) => Some(Arc::new(super::PickMesh::of(p))),
+            _ => None,
+        }
+    };
+    let faces = |_: &GeomRef, _: &[String]| None;
+    let trans = |x: &AssemblyDocument, link: &MotionLink| {
+        super::motion_link::transitional_value(x, &l, &mesh, &faces, link)
+    };
+    let mut solve_one = |x: &mut AssemblyDocument| {
+        let s = solve(project, x);
+        flexible::apply(&s, x);
+    };
+    super::motion_link::follow(asm, &l, &mut solve_one, &trans, None);
+    Ok(())
+}
+
+/// How far a component turned about world direction `axis` (right-hand rule)
+/// between its places `before` and `after`.
+pub fn turned_about(
+    before: &Transform3,
+    after: &Transform3,
+    axis: &crate::kernel::Vector3,
+) -> Real {
+    let q = after.rotation * before.rotation.inverse();
+    q.scaled_axis().dot(&axis.normalize())
+}
+
 /// The value relationship `c` reads with the components as they stand: an
 /// offset, or the turn of an axis Mate / Rotational joint.
 pub fn value(project: &Project, asm: &AssemblyDocument, c: &Constraint) -> Option<Real> {
@@ -271,6 +328,145 @@ pub fn ucs_seat(
     Ok((w("Z"), w("XY")))
 }
 
+/// The generator id a carrier part's `element` holds ([`carrier_seats`]).
+pub const CARRIER: &str = "design.carrier";
+
+/// Seats for a pair of generated components that have nothing picked to
+/// stand on (gears without picks): a hidden part of the design file — one UCS
+/// per place of `places` (assembly coordinates) — placed free, not grounded,
+/// and kept out of the BOM. Seated on it the pair moves and turns as one
+/// (drag either), and each part still turns about its own axis, as the
+/// pair's motion link lets it. Returns the carrier's occurrence and each
+/// place's (Z axis, XY plane).
+pub fn carrier_seats(
+    project: &mut Project,
+    asm_id: DocumentId,
+    name: &str,
+    places: &[Transform3],
+) -> Result<(u32, Vec<(GeomRef, GeomRef)>), String> {
+    let mut part = crate::part::PartDocument {
+        element: Some(crate::design::Element {
+            command: CARRIER.into(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut ids = Vec::new();
+    for at in places {
+        let mut w = WorkFeature::new(ucs_def(at));
+        w.visible = false;
+        ids.push(part.add_work(w).map_err(|e| e.to_string())?);
+    }
+    part.regenerate().map_err(|e| e.to_string())?;
+    let doc = project.add_document(name, DocumentData::Part(part));
+    let Some(DocumentData::Assembly(a)) = project.document_mut(asm_id).map(|d| &mut d.data) else {
+        return Err("not an assembly".into());
+    };
+    let occ = a.place(
+        crate::document::DocRef::local(doc),
+        name,
+        Transform3::identity(),
+        false,
+    );
+    if let Some(o) = a.find_mut(occ) {
+        o.visible = false;
+        o.bom = Some(crate::document::iprops::BomStructure::Reference);
+    }
+    let w = |id: &str, s: &str| GeomRef::Work {
+        occurrence: occ,
+        sub: Vec::new(),
+        id: format!("{id}:{s}"),
+    };
+    Ok((
+        occ,
+        ids.iter().map(|id| (w(id, "Z"), w(id, "XY"))).collect(),
+    ))
+}
+
+/// The UCS an axis Mate seats its component on, when it is one this module
+/// made — in the Assembly Features part (`ucs_seat`) or a carrier
+/// ([`carrier_seats`]): (its occurrence, the UCS's id).
+pub fn seat_ucs(project: &Project, asm: &AssemblyDocument, mate: u32) -> Option<(u32, String)> {
+    let GeomRef::Work {
+        occurrence,
+        id,
+        sub,
+        ..
+    } = &asm.constraint(mate)?.b
+    else {
+        return None;
+    };
+    let ucs = id.strip_suffix(":Z")?.to_owned();
+    if !sub.is_empty() {
+        return None;
+    }
+    let tools = asm.features.as_ref().map(|f| f.occurrence);
+    if Some(*occurrence) == tools || is_carrier(project, asm, *occurrence) {
+        Some((*occurrence, ucs))
+    } else {
+        None
+    }
+}
+
+/// Where the UCS seating axis Mate `mate`'s component stands ([`seat_ucs`]),
+/// in assembly coordinates: the component's place without its own turn.
+pub fn seat_frame(project: &Project, asm: &AssemblyDocument, mate: u32) -> Option<Transform3> {
+    let (occ, ucs) = seat_ucs(project, asm, mate)?;
+    let o = asm.find(occ)?;
+    let DocumentData::Part(p) = &project.document(o.component.base().document)?.data else {
+        return None;
+    };
+    let plane = p.work.planes.get(&format!("{ucs}:XY"))?;
+    let (_, x) = p.work.axes.get(&format!("{ucs}:X"))?;
+    let z = plane.normal.into_inner();
+    let x = (x - z * z.dot(x)).try_normalize(1e-12)?;
+    let r = nalgebra::Rotation3::from_basis_unchecked(&[x, z.cross(&x), z]);
+    let local = Transform3::from_parts(
+        plane.origin.coords.into(),
+        nalgebra::UnitQuaternion::from_rotation_matrix(&r),
+    );
+    Some(o.transform * local)
+}
+
+/// Whether occurrence `occ` of `asm` is a carrier ([`carrier_seats`]).
+pub fn is_carrier(project: &Project, asm: &AssemblyDocument, occ: u32) -> bool {
+    asm.find(occ)
+        .filter(|o| o.component.library.is_none())
+        .and_then(|o| project.document(o.component.base().document))
+        .is_some_and(|d| match &d.data {
+            DocumentData::Part(p) => p.element.as_ref().is_some_and(|e| e.command == CARRIER),
+            _ => false,
+        })
+}
+
+/// Moves UCS `ucs` of the part occurrence `occ` of `asm_id` places (the
+/// Assembly Features part or a carrier) so it stands at `at` (assembly
+/// coordinates).
+pub fn move_seat_ucs(
+    project: &mut Project,
+    asm_id: DocumentId,
+    occ: u32,
+    ucs: &str,
+    at: &Transform3,
+) -> Result<(), String> {
+    let Some(DocumentData::Assembly(a)) = project.document(asm_id).map(|d| &d.data) else {
+        return Err("not an assembly".into());
+    };
+    let o = a.find(occ).ok_or("the seat's component is gone")?;
+    let (doc, local) = (o.component.base().document, o.transform.inverse() * at);
+    let Some(DocumentData::Part(p)) = project.document_mut(doc).map(|d| &mut d.data) else {
+        return Err("the seat's part is missing".into());
+    };
+    let Some(f) = p.features.iter_mut().find_map(|f| match f {
+        crate::part::Feature::Work(w) if w.id == ucs => Some(w),
+        _ => None,
+    }) else {
+        return Err(format!("the coordinate system {ucs} is gone"));
+    };
+    f.def = ucs_def(&local);
+    p.regenerate().map_err(|e| e.to_string())
+}
+
 /// The Rotation motion link of a gear pair: the driven gear's axis Mate turns
 /// `−z1 / z2` times the driver's (the other way round when their axes point
 /// opposite ways), offset so the teeth mesh where they stand. Returns its id.
@@ -292,6 +488,48 @@ pub fn gear_link(
     };
     let same = dir(c1)?.dot(&dir(c2)?) >= 0.0;
     let ratio = f64::from(teeth[0]) / f64::from(teeth[1].max(1)) * if same { -1.0 } else { 1.0 };
+    let v1 = value(project, asm, c1).ok_or("the first gear's turn cannot be read")?;
+    let v2 = value(project, asm, c2).ok_or("the second gear's turn cannot be read")?;
+    let id = asm.motion.next_id();
+    asm.motion.links.push(MotionLink {
+        id,
+        driver,
+        driven,
+        kind: LinkKind::Rotation,
+        ratio,
+        offset: v2 - ratio * v1,
+        cam: None,
+        suppressed: false,
+        last: None,
+        spec: None,
+    });
+    Ok(id)
+}
+
+/// The Rotation motion link of two gears on any axes (bevel gears, a worm and
+/// its gear): `ratio` is gear 2's turn per turn of gear 1, each measured about
+/// its own axis `axes[i]` (world directions, right-hand rule); the link's
+/// ratio follows from the directions of the two axis Mates, offset so the
+/// teeth mesh where they stand. Returns its id.
+pub fn rotation_link(
+    project: &Project,
+    asm: &mut AssemblyDocument,
+    driver: u32,
+    driven: u32,
+    ratio: f64,
+    axes: [crate::kernel::Vector3; 2],
+) -> Result<u32, String> {
+    let c1 = asm
+        .constraint(driver)
+        .ok_or("the first gear's Mate is gone")?;
+    let c2 = asm
+        .constraint(driven)
+        .ok_or("the second gear's Mate is gone")?;
+    let sign = |c: &Constraint, a: &crate::kernel::Vector3| -> Result<f64, String> {
+        let n = world(project, asm, &c.a)?.direction();
+        Ok(if n.dot(a) >= 0.0 { 1.0 } else { -1.0 })
+    };
+    let ratio = ratio * sign(c1, &axes[0])? * sign(c2, &axes[1])?;
     let v1 = value(project, asm, c1).ok_or("the first gear's turn cannot be read")?;
     let v2 = value(project, asm, c2).ok_or("the second gear's turn cannot be read")?;
     let id = asm.motion.next_id();
@@ -333,18 +571,6 @@ pub fn mesh_turn(t1: &Transform3, t2: &Transform3, teeth: [u32; 2]) -> Transform
         -1.0
     };
     t2 * Transform3::new(Vector3::zeros(), Vector3::z() * (s * delta))
-}
-
-/// The UCS of the Assembly Features part an axis Mate seats its component on
-/// (`ucs_seat`): the UCS's id.
-pub fn ucs_of(asm: &AssemblyDocument, mate: u32) -> Option<String> {
-    let tools = asm.features.as_ref()?.occurrence;
-    match &asm.constraint(mate)?.b {
-        GeomRef::Work { occurrence, id, .. } if *occurrence == tools => {
-            id.strip_suffix(":Z").map(str::to_owned)
-        }
-        _ => None,
-    }
 }
 
 /// Moves UCS `ucs` of the Assembly Features part of `asm_id` to `at`.
@@ -621,7 +847,7 @@ pub fn hold_key(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::design::gear::GearPair;
     use crate::design::gear_model::gear_part;
@@ -768,6 +994,248 @@ mod tests {
         assert!((c2.x - g.center_distance).abs() < 1e-6 && c2.y.abs() < 1e-6);
     }
 
+    /// Turns the driver's axis Mate `mates[0]` by 0.3 rad through the motion
+    /// links (`turn_and_follow`) and returns how far each occurrence turned
+    /// about its own axis (its Z where it stood).
+    pub(crate) fn turns_after(p: &Project, a: DocumentId, mate: u32, occs: &[u32]) -> Vec<f64> {
+        let mut asm = asm_of(p, a).clone();
+        let s = solve(p, &asm);
+        flexible::apply(&s, &mut asm);
+        let before: Vec<Transform3> = occs
+            .iter()
+            .map(|o| asm.find(*o).unwrap().transform)
+            .collect();
+        turn_and_follow(p, &mut asm, mate, 0.3).unwrap();
+        occs.iter()
+            .zip(&before)
+            .map(|(o, b)| {
+                let after = asm.find(*o).unwrap().transform;
+                // The axis stays where it was.
+                let (c0, c1) = (
+                    b * crate::kernel::Point3::origin(),
+                    after * crate::kernel::Point3::origin(),
+                );
+                let n = b * Vector3::z();
+                let off = (c1 - c0) - n * n.dot(&(c1 - c0));
+                assert!(off.norm() < 1e-5, "occurrence {o} left its axis by {off:?}");
+                turned_about(b, &after, &n)
+            })
+            .collect()
+    }
+
+    /// A 160 × 80 × 10 plate (top face at z = 0) with Ø20 through holes at
+    /// (0, 0) and (`d`, 0).
+    pub(crate) fn holed_plate(d: f64) -> crate::part::PartDocument {
+        use crate::part::{
+            ExtrudeFeature, OriginPlane, ProfileRef, SketchOptions, SketchPlacement,
+        };
+        use crate::sketch::Point2;
+        let mut part = crate::part::PartDocument::default();
+        let opts = SketchOptions {
+            auto_project_origin: false,
+            auto_reference_edges: false,
+            ..Default::default()
+        };
+        let i = part
+            .create_sketch(SketchPlacement::on_origin_plane(OriginPlane::XY), &opts)
+            .unwrap();
+        let s = &mut part.sketches[i].sketch;
+        let c = [
+            s.add_point(Point2::new(-50.0, -40.0)),
+            s.add_point(Point2::new(d + 50.0, -40.0)),
+            s.add_point(Point2::new(d + 50.0, 40.0)),
+            s.add_point(Point2::new(-50.0, 40.0)),
+        ];
+        for k in 0..4 {
+            s.add_line_between(c[k], c[(k + 1) % 4]).unwrap();
+        }
+        s.add_circle(Point2::new(0.0, 0.0), 10.0).unwrap();
+        s.add_circle(Point2::new(d, 0.0), 10.0).unwrap();
+        let regions = s.regions();
+        let outer = regions
+            .iter()
+            .max_by(|a, b| a.area().total_cmp(&b.area()))
+            .unwrap();
+        let mut e = ExtrudeFeature::new(vec![ProfileRef::of(outer, outer.interior_point())], 10.0);
+        e.direction = crate::part::ExtentDirection::Flipped;
+        part.add_extrude(i, e).unwrap();
+        part.regenerate().unwrap();
+        part
+    }
+
+    /// Spur Gears on a plate's two holes (each hole's wall the axis, the top
+    /// face the start plane), the holes at the centre distance and 6 mm off
+    /// it: both gears seat, link and solve (the owner's case that failed).
+    #[test]
+    fn gears_seat_on_the_holes_of_a_plate() {
+        let pair = GearPair {
+            module: 2.0,
+            teeth: [20, 40],
+            face: [20.0, 20.0],
+            ..GearPair::default()
+        };
+        let g = pair.geometry().unwrap();
+        for d in [60.0, 66.0] {
+            let mut p = Project::new("Test");
+            let plate = holed_plate(d);
+            let names: Vec<String> = plate
+                .body
+                .faces()
+                .filter_map(|(_, f)| f.name.clone())
+                .collect();
+            let pd = p.add_document("Plate", DocumentData::Part(plate));
+            let a = p.add_document("Gears", DocumentData::Assembly(AssemblyDocument::default()));
+            let po =
+                asm_mut(&mut p, a).place(DocRef::local(pd), "Plate", Transform3::identity(), true);
+            let face = |name: &str, hint: [f64; 3]| GeomRef::Face {
+                occurrence: po,
+                sub: Vec::new(),
+                name: name.to_owned(),
+                hint,
+            };
+            // The faces as a pick finds them: the one under the hint.
+            let find = |p: &Project, want: &dyn Fn(&Geom) -> bool, hint: [f64; 3]| {
+                names
+                    .iter()
+                    .find(|n| world(p, asm_of(p, a), &face(n, hint)).is_ok_and(|g| want(&g)))
+                    .cloned()
+                    .unwrap_or_else(|| panic!("no face near {hint:?} in {names:?}"))
+            };
+            let top = find(
+                &p,
+                &|g| matches!(g, Geom::Plane { n, p } if n.z > 0.99 && p.z.abs() < 1e-6),
+                [-40.0, 0.0, 0.0],
+            );
+            let mut mates = [0u32; 2];
+            let mut occs = [0u32; 2];
+            let mut base = Transform3::identity();
+            for (k, mate) in mates.iter_mut().enumerate() {
+                let x = if k == 0 { 0.0 } else { d };
+                let wall = find(
+                    &p,
+                    &|g| matches!(g, Geom::Cylinder { p, .. } if (p.x - x).abs() < 1e-6 && p.y.abs() < 1e-6),
+                    [x + 10.0, 0.0, -5.0],
+                );
+                let mut place = Transform3::new(Vector3::new(x, 0.0, 0.0), Vector3::zeros());
+                if k == 0 {
+                    base = place;
+                } else {
+                    place = mesh_turn(&base, &place, pair.teeth);
+                }
+                let mut part = gear_part(&pair, &g, k, 20.0).unwrap();
+                part.regenerate().unwrap();
+                let gd = p.add_document(format!("Gear{k}"), DocumentData::Part(part));
+                let occ = asm_mut(&mut p, a).place(DocRef::local(gd), "Gear", place, false);
+                let q = p.clone();
+                let s = seat(
+                    &q,
+                    asm_mut(&mut p, a),
+                    occ,
+                    face(&wall, [x + 10.0, 0.0, -5.0]),
+                    face(&top, [-40.0, 0.0, 0.0]),
+                )
+                .unwrap_or_else(|e| panic!("d = {d}, gear {k}: {e}"));
+                *mate = s.axis;
+                occs[k] = occ;
+            }
+            let q = p.clone();
+            gear_link(&q, asm_mut(&mut p, a), mates[0], mates[1], pair.teeth)
+                .unwrap_or_else(|e| panic!("d = {d}: {e}"));
+            let s = solve(&p, asm_of(&p, a));
+            assert!(s.converged && s.sick.is_empty(), "d = {d}: {:?}", s.sick);
+            // Gear 1 turned: gear 2 turns −z1 / z2 as much, about its own axis.
+            let t = turns_after(&p, a, mates[0], &occs);
+            assert!(
+                (t[0].abs() - 0.3).abs() < 1e-6,
+                "d = {d}: gear 1 turned {}",
+                t[0]
+            );
+            assert!((t[1] + t[0] * 20.0 / 40.0).abs() < 1e-6, "d = {d}: {t:?}");
+        }
+    }
+
+    /// Gears placed with nothing picked sit on one free carrier: the first
+    /// solve moves nothing, each gear keeps its turn, and moving gear 1
+    /// anywhere (held there, as a drag holds it) brings the carrier and
+    /// gear 2 along, still at the centre distance.
+    #[test]
+    fn gears_on_a_carrier_move_as_a_pair() {
+        let pair = GearPair {
+            module: 2.0,
+            teeth: [18, 30],
+            face: [10.0, 10.0],
+            ..GearPair::default()
+        };
+        let g = pair.geometry().unwrap();
+        let mut p = Project::new("Test");
+        let a = p.add_document("Gears", DocumentData::Assembly(AssemblyDocument::default()));
+        let places = [
+            Transform3::identity(),
+            Transform3::new(
+                Vector3::new(g.center_distance, 0.0, 0.0),
+                Vector3::z() * (PI + PI / 30.0),
+            ),
+        ];
+        let mut occ = [0u32; 2];
+        for k in 0..2 {
+            let mut part = gear_part(&pair, &g, k, 8.0).unwrap();
+            part.regenerate().unwrap();
+            let d = p.add_document(format!("Gear{k}"), DocumentData::Part(part));
+            occ[k] = asm_mut(&mut p, a).place(DocRef::local(d), "Gear", places[k], false);
+        }
+        let (carrier, seats) = carrier_seats(&mut p, a, "Carrier", &places).unwrap();
+        assert!(!asm_of(&p, a).find(carrier).unwrap().grounded);
+        let mut mates = [0u32; 2];
+        for k in 0..2 {
+            let q = p.clone();
+            let (z, xy) = seats[k].clone();
+            mates[k] = seat(&q, asm_mut(&mut p, a), occ[k], z, xy).unwrap().axis;
+            assert_eq!(
+                seat_ucs(&p, asm_of(&p, a), mates[k]).map(|s| s.0),
+                Some(carrier)
+            );
+        }
+        let q = p.clone();
+        gear_link(&q, asm_mut(&mut p, a), mates[0], mates[1], pair.teeth).unwrap();
+        let s = solve(&p, asm_of(&p, a));
+        assert!(s.converged);
+        for (id, t) in &s.transforms {
+            let o = asm_of(&p, a).find(*id).unwrap().transform;
+            assert!((t.translation.vector - o.translation.vector).norm() < 1e-6);
+        }
+        // Each gear keeps its turn about its axis.
+        for k in occ {
+            assert_eq!(s.dof.get(&k).copied(), Some(1), "{:?}", s.dof);
+        }
+        // Turning gear 1 turns gear 2 by the ratio (the carrier held, as a
+        // grounded part would).
+        {
+            let mut q = p.clone();
+            asm_mut(&mut q, a).find_mut(carrier).unwrap().grounded = true;
+            let t = turns_after(&q, a, mates[0], &occ);
+            assert!((t[0].abs() - 0.3).abs() < 1e-6, "{t:?}");
+            assert!((t[1] + t[0] * 18.0 / 30.0).abs() < 1e-6, "{t:?}");
+        }
+        // Gear 1 moved and held: the pair follows.
+        let to = Transform3::new(Vector3::new(25.0, -40.0, 12.0), Vector3::x() * 0.4);
+        {
+            let o = asm_mut(&mut p, a).find_mut(occ[0]).unwrap();
+            o.transform = to;
+            o.grounded = true;
+        }
+        solve_apply(&mut p, a);
+        let at = |k: usize| asm_of(&p, a).find(occ[k]).unwrap().transform;
+        let (c1, c2) = (
+            at(0) * crate::kernel::Point3::origin(),
+            at(1) * crate::kernel::Point3::origin(),
+        );
+        assert!(((c2 - c1).norm() - g.center_distance).abs() < 1e-6);
+        let (n1, n2) = (at(0) * Vector3::z(), at(1) * Vector3::z());
+        assert!((n1 - n2).norm() < 1e-6 && n1.dot(&(c2 - c1)).abs() < 1e-6);
+        let sf = seat_frame(&p, asm_of(&p, a), mates[0]).unwrap();
+        assert!((sf * crate::kernel::Point3::origin() - c1).norm() < 1e-6);
+    }
+
     /// A key held in a shaft's frame follows the shaft when it turns and
     /// moves (three plane relationships, measured where they stood).
     #[test]
@@ -872,6 +1340,87 @@ mod tests {
         }
         solve_apply(&mut p, a);
         let moved = at(&p, ro) * Point3::origin() - tr * Point3::origin();
+        let want = (tr * Vector3::x()) * (20.0 * d);
+        assert!((moved - want).norm() < 1e-6, "{moved:?} vs {want:?}");
+    }
+
+    /// Gears on crossing axes (Bevel Gears at 90°, a worm and its gear):
+    /// `rotation_link`'s ratio is gear 2's turn about its axis per turn of
+    /// gear 1 about its own, whichever way the Mates' axes point.
+    #[test]
+    fn gears_on_crossing_axes_turn_by_the_ratio() {
+        for (ratio, flip) in [(-0.5, false), (0.25, false), (-0.5, true)] {
+            let mut p = Project::new("Test");
+            let a = p.add_document("Asm", DocumentData::Assembly(AssemblyDocument::default()));
+            let part = || crate::part::PartDocument::with_box("Box1", [20.0, 20.0, 10.0]).unwrap();
+            let d1 = p.add_document("G1", DocumentData::Part(part()));
+            let d2 = p.add_document("G2", DocumentData::Part(part()));
+            // Gear 2's Z along +X (or −X with `flip`), 60 mm off.
+            let turn = if flip { -PI / 2.0 } else { PI / 2.0 };
+            let places = [
+                Transform3::identity(),
+                Transform3::new(Vector3::new(0.0, 0.0, 60.0), Vector3::y() * turn),
+            ];
+            let mut occ = [0u32; 2];
+            let mut mates = [0u32; 2];
+            for k in 0..2 {
+                let d = if k == 0 { d1 } else { d2 };
+                occ[k] = asm_mut(&mut p, a).place(DocRef::local(d), "G", places[k], false);
+                let (ax, st) = ucs_seat(&mut p, a, &places[k]).unwrap();
+                let q = p.clone();
+                mates[k] = seat(&q, asm_mut(&mut p, a), occ[k], ax, st).unwrap().axis;
+            }
+            let axes = [Vector3::z(), Vector3::x()];
+            let q = p.clone();
+            rotation_link(&q, asm_mut(&mut p, a), mates[0], mates[1], ratio, axes).unwrap();
+            let t = turns_after(&p, a, mates[0], &occ);
+            // About the stated axes: gear 2's own Z is −X when flipped.
+            let (t1, t2) = (t[0], if flip { -t[1] } else { t[1] });
+            assert!((t1.abs() - 0.3).abs() < 1e-6, "{t:?}");
+            assert!(
+                (t2 - ratio * t1).abs() < 1e-6,
+                "ratio {ratio}, flip {flip}: {t:?}"
+            );
+        }
+    }
+
+    /// The rack's slide follows the pinion through the motion link as a drag
+    /// moves it (`turn_and_follow`): the pitch radius times the turn.
+    #[test]
+    fn a_rack_follows_its_pinion_through_the_link() {
+        use crate::design::gear_model::rack_in_pinion;
+        use crate::design::rack::RackShape;
+        let pair = GearPair {
+            module: 2.0,
+            teeth: [20, crate::design::rack::RACK_TEETH],
+            ..GearPair::default()
+        };
+        let shape = RackShape::of(&pair, 120.0, 16.0, 20.0);
+        let mut p = Project::new("Test");
+        let a = p.add_document("Rack", DocumentData::Assembly(AssemblyDocument::default()));
+        let box_part = |s: [f64; 3]| crate::part::PartDocument::with_box("Box1", s).unwrap();
+        let dp = p.add_document("Pinion", DocumentData::Part(box_part([10.0, 10.0, 20.0])));
+        let dr = p.add_document(
+            "RackPart",
+            DocumentData::Part(box_part([120.0, 10.0, 20.0])),
+        );
+        let tp = Transform3::identity();
+        let tr = tp * rack_in_pinion(&pair, &shape, 0.0);
+        let po = asm_mut(&mut p, a).place(DocRef::local(dp), "Pinion", tp, false);
+        let ro = asm_mut(&mut p, a).place(DocRef::local(dr), "Rack", tr, false);
+        let (ax, st) = ucs_seat(&mut p, a, &tp).unwrap();
+        let q = p.clone();
+        let mate = seat(&q, asm_mut(&mut p, a), po, ax, st).unwrap().axis;
+        let slide = rack_seat(&mut p, a, ro, &tr).unwrap();
+        let q = p.clone();
+        rack_link(&q, asm_mut(&mut p, a), mate, slide, 20.0).unwrap();
+        let mut asm = asm_of(&p, a).clone();
+        turn_and_follow(&p, &mut asm, mate, 0.3).unwrap();
+        let t = asm.find(po).unwrap().transform;
+        let d = turned_about(&tp, &t, &Vector3::z());
+        assert!((d.abs() - 0.3).abs() < 1e-6, "the pinion turned {d}");
+        let moved = asm.find(ro).unwrap().transform * Point3::origin() - tr * Point3::origin();
+        // Rolling without slipping: the rack moves r·d along its length.
         let want = (tr * Vector3::x()) * (20.0 * d);
         assert!((moved - want).norm() < 1e-6, "{moved:?} vs {want:?}");
     }

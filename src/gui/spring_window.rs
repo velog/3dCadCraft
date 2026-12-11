@@ -316,16 +316,6 @@ impl Which {
             Which::Belleville => BELLEVILLE,
         }
     }
-
-    /// The panel of a command id.
-    pub(super) fn of_id(id: &str) -> Option<AsmPlanned> {
-        Some(match id {
-            EXTENSION => AsmPlanned::ExtensionSpring,
-            TORSION => AsmPlanned::TorsionSpring,
-            BELLEVILLE => AsmPlanned::BellevilleSpring,
-            _ => return None,
-        })
-    }
 }
 
 /// Which spring panel `d` is.

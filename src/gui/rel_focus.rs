@@ -614,6 +614,161 @@ impl CadCraftApp {
     }
 }
 
+/// A link's ratio as its panel shows it: the size (Rotation-Translation as
+/// the distance per turn, mm) and whether it runs in reverse.
+pub(super) fn shown_ratio(kind: LinkKind, ratio: Real) -> (Real, bool) {
+    let per = if kind == LinkKind::RotationTranslation {
+        std::f64::consts::TAU
+    } else {
+        1.0
+    };
+    (ratio.abs() * per, ratio < 0.0)
+}
+
+/// The stored ratio from what the panel shows (the inverse of `shown_ratio`).
+pub(super) fn stored_ratio(kind: LinkKind, shown: Real, reverse: bool) -> Real {
+    let per = if kind == LinkKind::RotationTranslation {
+        std::f64::consts::TAU
+    } else {
+        1.0
+    };
+    let r = shown.abs() / per;
+    if reverse { -r } else { r }
+}
+
+impl CadCraftApp {
+    /// Properties of the motion link selected in the browser (spec 3.1 §3.2c):
+    /// its kind, the two relationships it ties, the ratio as a field and the
+    /// direction, Suppress, Edit... and Delete. False when no link is selected.
+    pub(super) fn motion_link_properties(&mut self, ui: &mut egui::Ui) -> bool {
+        let Some(id) = self.cons.focus.link_sel else {
+            return false;
+        };
+        let Some(a) = self.assembly() else {
+            return false;
+        };
+        let Some(l) = a.motion.links.iter().find(|l| l.id == id).cloned() else {
+            return false;
+        };
+        let name = |c: u32| {
+            a.constraint(c)
+                .map_or_else(|| format!("#{c}"), |c| c.name.clone())
+        };
+        let (driver, driven) = (name(l.driver), name(l.driven));
+        let cam = l
+            .cam
+            .and_then(|o| a.find(o))
+            .map_or_else(|| "?".to_owned(), |o| o.name.clone());
+        let kind = match l.kind {
+            LinkKind::Rotation => "Rotation",
+            LinkKind::RotationTranslation => "Rotation-Translation",
+            LinkKind::Linear => "Linear",
+            LinkKind::Transitional => "Transitional",
+        };
+        ui.label(egui::RichText::new(format!("{kind} link")).strong());
+        let mut ratio_now = None;
+        let mut edit = false;
+        let mut delete = false;
+        let mut suppress = None;
+        egui::Grid::new("motion_link_props")
+            .num_columns(2)
+            .min_col_width(super::panels::label_width(ui.ctx()))
+            .show(ui, |ui| {
+                super::panels::plabel(ui, "Type");
+                ui.label(kind);
+                ui.end_row();
+                if l.kind == LinkKind::Transitional {
+                    super::panels::plabel(ui, "Cam");
+                    ui.label(&cam);
+                    ui.end_row();
+                    super::panels::plabel(ui, "Driven");
+                    ui.label(&driven);
+                    ui.end_row();
+                } else {
+                    super::panels::plabel(ui, "Driver");
+                    ui.label(&driver);
+                    ui.end_row();
+                    super::panels::plabel(ui, "Driven");
+                    ui.label(&driven);
+                    ui.end_row();
+                    let (mut v, mut reverse) = shown_ratio(l.kind, l.ratio);
+                    let per_turn = l.kind == LinkKind::RotationTranslation;
+                    super::panels::plabel(
+                        ui,
+                        if per_turn {
+                            "Distance per turn"
+                        } else {
+                            "Ratio"
+                        },
+                    );
+                    let field = super::valuefield::ExprValue::new(&mut v).suffix(if per_turn {
+                        " mm"
+                    } else {
+                        ""
+                    });
+                    let mut changed = ui.add(field).changed();
+                    ui.end_row();
+                    super::panels::plabel(ui, "Solution");
+                    ui.horizontal(|ui| {
+                        changed |= ui
+                            .selectable_value(&mut reverse, false, "Forward")
+                            .changed();
+                        changed |= ui.selectable_value(&mut reverse, true, "Reverse").changed();
+                    });
+                    ui.end_row();
+                    if changed && v.abs() > 1e-12 {
+                        ratio_now = Some(stored_ratio(l.kind, v, reverse));
+                    }
+                }
+            });
+        let mut off = l.suppressed;
+        if ui.checkbox(&mut off, "Suppress").changed() {
+            suppress = Some(off);
+        }
+        ui.horizontal(|ui| {
+            edit = ui.button("Edit...").clicked();
+            delete = ui.button("Delete").clicked();
+        });
+        if let Some(r) = ratio_now {
+            // The driven side stays where it stands at the driver's present value.
+            let values = self.assembly().and_then(|a| {
+                let (cx, cy) = (
+                    a.constraint(l.driver)?.clone(),
+                    a.constraint(l.driven)?.clone(),
+                );
+                Some((
+                    self.relation_value(&cx).unwrap_or(cx.value),
+                    self.relation_value(&cy).unwrap_or(cy.value),
+                ))
+            });
+            if let Some((vx, vy)) = values {
+                self.edit_assembly("Motion Link", |a| {
+                    if let Some(k) = a.motion.links.iter_mut().find(|k| k.id == id) {
+                        k.ratio = r;
+                        k.offset = vy - r * vx;
+                        k.last = Some(vx);
+                    }
+                });
+            }
+        }
+        if let Some(s) = suppress {
+            self.edit_assembly("Motion Link", |a| {
+                if let Some(k) = a.motion.links.iter_mut().find(|k| k.id == id) {
+                    k.suppressed = s;
+                }
+            });
+        }
+        if edit {
+            self.edit_motion_link(id);
+        }
+        if delete {
+            self.edit_assembly("Motion Link", |a| a.motion.links.retain(|k| k.id != id));
+            self.cons.focus.link_sel = None;
+        }
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -655,6 +810,23 @@ mod tests {
         off.suppressed = true;
         assert!(RelFilter::Suppressed.keeps(&off, false));
         assert!(RelFilter::All.keeps(&joint, false));
+    }
+
+    #[test]
+    fn a_link_ratio_round_trips_through_its_panel() {
+        for kind in [
+            LinkKind::Rotation,
+            LinkKind::RotationTranslation,
+            LinkKind::Linear,
+        ] {
+            for r in [2.0, -0.5, 31.831] {
+                let (v, rev) = shown_ratio(kind, r);
+                assert!(v > 0.0);
+                assert!((stored_ratio(kind, v, rev) - r).abs() < 1e-12);
+            }
+        }
+        let (v, _) = shown_ratio(LinkKind::RotationTranslation, 1.0);
+        assert!((v - std::f64::consts::TAU).abs() < 1e-12);
     }
 
     #[test]
