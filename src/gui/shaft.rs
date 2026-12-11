@@ -376,6 +376,22 @@ pub(super) fn window_place(screen: Rect) -> (Pos2, Vec2) {
     (Pos2::new(x, y.max(screen.top() + 120.0)), Vec2::new(w, h))
 }
 
+/// Where a machine element's generator window (gears, key, bearing, spring)
+/// opens: on a large screen as the shaft's; on a small one (under 1500 × 860)
+/// at the right, over Properties (which only says the generator is open) and
+/// the view's right edge, so the model in the middle of the view and its
+/// preview stay in sight.
+pub(super) fn element_window_place(screen: Rect) -> (Pos2, Vec2) {
+    if screen.width() >= 1500.0 && screen.height() >= 860.0 {
+        return window_place(screen);
+    }
+    let w = (screen.width() * 0.42).clamp(480.0, 620.0);
+    let h = (screen.height() - 140.0).max(360.0);
+    let x = screen.right() - w - 8.0;
+    let y = screen.top() + 100.0;
+    (Pos2::new(x.max(screen.left()), y), Vec2::new(w, h))
+}
+
 /// The part of the view `view` the generator window leaves free above it
 /// (where the preview is framed), a margin inside.
 fn shaft_free_rect(ctx: &egui::Context, view: Rect) -> Rect {
@@ -2977,6 +2993,24 @@ impl CadCraftApp {
         flip: bool,
     ) -> Result<(Transform3, Option<f64>), String> {
         let a = self.assembly().ok_or("no assembly")?;
+        // Edit of a gear pair without new picks: the gear stands where it is
+        // (the preview was drawn at the origin until 2026-12-11).
+        if matches!(axis_key, "cyl1" | "cyl2")
+            && d.ref_of(axis_key).is_none()
+            && (start_key.is_empty() || d.ref_of(start_key).is_none())
+        {
+            let k = usize::from(axis_key == "cyl2");
+            let at = d.element_edit.iter().find_map(|&(occ, doc)| {
+                let e = match &self.project.document(doc)?.data {
+                    DocumentData::Part(p) => p.element.as_ref()?,
+                    _ => return None,
+                };
+                (e.index == k).then(|| a.find(occ).map(|o| o.transform))?
+            });
+            if let Some(t) = at {
+                return Ok((t, None));
+            }
+        }
         let geom = |key: &str| -> Result<Option<Geom>, String> {
             let Some(r) = d.ref_of(key) else {
                 return Ok(None);

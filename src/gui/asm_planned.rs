@@ -150,17 +150,40 @@ pub enum AsmPlanned {
     ExtensionSpring,
     TorsionSpring,
     BellevilleSpring,
+    // Design › calculators (spec 6.2-calculators)
+    ButtWeld,
+    FilletWeldPlane,
+    FilletWeldSpatial,
+    PlugWeld,
+    SpotWeld,
+    PressFit,
+    ConeJoint,
+    PowerScrew,
+    LimitsFits,
 }
 
 impl AsmPlanned {
     /// Can it run while a positional representation other than `[Primary]` is
     /// active? Only what does not change the structure (spec 3.9 §3.2).
     pub fn reps_allow_in_position(self) -> bool {
-        matches!(self, AsmPlanned::Interference | AsmPlanned::FrameMemberInfo)
+        matches!(
+            self,
+            AsmPlanned::Interference
+                | AsmPlanned::FrameMemberInfo
+                | AsmPlanned::ButtWeld
+                | AsmPlanned::FilletWeldPlane
+                | AsmPlanned::FilletWeldSpatial
+                | AsmPlanned::PlugWeld
+                | AsmPlanned::SpotWeld
+                | AsmPlanned::PressFit
+                | AsmPlanned::ConeJoint
+                | AsmPlanned::PowerScrew
+                | AsmPlanned::LimitsFits
+        )
     }
 
     #[cfg(test)]
-    pub const ALL: [AsmPlanned; 51] = {
+    pub const ALL: [AsmPlanned; 60] = {
         use AsmPlanned::*;
         [
             PlaceFromLibrary,
@@ -214,6 +237,15 @@ impl AsmPlanned {
             ExtensionSpring,
             TorsionSpring,
             BellevilleSpring,
+            ButtWeld,
+            FilletWeldPlane,
+            FilletWeldSpatial,
+            PlugWeld,
+            SpotWeld,
+            PressFit,
+            ConeJoint,
+            PowerScrew,
+            LimitsFits,
         ]
     };
 
@@ -238,6 +270,15 @@ impl AsmPlanned {
             ClevisPin => "Clevis Pin",
             SecurePin => "Secure Pin",
             RadialPin => "Radial Pin",
+            ButtWeld => "Butt Weld",
+            FilletWeldPlane => "Fillet Weld (Plane)",
+            FilletWeldSpatial => "Fillet Weld (Spatial)",
+            PlugWeld => "Plug and Groove Weld",
+            SpotWeld => "Spot Weld",
+            PressFit => "Cylindrical Press Fit",
+            ConeJoint => "Cone Joint",
+            PowerScrew => "Power Screw",
+            LimitsFits => "Limits and Fits",
             InsertFrame => "Insert Frame",
             FrameChange => "Change",
             EndCap => "Insert End Cap",
@@ -296,6 +337,15 @@ impl AsmPlanned {
             ClevisPin => Icon::ClevisPin,
             SecurePin => Icon::SecurePin,
             RadialPin => Icon::RadialPin,
+            ButtWeld => Icon::ButtWeld,
+            FilletWeldPlane => Icon::FilletWeld,
+            FilletWeldSpatial => Icon::FilletWeldSpatial,
+            PlugWeld => Icon::PlugWeld,
+            SpotWeld => Icon::SpotWeld,
+            PressFit => Icon::PressFit,
+            ConeJoint => Icon::ConeJoint,
+            PowerScrew => Icon::PowerScrew,
+            LimitsFits => Icon::LimitsFits,
             InsertFrame => Icon::InsertFrame,
             FrameChange => Icon::FrameChange,
             EndCap => Icon::EndCap,
@@ -386,6 +436,29 @@ impl AsmPlanned {
             }
             BoltedConnection => "A bolt, washers and a nut through holes drilled in the plates.",
             ClevisPin | SecurePin | RadialPin => "A pin from the library with its hole.",
+            ButtWeld => {
+                "Checks a butt weld's static strength: stresses in the weld against the material's allowable stress."
+            }
+            FilletWeldPlane => {
+                "Checks a group of fillet welds loaded in their plane: forces and torque about the group's centroid."
+            }
+            FilletWeldSpatial => {
+                "Checks a group of fillet welds loaded in and across their plane: bending as well as shear."
+            }
+            PlugWeld => "Checks plug or groove (slot) welds shearing across the joined plates.",
+            SpotWeld => "Checks spot welds shearing between lapped sheets.",
+            PressFit => {
+                "A shaft pressed into a hub: the interference the load needs and the parts take, a fit, assembly temperatures."
+            }
+            ConeJoint => {
+                "A hub drawn onto a tapered shaft: the axial force for the torque, pressure, self-locking."
+            }
+            PowerScrew => {
+                "A screw and nut that turn torque into thrust: torques, efficiency, stresses, thread pressure, buckling."
+            }
+            LimitsFits => {
+                "The limits of a hole and a shaft tolerance (ISO 286), the fit's clearance or interference."
+            }
             InsertFrame => "Frame members along sketch lines or edges of a skeleton.",
             FrameChange => {
                 "Changes the section, size, material or orientation of placed frame members."
@@ -406,9 +479,9 @@ impl AsmPlanned {
                 "Checks a frame member as a beam (bending, deflection) or a column (buckling)."
             }
             Shaft => "A shaft from sections with chamfers, fillets, grooves, keyways and threads.",
-            SpurGear | WormGear | BevelGear => {
-                "A gear pair from module, number of teeth and pressure angle."
-            }
+            SpurGear => "A gear pair from module, number of teeth and pressure angle.",
+            BevelGear => "A straight bevel gear pair on intersecting shafts.",
+            WormGear => "A worm and its worm gear on crossed shafts at a right angle.",
             Bearing => "A rolling bearing from the library sized to a shaft.",
             Key => "A parallel key with its grooves in the shaft and the hub.",
             VBelts | SyncBelts | RollerChains => {
@@ -1091,6 +1164,15 @@ impl AsmPlanned {
             ClevisPin => super::pin_window::CLEVIS_PAGES,
             SecurePin => super::pin_window::SECURE_PAGES,
             RadialPin => super::pin_window::RADIAL_PAGES,
+            ButtWeld => super::calc_window::BUTT_PAGES,
+            FilletWeldPlane => super::calc_window::FILLET_PLANE_PAGES,
+            FilletWeldSpatial => super::calc_window::FILLET_SPATIAL_PAGES,
+            PlugWeld => super::calc_window::PLUG_PAGES,
+            SpotWeld => super::calc_window::SPOT_PAGES,
+            PressFit => super::calc_window::PRESS_PAGES,
+            ConeJoint => super::calc_window::CONE_PAGES,
+            PowerScrew => super::calc_window::SCREW_PAGES,
+            LimitsFits => super::calc_window::FITS_PAGES,
             InsertFrame => &[Page(
                 "Insert",
                 &[
@@ -1752,40 +1834,17 @@ impl AsmPlanned {
                     ],
                 ),
             ],
-            WormGear | BevelGear => &[
+            BevelGear => &[
                 Page(
                     "Design",
                     &[
                         Head("Common"),
-                        Combo(
-                            "Design Guide",
-                            &[
-                                "Module",
-                                "Number of Teeth",
-                                "Center Distance",
-                                "Total Unit Correction",
-                            ],
-                            0,
-                        ),
+                        Num("Module", 3.0, " mm"),
+                        Num("Shaft Angle", 90.0, "°"),
                         Num("Pressure Angle", 20.0, "°"),
-                        Num("Helix Angle", 0.0, "°"),
-                        Num("Module", 2.0, " mm"),
-                        Num("Desired Gear Ratio", 2.0, ""),
-                        Num("Center Distance", 60.0, " mm"),
-                        Check("Internal", false),
-                        Combo("Size Type", &["Module", "Diametral Pitch"], 0),
-                        Check("Helix Angle Flip", false),
-                        Combo(
-                            "Unit Correction Distribution",
-                            &["In proportion to the teeth", "Equal", "User"],
-                            0,
-                        ),
-                        Combo("Input Type", &["Number of Teeth", "Gear Ratio"], 0),
+                        Num("Facewidth", 20.0, " mm"),
                         Head("Gear 1"),
                         Combo("Gear 1", MODEL, 0),
-                        Num("Number of Teeth 1", 20.0, ""),
-                        Num("Unit Correction 1", 0.0, ""),
-                        Num("Facewidth 1", 20.0, " mm"),
                         Sel(
                             "cyl1",
                             "Cylindrical Face 1",
@@ -1799,64 +1858,26 @@ impl AsmPlanned {
                             PLANE,
                         ),
                         Check("Flip 1", false),
+                        Num("Number of Teeth 1", 20.0, ""),
                         Head("Gear 2"),
                         Combo("Gear 2", MODEL, 0),
-                        Num("Number of Teeth 2", 40.0, ""),
-                        Num("Unit Correction 2", 0.0, ""),
-                        Num("Facewidth 2", 20.0, " mm"),
                         Sel(
                             "cyl2",
                             "Cylindrical Face 2",
                             "select the second gear's cylindrical face or axis",
                             CYLINDER,
                         ),
-                        Sel(
-                            "start2",
-                            "Start Plane 2",
-                            "select the second gear's start plane",
-                            PLANE,
-                        ),
-                        Check("Flip 2", false),
+                        Num("Number of Teeth 2", 40.0, ""),
                     ],
                 ),
                 Page(
                     "Calculation",
                     &[
-                        Combo(
-                            "Method of Strength Calculation",
-                            &[
-                                "Lewis / AGMA 218.01 per NASA RP-1152",
-                                "ISO 6336",
-                                "DIN 3990",
-                                "ANSI/AGMA 2001",
-                            ],
-                            0,
-                        ),
-                        Combo(
-                            "Type of Strength Calculation",
-                            &["Check Calculation", "Material Design", "Geometry Design"],
-                            0,
-                        ),
-                        Combo(
-                            "Type of Load Calculation",
-                            &[
-                                "Torque from power and speed",
-                                "Power from torque and speed",
-                                "Speed from power and torque",
-                            ],
-                            0,
-                        ),
-                        Num("Power (kW)", 10.0, " kW"),
+                        Num("Power (kW)", 5.0, " kW"),
                         Num("Speed (rpm)", 1500.0, " rpm"),
-                        Num("Efficiency", 0.98, ""),
-                        Head("Material Values"),
-                        Num("Allowable Contact Stress (MPa)", 1100.0, " MPa"),
-                        Num("Modulus of Elasticity (MPa)", 206000.0, " MPa"),
-                        Num("Poisson's Ratio", 0.3, ""),
                         Head("Bending (AGMA 218.01 per NASA RP-1152)"),
                         Num("Accuracy Level (AGMA)", 8.0, ""),
                         Check("Load at the Tip", false),
-                        Num("Geometry Factor J (helical)", 0.35, ""),
                         Num("Application Factor Ka", 1.0, ""),
                         Num("Load Distribution Factor Km", 1.3, ""),
                         Num("Allowable Bending Stress (MPa)", 250.0, " MPa"),
@@ -1864,6 +1885,61 @@ impl AsmPlanned {
                         Num("Life Factor (material)", 1.0, ""),
                         Num("Reliability (%)", 90.0, " %"),
                         Num("Required Life (h)", 10000.0, " h"),
+                        Head("Limit Values"),
+                        Num("Minimal Safety Factor (bending)", 1.5, ""),
+                        Button("Calculate"),
+                    ],
+                ),
+            ],
+            WormGear => &[
+                Page(
+                    "Design",
+                    &[
+                        Head("Common"),
+                        Num("Module", 3.0, " mm"),
+                        Num("Pressure Angle", 20.0, "°"),
+                        Num("Diameter Factor", 10.0, ""),
+                        Head("Worm"),
+                        Combo("Worm", MODEL, 0),
+                        Sel(
+                            "cyl1",
+                            "Cylindrical Face 1",
+                            "select the worm's cylindrical face or axis",
+                            CYLINDER,
+                        ),
+                        Sel(
+                            "start1",
+                            "Start Plane 1",
+                            "select the worm's start plane",
+                            PLANE,
+                        ),
+                        Check("Flip 1", false),
+                        Num("Number of Starts", 1.0, ""),
+                        Combo("Hand", &["Right", "Left"], 0),
+                        Num("Worm Length", 0.0, " mm"),
+                        Head("Worm Gear"),
+                        Combo("Worm Gear", MODEL, 0),
+                        Sel(
+                            "cyl2",
+                            "Cylindrical Face 2",
+                            "select the worm gear's cylindrical face or axis",
+                            CYLINDER,
+                        ),
+                        Num("Number of Teeth 2", 30.0, ""),
+                        Num("Facewidth 2", 24.0, " mm"),
+                    ],
+                ),
+                Page(
+                    "Calculation",
+                    &[
+                        Num("Power (kW)", 0.5, " kW"),
+                        Num("Speed (rpm)", 1450.0, " rpm"),
+                        Num("Friction Coefficient", 0.05, ""),
+                        Head("Bending (AGMA 218.01 per NASA RP-1152)"),
+                        Num("Accuracy Level (AGMA)", 8.0, ""),
+                        Num("Application Factor Ka", 1.0, ""),
+                        Num("Load Distribution Factor Km", 1.3, ""),
+                        Num("Allowable Bending Stress (MPa)", 70.0, " MPa"),
                         Head("Limit Values"),
                         Num("Minimal Safety Factor (bending)", 1.5, ""),
                         Button("Calculate"),

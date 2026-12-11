@@ -206,6 +206,8 @@ pub(super) fn generator_of(d: &super::part_planned::PartDialog) -> Option<&'stat
         Planned::Asm(A::Key) => Some(explain::KEY),
         Planned::Asm(A::Bearing) => Some(explain::BEARING),
         Planned::Asm(A::CompressionSpring) => Some(explain::SPRING),
+        Planned::Asm(A::BevelGear) => Some(explain::BEVEL),
+        Planned::Asm(A::WormGear) => Some(explain::WORM),
         Planned::Asm(A::ExtensionSpring) => Some(crate::design::explain_springs::EXTENSION),
         Planned::Asm(A::TorsionSpring) => Some(crate::design::explain_springs::TORSION),
         Planned::Asm(A::BellevilleSpring) => Some(crate::design::explain_springs::BELLEVILLE),
@@ -219,6 +221,15 @@ pub(super) fn generator_of(d: &super::part_planned::PartDialog) -> Option<&'stat
         Planned::Asm(A::SyncBelts) => Some(crate::design::explain_belts::SYNC_BELTS),
         Planned::Asm(A::RollerChains) => Some(crate::design::explain_belts::CHAINS),
         Planned::Asm(A::BoltedConnection) => Some(crate::design::record::BOLTED),
+        Planned::Asm(A::ButtWeld) => Some(crate::design::explain_calcs::BUTT),
+        Planned::Asm(A::FilletWeldPlane) => Some(crate::design::explain_calcs::FILLET_PLANE),
+        Planned::Asm(A::FilletWeldSpatial) => Some(crate::design::explain_calcs::FILLET_SPATIAL),
+        Planned::Asm(A::PlugWeld) => Some(crate::design::explain_calcs::PLUG),
+        Planned::Asm(A::SpotWeld) => Some(crate::design::explain_calcs::SPOT),
+        Planned::Asm(A::PressFit) => Some(crate::design::explain_calcs::PRESS),
+        Planned::Asm(A::ConeJoint) => Some(crate::design::explain_calcs::CONE),
+        Planned::Asm(A::PowerScrew) => Some(crate::design::explain_calcs::SCREW),
+        Planned::Asm(A::LimitsFits) => Some(crate::design::explain_calcs::FITS),
         _ => None,
     }
 }
@@ -240,6 +251,8 @@ mod tests {
             (A::Key, KEY),
             (A::Bearing, BEARING),
             (A::CompressionSpring, SPRING),
+            (A::BevelGear, explain::BEVEL),
+            (A::WormGear, explain::WORM),
             (
                 A::ExtensionSpring,
                 crate::design::explain_springs::EXTENSION,
@@ -259,6 +272,21 @@ mod tests {
             (A::SyncBelts, crate::design::explain_belts::SYNC_BELTS),
             (A::RollerChains, crate::design::explain_belts::CHAINS),
             (A::BoltedConnection, crate::design::record::BOLTED),
+            (A::ButtWeld, crate::design::explain_calcs::BUTT),
+            (
+                A::FilletWeldPlane,
+                crate::design::explain_calcs::FILLET_PLANE,
+            ),
+            (
+                A::FilletWeldSpatial,
+                crate::design::explain_calcs::FILLET_SPATIAL,
+            ),
+            (A::PlugWeld, crate::design::explain_calcs::PLUG),
+            (A::SpotWeld, crate::design::explain_calcs::SPOT),
+            (A::PressFit, crate::design::explain_calcs::PRESS),
+            (A::ConeJoint, crate::design::explain_calcs::CONE),
+            (A::PowerScrew, crate::design::explain_calcs::SCREW),
+            (A::LimitsFits, crate::design::explain_calcs::FITS),
         ] {
             for page in kind.pages() {
                 for r in page.1 {

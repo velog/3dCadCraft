@@ -69,14 +69,6 @@ pub fn gear_part_keyed(
     if n < FLANK_POINTS {
         return Err("the tooth could not be laid out".into());
     }
-    let picks: Vec<(f64, f64)> = pick_indices(&side, form).iter().map(|&k| side[k]).collect();
-    let (r_tip, psi_tip) = picks[FLANK_POINTS - 1];
-    let (r_root, psi_root) = picks[0];
-    if psi_tip <= 0.0 {
-        return Err("the teeth are pointed".into());
-    }
-    let z = pair.teeth[i] as usize;
-    let pitch = 2.0 * PI / z as f64;
     let mut part = PartDocument {
         exact_only: true,
         ..Default::default()
@@ -87,28 +79,7 @@ pub fn gear_part_keyed(
     let sk = &mut part.sketches[k].sketch;
     let at = |r: f64, t: f64| Point2::new(r * t.cos(), r * t.sin());
     let err = |e: crate::sketch::SketchError| e.to_string();
-    // Each tooth: its clockwise side up, the tip arc, the other side down;
-    // then the root arc to the next tooth.
-    let mut first_root: Option<PointId> = None;
-    let mut last_root: Option<PointId> = None;
-    for t in 0..z {
-        let c = pitch * t as f64;
-        let up: Vec<Point2> = picks.iter().map(|&(r, p)| at(r, c - p)).collect();
-        let down: Vec<Point2> = picks.iter().rev().map(|&(r, p)| at(r, c + p)).collect();
-        let (u0, u1) = flank_arcs(sk, &up)?;
-        let (d0, d1) = flank_arcs(sk, &down)?;
-        if let Some(prev) = last_root {
-            root_arc(sk, prev, u0)?;
-        } else {
-            first_root = Some(u0);
-        }
-        let o = sk.add_point(Point2::origin());
-        sk.add_arc(o, u1, d0).map_err(err)?;
-        last_root = Some(d1);
-    }
-    if let (Some(a), Some(b)) = (last_root, first_root) {
-        root_arc(sk, a, b)?;
-    }
+    let (_, r_root) = tooth_outline(sk, pair, &side, form, i, &|q| q)?;
     match hub {
         Some((b, t2)) if bore > 0.0 => {
             let r = bore / 2.0;
@@ -142,7 +113,6 @@ pub fn gear_part_keyed(
         }
         _ => {}
     }
-    let _ = (r_tip, psi_root);
     // Inside the material: between bore and root, opposite the hub groove.
     let seed = at((r_root + bore / 2.0) / 2.0, PI);
     let regions = part.sketches[k].sketch.regions();
@@ -153,6 +123,63 @@ pub fn gear_part_keyed(
     let e = ExtrudeFeature::new(vec![ProfileRef::of(r, seed)], face);
     part.add_extrude(k, e).map_err(|e| e.to_string())?;
     Ok(part)
+}
+
+/// Draws gear `i`'s toothed outline into `sk` (a tooth centred on +X, the
+/// others every 360° / z; `map` takes a point of the gear's own XY plane to
+/// the sketch's), from the side `side` laid out by `tooth_side`. Returns the
+/// (tip, root) radii.
+fn tooth_outline(
+    sk: &mut Sketch,
+    pair: &GearPair,
+    side: &[(f64, f64)],
+    form: f64,
+    i: usize,
+    map: &dyn Fn(Point2) -> Point2,
+) -> Result<(f64, f64), String> {
+    if side.len() < FLANK_POINTS {
+        return Err("the tooth could not be laid out".into());
+    }
+    let picks: Vec<(f64, f64)> = pick_indices(side, form).iter().map(|&k| side[k]).collect();
+    let (r_tip, psi_tip) = picks[FLANK_POINTS - 1];
+    let (r_root, _) = picks[0];
+    if psi_tip <= 0.0 {
+        return Err("the teeth are pointed".into());
+    }
+    let z = pair.teeth[i.min(1)] as usize;
+    let pitch = 2.0 * PI / z as f64;
+    let at = |r: f64, t: f64| map(Point2::new(r * t.cos(), r * t.sin()));
+    let err = |e: crate::sketch::SketchError| e.to_string();
+    // A map that mirrors turns every arc's sense round.
+    let o0 = map(Point2::origin());
+    let mirrored = (map(Point2::new(1.0, 0.0)) - o0).perp(&(map(Point2::new(0.0, 1.0)) - o0)) < 0.0;
+    let ccw = |a: PointId, b: PointId| if mirrored { (b, a) } else { (a, b) };
+    // Each tooth: its clockwise side up, the tip arc, the other side down;
+    // then the root arc to the next tooth.
+    let mut first_root: Option<PointId> = None;
+    let mut last_root: Option<PointId> = None;
+    for t in 0..z {
+        let c = pitch * t as f64;
+        let up: Vec<Point2> = picks.iter().map(|&(r, p)| at(r, c - p)).collect();
+        let down: Vec<Point2> = picks.iter().rev().map(|&(r, p)| at(r, c + p)).collect();
+        let (u0, u1) = flank_arcs(sk, &up)?;
+        let (d0, d1) = flank_arcs(sk, &down)?;
+        if let Some(prev) = last_root {
+            let (a, b) = ccw(prev, u0);
+            root_arc(sk, a, b, o0)?;
+        } else {
+            first_root = Some(u0);
+        }
+        let o = sk.add_point(o0);
+        let (a, b) = ccw(u1, d0);
+        sk.add_arc(o, a, b).map_err(err)?;
+        last_root = Some(d1);
+    }
+    if let (Some(a), Some(b)) = (last_root, first_root) {
+        let (a, b) = ccw(a, b);
+        root_arc(sk, a, b, o0)?;
+    }
+    Ok((r_tip, r_root))
 }
 
 /// The samples the side's arcs go through: two arcs over the fillet (root
@@ -237,7 +264,7 @@ fn circumcentre(a: Point2, b: Point2, c: Point2) -> Option<Point2> {
 }
 
 /// The root circle's arc between two teeth (counter-clockwise from `a`).
-fn root_arc(sk: &mut Sketch, a: PointId, b: PointId) -> Result<(), String> {
+fn root_arc(sk: &mut Sketch, a: PointId, b: PointId, centre: Point2) -> Result<(), String> {
     let pa = sk.point(a).map(|p| p.position);
     let pb = sk.point(b).map(|p| p.position);
     if let (Some(pa), Some(pb)) = (pa, pb)
@@ -245,7 +272,7 @@ fn root_arc(sk: &mut Sketch, a: PointId, b: PointId) -> Result<(), String> {
     {
         return Ok(());
     }
-    let o = sk.add_point(Point2::origin());
+    let o = sk.add_point(centre);
     sk.add_arc(o, a, b).map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -549,6 +576,83 @@ pub fn cut_hub_groove(
     Ok(id)
 }
 
+/// Spur Gears' Feature model (Inventor: the teeth cut into an existing
+/// part): gear `i`'s tooth spaces cut into `part`, whose cylinder of radius
+/// `outside` stands on the gear's axis. `at` is the gear's frame in the
+/// part's coordinates (Z its axis, XY its start plane, a tooth centred on +X).
+/// The section between the toothed outline and a circle beyond the tip and
+/// the cylinder is cut along +Z by the face width (one sketch on a hidden
+/// UCS, one Extrude Cut). Returns the Extrude's id; `part` is unchanged on an
+/// error.
+pub fn cut_gear_teeth(
+    part: &mut PartDocument,
+    at: &crate::kernel::Transform3,
+    pair: &GearPair,
+    g: &Geometry,
+    i: usize,
+    outside: f64,
+) -> Result<String, String> {
+    use crate::kernel::Point3;
+    use crate::part::work::WorkFeature;
+    if pair.helix.abs() > 1e-9 {
+        return Err("only spur gears are modelled yet".into());
+    }
+    let i = i.min(1);
+    let face = pair.face[i];
+    if face.is_nan() || face <= 0.0 {
+        return Err("the face width must be positive".into());
+    }
+    let (side, root, form) = tooth_side(pair, g, i, 400)?;
+    if outside.is_nan() || outside <= root {
+        return Err(format!(
+            "the cylinder (Ø{:.2}) is inside the gear's root circle (Ø{:.2}): no teeth to cut",
+            2.0 * outside,
+            2.0 * root
+        ));
+    }
+    let mut trial = part.clone();
+    let mut w = WorkFeature::new(crate::assembly::elements::ucs_def_of(at));
+    w.visible = false;
+    let ucs = trial.add_work(w).map_err(|e| e.to_string())?;
+    trial.regenerate().map_err(|e| e.to_string())?;
+    let placement = SketchPlacement {
+        plane: crate::part::PlaneRef::Work(format!("{ucs}:XY")),
+        ..Default::default()
+    };
+    let k = trial
+        .create_sketch(placement, &opts())
+        .map_err(|e| e.to_string())?;
+    let pl = trial.sketches[k].sketch.plane.clone();
+    let map = |q: Point2| {
+        let p = pl.project(&(at * Point3::new(q.x, q.y, 0.0)));
+        Point2::new(p.x, p.y)
+    };
+    let sk = &mut trial.sketches[k].sketch;
+    let (tip, _) = tooth_outline(sk, pair, &side, form, i, &map)?;
+    let big = tip.max(outside) * 1.1 + 1.0;
+    sk.add_circle(map(Point2::origin()), big)
+        .map_err(|e| e.to_string())?;
+    let seed = map(Point2::new((tip + big) / 2.0, 0.0));
+    let regions = trial.sketches[k].sketch.regions();
+    let reg = regions
+        .iter()
+        .find(|r| r.contains(seed))
+        .ok_or("the tooth outline is not closed")?;
+    let mut e = ExtrudeFeature::new(vec![ProfileRef::of(reg, seed)], face);
+    e.operation = crate::part::Operation::Cut;
+    // The sketch's normal may stand against the gear's axis.
+    if pl.normal.dot(&(at * crate::kernel::Vector3::z())) < 0.0 {
+        e.direction = crate::part::ExtentDirection::Flipped;
+    }
+    let id = trial.add_extrude(k, e).map_err(|e| e.to_string())?;
+    trial.regenerate().map_err(|e| e.to_string())?;
+    if let Some((_, msg)) = trial.feature_health.iter().next() {
+        return Err(msg.clone());
+    }
+    *part = trial;
+    Ok(id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -811,5 +915,50 @@ mod tests {
                 "z {z} x {x}: the flanks do not touch ({closest})"
             );
         }
+    }
+    /// Feature model: the teeth cut into a plain cylinder leave exactly the
+    /// gear's section over the face width (the rest of the cylinder whole),
+    /// whichever way the gear's axis stands against the part's.
+    #[test]
+    fn teeth_cut_into_a_cylinder() {
+        use crate::kernel::{Transform3, Vector3};
+        let pair = GearPair {
+            module: 2.0,
+            teeth: [20, 36],
+            face: [12.0, 10.0],
+            ..GearPair::default()
+        };
+        let g = pair.geometry().unwrap();
+        let gear = volume(&mut gear_part(&pair, &g, 0, 0.0).unwrap());
+        let r = g.tip[0] / 2.0 + 1.0;
+        let cylinder = || {
+            let mut part = PartDocument::default();
+            let k = part
+                .create_sketch(SketchPlacement::on_origin_plane(OriginPlane::XY), &opts())
+                .unwrap();
+            part.sketches[k]
+                .sketch
+                .add_circle(Point2::origin(), r)
+                .unwrap();
+            let regions = part.sketches[k].sketch.regions();
+            let e = ExtrudeFeature::new(vec![ProfileRef::of(&regions[0], Point2::origin())], 40.0);
+            part.add_extrude(k, e).unwrap();
+            part
+        };
+        let whole = volume(&mut cylinder());
+        let face = pair.face[0];
+        let want = whole - (PI * r * r * face - gear);
+        for at in [
+            Transform3::new(Vector3::new(0.0, 0.0, 10.0), Vector3::z() * 0.3),
+            Transform3::new(Vector3::new(0.0, 0.0, 30.0), Vector3::x() * PI),
+        ] {
+            let mut p = cylinder();
+            cut_gear_teeth(&mut p, &at, &pair, &g, 0, r).unwrap();
+            let v = volume(&mut p);
+            assert!((v - want).abs() / want < 2e-3, "{v} vs {want}");
+        }
+        // A cylinder inside the root circle has no teeth to cut.
+        let mut p = cylinder();
+        assert!(cut_gear_teeth(&mut p, &Transform3::identity(), &pair, &g, 0, 10.0).is_err());
     }
 }

@@ -962,8 +962,7 @@ impl CadCraftApp {
                         self.sketch_row(ui, i, cmds);
                     }
                 }
-                for k in 0..part.sketches3d.len() {
-                    let s = &part.sketches3d[k];
+                for (k, s) in part.sketches3d.iter().enumerate() {
                     if row_matches(&query, &s.name, &s.id) {
                         self.sketch3d_row(ui, k, cmds);
                     }

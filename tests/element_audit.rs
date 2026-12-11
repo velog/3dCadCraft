@@ -534,6 +534,45 @@ fn spur_gears(t: &mut Target) -> Result<(), String> {
     seated_checks(t, o1)
 }
 
+/// Bevel Gears: the pinion (a mesh body) seated on the target.
+fn bevel_gears(t: &mut Target) -> Result<(), String> {
+    let pair = cadcraft3d::design::bevel::BevelPair {
+        module: 2.0,
+        teeth: [gear_teeth(t.d), 40],
+        face: 10.0,
+        ..Default::default()
+    };
+    let g = pair.geometry()?;
+    let mut gear = built(cadcraft3d::design::gear_mesh::bevel_part(
+        &pair, &g, 0, t.d,
+    )?);
+    gear.element = Some(cadcraft3d::design::Element {
+        command: "design.bevel_gear".into(),
+        ..Default::default()
+    });
+    let o = seat_generated(t, gear, "Bevel Pinion")?;
+    seated_checks(t, o)
+}
+
+/// Worm Gear: the worm (a mesh body) seated on the target, its root well
+/// outside the bore.
+fn worm_gear(t: &mut Target) -> Result<(), String> {
+    let module = 2.0;
+    let pair = cadcraft3d::design::worm::WormPair {
+        module,
+        diameter_factor: ((t.d + 4.0 * 2.4 * module) / module).ceil() + 2.0,
+        ..Default::default()
+    };
+    let g = pair.geometry()?;
+    let mut worm = built(cadcraft3d::design::gear_mesh::worm_part(&pair, &g, t.d)?);
+    worm.element = Some(cadcraft3d::design::Element {
+        command: "design.worm_gear".into(),
+        ..Default::default()
+    });
+    let o = seat_generated(t, worm, "Worm")?;
+    seated_checks(t, o)
+}
+
 /// Spur Gears with a rack: the pinion on the target, the rack held to its
 /// coordinate system and linked to the pinion's turn.
 fn rack(t: &mut Target) -> Result<(), String> {
@@ -898,6 +937,8 @@ fn generators() -> Vec<(&'static str, Kind, Gen)> {
     vec![
         ("Spur Gears", Kind::Shaft, spur_gears),
         ("Spur Gears + rack", Kind::Shaft, rack),
+        ("Bevel Gears", Kind::Shaft, bevel_gears),
+        ("Worm Gear", Kind::Shaft, worm_gear),
         ("Parallel Key", Kind::Shaft, parallel_key),
         ("Bearing", Kind::Shaft, bearing),
         ("Compression Spring", Kind::Shaft, spring),

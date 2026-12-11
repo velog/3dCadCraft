@@ -609,6 +609,249 @@ const TABLE: &[(&str, &str)] = &[
         "Ширината на зъбите на колело 1.",
     ),
     (
+        "The module at the gears' outer (back) end: pitch diameter = module × teeth there; the teeth shrink towards the apex.",
+        "Модулът при външния (задния) край на колелата: делителният диаметър там = модул × зъби; зъбите намаляват към върха на конуса.",
+    ),
+    (
+        "Chosen for strength like a spur gear's; standard series 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10 mm.",
+        "Избира се по якост както при цилиндрично колело; стандартен ред 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10 mm.",
+    ),
+    (
+        "Too small; the teeth break in bending.",
+        "Твърде малък: зъбите се чупят при огъване.",
+    ),
+    (
+        "Too large; large, heavy gears for the load.",
+        "Твърде голям: големи и тежки колела за товара.",
+    ),
+    (
+        "The angle between the two shafts; the pitch cones' angles add up to it.",
+        "Ъгълът между двата вала; ъглите на делителните конуси дават сбор равен на него.",
+    ),
+    (
+        "90° for most right-angle drives; any angle between 5° and 175° is possible.",
+        "90° за повечето ъглови предавки; възможен е всеки ъгъл между 5° и 175°.",
+    ),
+    (
+        "The length of the teeth along the cone, measured from the back end towards the apex.",
+        "Дължината на зъбите по конуса, от задния край към върха.",
+    ),
+    (
+        "Up to a third of the cone distance R and up to 10 modules.",
+        "До една трета от конусното разстояние R и до 10 модула.",
+    ),
+    (
+        "Too narrow; high bending stress, short life.",
+        "Твърде тясно: голямо огъвно напрежение, кратък живот.",
+    ),
+    (
+        "Too wide; the small end's teeth become tiny and carry little; the load gathers at one end.",
+        "Твърде широко: зъбите при малкия край стават много малки и носят малко; товарът се събира в единия край.",
+    ),
+    (
+        "The pinion's teeth (gear 1).",
+        "Зъбите на малкото колело (колело 1).",
+    ),
+    (
+        "16 or more for 20° gears; the virtual teeth z / cos γ decide undercut.",
+        "16 или повече при 20°; подрязването се определя от приведените зъби z / cos γ.",
+    ),
+    (
+        "Too few; the teeth are undercut and weak.",
+        "Твърде малко: зъбите са подрязани и слаби.",
+    ),
+    (
+        "The gear's teeth (gear 2); the ratio is z2 / z1.",
+        "Зъбите на голямото колело (колело 2); предавателното отношение е z2 / z1.",
+    ),
+    (
+        "The ratio of a bevel pair rarely exceeds 6.",
+        "Предавателното отношение на конична двойка рядко е над 6.",
+    ),
+    (
+        "Whether OK models the pinion as a part (Component), as a feature of a picked part (Feature) or not at all (No Model).",
+        "Дали OK моделира малкото колело като детайл (Component), като елемент в избран детайл (Feature) или изобщо не (No Model).",
+    ),
+    (
+        "Whether OK models the gear as a part (Component), as a feature of a picked part (Feature) or not at all (No Model).",
+        "Дали OK моделира колелото като детайл (Component), като елемент в избран детайл (Feature) или изобщо не (No Model).",
+    ),
+    ("Component.", "Component."),
+    (
+        "The power the pair transmits, at the pinion.",
+        "Мощността, която предава двойката, при малкото колело.",
+    ),
+    (
+        "The motor's rated power times the service factor of the machine.",
+        "Номиналната мощност на двигателя по експлоатационния коефициент на машината.",
+    ),
+    (
+        "The pinion's speed; with the power it gives the torque and the life in hours.",
+        "Оборотите на малкото колело; с мощността дават въртящия момент и живота в часове.",
+    ),
+    (
+        "The motor's speed, or the speed of the shaft the pinion sits on.",
+        "Оборотите на двигателя или на вала, на който е малкото колело.",
+    ),
+    (
+        "The worm's axial module, equal to the worm gear's transverse module: the axial pitch is π m.",
+        "Аксиалният модул на червяка, равен на челния модул на червячното колело: аксиалната стъпка е π m.",
+    ),
+    (
+        "Standard series 1, 1.25, 1.6, 2, 2.5, 3.15, 4, 5, 6.3, 8, 10 mm.",
+        "Стандартен ред 1, 1.25, 1.6, 2, 2.5, 3.15, 4, 5, 6.3, 8, 10 mm.",
+    ),
+    (
+        "Too small; the gear's teeth break in bending.",
+        "Твърде малък: зъбите на колелото се чупят при огъване.",
+    ),
+    (
+        "Too large; a large drive for the load.",
+        "Твърде голям: голяма предавка за товара.",
+    ),
+    (
+        "The flank angle of the worm's thread in its axial section.",
+        "Ъгълът на профила на нишката на червяка в аксиалното сечение.",
+    ),
+    (
+        "20°; 25° or 30° for lead angles above about 25°.",
+        "20°; 25° или 30° при ъгъл на подема над около 25°.",
+    ),
+    (
+        "The worm's pitch diameter in modules, d1 = q·m; with the starts it sets the lead angle (tan γ = z1 / q).",
+        "Делителният диаметър на червяка в модули, d1 = q·m; с броя на нишките определя ъгъла на подема (tan γ = z1 / q).",
+    ),
+    (
+        "8 to 16; smaller is more efficient, larger makes a stiffer worm.",
+        "8 до 16; по-малък дава по-висок к.п.д., по-голям — по-корав червяк.",
+    ),
+    (
+        "Too small; a thin worm that bends under the tooth forces.",
+        "Твърде малък: тънък червяк, който се огъва от силите в зацепването.",
+    ),
+    (
+        "Too large; a small lead angle, more sliding and lower efficiency (it may self-lock).",
+        "Твърде голям: малък ъгъл на подема, повече хлъзгане и по-нисък к.п.д. (може да се самозаключва).",
+    ),
+    (
+        "Whether OK models the worm as a part (Component), as a feature of a picked part (Feature) or not at all (No Model).",
+        "Дали OK моделира червяка като детайл (Component), като елемент в избран детайл (Feature) или изобщо не (No Model).",
+    ),
+    (
+        "The threads of the worm; one turn of the worm moves the gear by this many teeth.",
+        "Броят нишки на червяка; един оборот на червяка завърта колелото с толкова зъба.",
+    ),
+    (
+        "1 for large ratios and self-locking drives, 2–4 for efficiency.",
+        "1 за големи предавателни отношения и самозаключващи предавки, 2–4 за по-висок к.п.д.",
+    ),
+    (
+        "One start; a large ratio, low efficiency, often self-locking.",
+        "Една нишка: голямо предавателно отношение, нисък к.п.д., често самозаключване.",
+    ),
+    (
+        "Many starts; efficient but a small ratio.",
+        "Много нишки: висок к.п.д., но малко предавателно отношение.",
+    ),
+    (
+        "The hand of the worm's thread (and of the gear's teeth); it decides which way the gear turns.",
+        "Посоката на нишката на червяка (и на зъбите на колелото); определя накъде се върти колелото.",
+    ),
+    ("Right.", "Дясна."),
+    (
+        "The length of the worm's thread; 0 takes the usual (11 + 0.06·z2)·m, rounded up to whole axial pitches.",
+        "Дължината на нарязаната част на червяка; 0 взема обичайната (11 + 0.06·z2)·m, закръглена нагоре до цели аксиални стъпки.",
+    ),
+    ("0 (the usual length).", "0 (обичайната дължина)."),
+    (
+        "Too short; fewer teeth in mesh, the load on one tooth grows.",
+        "Твърде къс: по-малко зъби в зацепване, товарът на един зъб расте.",
+    ),
+    (
+        "Whether OK models the worm gear as a part (Component), as a feature of a picked part (Feature) or not at all (No Model).",
+        "Дали OK моделира червячното колело като детайл (Component), като елемент в избран детайл (Feature) или изобщо не (No Model).",
+    ),
+    (
+        "The worm gear's teeth; the ratio is z2 / z1.",
+        "Зъбите на червячното колело; предавателното отношение е z2 / z1.",
+    ),
+    (
+        "28 or more (fewer need a larger pressure angle).",
+        "28 или повече (при по-малко е нужен по-голям ъгъл на профила).",
+    ),
+    (
+        "Too few; the teeth are undercut.",
+        "Твърде малко: зъбите са подрязани.",
+    ),
+    (
+        "The width of the worm gear.",
+        "Ширината на червячното колело.",
+    ),
+    (
+        "About 0.75 of the worm's tip diameter.",
+        "Около 0.75 от външния диаметър на червяка.",
+    ),
+    (
+        "Too narrow; high bending stress.",
+        "Твърде тясно: голямо огъвно напрежение.",
+    ),
+    (
+        "Wider than the worm's pitch diameter: its corners cannot touch the worm.",
+        "По-широко от делителния диаметър на червяка: краищата му не могат да докоснат червяка.",
+    ),
+    (
+        "The power at the worm (the input).",
+        "Мощността на червяка (входът).",
+    ),
+    (
+        "The worm's speed; the gear turns z2 / z1 times slower.",
+        "Оборотите на червяка; колелото се върти z2 / z1 пъти по-бавно.",
+    ),
+    (
+        "The motor's speed, 750–3000 rpm.",
+        "Оборотите на двигателя, 750–3000 об/мин.",
+    ),
+    (
+        "The friction between the worm's thread and the gear's teeth; it decides the efficiency and self-locking.",
+        "Триенето между нишката на червяка и зъбите на колелото; определя к.п.д. и самозаключването.",
+    ),
+    (
+        "0.03–0.05 for a hardened, ground steel worm on a bronze gear, well lubricated, at a few m/s of sliding; 0.08–0.1 slow or poorly lubricated.",
+        "0.03–0.05 за закален шлифован стоманен червяк с бронзово колело, добре смазани, при няколко m/s хлъзгане; 0.08–0.1 при бавно движение или лошо мазане.",
+    ),
+    (
+        "Higher; lower efficiency, more heat; the drive locks itself sooner.",
+        "По-голямо: по-нисък к.п.д., повече топлина; предавката се самозаключва по-лесно.",
+    ),
+    (
+        "The bending stress the worm gear's material takes in the tooth's root.",
+        "Огъвното напрежение, което материалът на червячното колело понася в основата на зъба.",
+    ),
+    (
+        "Tin bronze 50–80 MPa, cast iron 40–60 MPa.",
+        "Калаен бронз 50–80 MPa, чугун 40–60 MPa.",
+    ),
+    (
+        "From the bearing chosen in the list",
+        "От лагера, избран в списъка",
+    ),
+    (
+        "The cone distance follows from module, teeth and shaft angle",
+        "Конусното разстояние следва от модула, зъбите и ъгъла между валовете",
+    ),
+    (
+        "The pitch diameters follow from module and teeth",
+        "Делителните диаметри следват от модула и зъбите",
+    ),
+    (
+        "The centre distance follows from module, q and the gear's teeth",
+        "Междуосието следва от модула, q и зъбите на колелото",
+    ),
+    (
+        "The key's section b × h follows from the shaft's diameter (DIN 6885)",
+        "Сечението на шпонката b × h следва от диаметъра на вала (DIN 6885)",
+    ),
+    (
         "The width of gear 2's teeth.",
         "Ширината на зъбите на колело 2.",
     ),
@@ -1677,6 +1920,114 @@ const TABLE: &[(&str, &str)] = &[
     ("Allowed Stress", "Допустимо напрежение"),
     ("Body Length", "Дължина на тялото"),
     ("Check", "Проверка"),
+    ("Normal Stress", "Нормално напрежение"),
+    ("Shear Stress", "Тангенциално напрежение"),
+    ("Reduced Stress", "Еквивалентно напрежение"),
+    ("Comparative Stress", "Сравнително напрежение"),
+    ("Allowable Stress", "Допустимо напрежение"),
+    ("Positive", "Положителна"),
+    ("Negative", "Отрицателна"),
+    ("Static Safety", "Статичен коефициент на сигурност"),
+    ("Weld Length", "Дължина на шева"),
+    ("Weld Area", "Площ на шева"),
+    ("Section Modulus", "Съпротивителен момент"),
+    ("Weld Leg", "Катет на шева"),
+    ("Centroid", "Център на тежестта"),
+    ("Polar Moment of the Weld", "Полярен момент на шева"),
+    ("Most Loaded Point", "Най-натоварена точка"),
+    ("Smallest Weld Throat", "Най-малка дебелина на шева"),
+    ("Pressure on the Plate", "Налягане върху листа"),
+    ("Fewest Welds", "Най-малък брой шевове"),
+    ("Pressure on the Sheet", "Налягане върху ламарината"),
+    ("Fewest Spots", "Най-малък брой точки"),
+    ("Usual Spot Diameter", "Обичаен диаметър на точката"),
+    ("Fit", "Сглобка"),
+    ("Interference", "Стегнатост"),
+    ("Minimum Pressure Needed", "Необходимо най-малко налягане"),
+    ("Maximum Allowed Pressure", "Допустимо най-голямо налягане"),
+    (
+        "Smallest Interference Needed",
+        "Необходима най-малка стегнатост",
+    ),
+    (
+        "Largest Interference Allowed",
+        "Допустима най-голяма стегнатост",
+    ),
+    ("Pressure", "Налягане"),
+    ("Torque Capacity", "Предаван въртящ момент"),
+    ("Axial Capacity", "Предавана осова сила"),
+    ("Press-in Force", "Сила на запресоване"),
+    ("Hub Stress", "Напрежение в главината"),
+    ("Shaft Stress", "Напрежение във вала"),
+    (
+        "Hub Heating Temperature",
+        "Температура на нагряване на главината",
+    ),
+    (
+        "Shaft Cooling Temperature",
+        "Температура на охлаждане на вала",
+    ),
+    ("Suggested Fit", "Предложена сглобка"),
+    ("Cone Angle", "Ъгъл на конуса"),
+    ("Minor Diameter", "Малък диаметър"),
+    ("Mean Diameter", "Среден диаметър"),
+    ("Axial Force Needed", "Необходима осова сила"),
+    ("Contact Pressure", "Контактно налягане"),
+    ("Self-Locking", "Самозадържане"),
+    ("Release Force", "Сила за освобождаване"),
+    ("Yes", "Да"),
+    ("No", "Не"),
+    ("Lead", "Ход"),
+    ("Helix Angle", "Ъгъл на подема"),
+    ("Friction Angle", "Ъгъл на триене"),
+    ("Torque to Raise", "Момент при повдигане"),
+    ("Torque to Lower", "Момент при спускане"),
+    ("Efficiency", "Коефициент на полезно действие"),
+    ("Axial Force from the Torque", "Осова сила от момента"),
+    ("Axial Stress", "Осово напрежение"),
+    ("Torsional Stress", "Напрежение на усукване"),
+    ("Safety against Yield", "Сигурност срещу провлачане"),
+    ("Thread Pressure", "Налягане в резбата"),
+    ("Slenderness", "Стройност"),
+    ("Critical Force", "Критична сила"),
+    ("Safety against Buckling", "Сигурност срещу изкълчване"),
+    ("Smallest Standard Thread", "Най-малка стандартна резба"),
+    ("Yield Strength Needed", "Необходима граница на провлачане"),
+    ("Kind of Fit", "Вид сглобка"),
+    ("Hole Deviations", "Отклонения на отвора"),
+    ("Shaft Deviations", "Отклонения на вала"),
+    ("Hole Limits", "Гранични размери на отвора"),
+    ("Shaft Limits", "Гранични размери на вала"),
+    ("Largest Clearance", "Най-голяма хлабина"),
+    ("Smallest Clearance", "Най-малка хлабина"),
+    ("Fit Tolerance", "Допуск на сглобката"),
+    ("Within the Required Clearance", "В изискваната хлабина"),
+    ("Preferred Fits Within", "Предпочитани сглобки в нея"),
+    ("Clearance fit", "Сглобка с хлабина"),
+    ("Transition fit", "Преходна сглобка"),
+    ("Interference fit", "Сглобка със стегнатост"),
+    ("Welds", "Заварки"),
+    ("Calculators", "Калкулатори"),
+    (
+        "Static strength of the weld's throat by statics; normal and shear stresses combined by distortion energy against Sy / nS. Fatigue is not checked.",
+        "Статична якост на сечението на шева по статиката; нормалното и тангенциалното напрежение се съчетават по енергията на формоизменение спрямо Sy / nS. Умора не се проверява.",
+    ),
+    (
+        "Lamé's thick cylinders (Kimball and Barr §74): pressure from the interference, torque and axial force by friction, yield by distortion energy, heating by Machinery's Handbook (1924).",
+        "Дебелостенни цилиндри на Ламе (Kimball and Barr §74); налягане от стегнатостта, момент и осова сила чрез триене, провлачане по енергията на формоизменение, нагряване по Machinery's Handbook (1924).",
+    ),
+    (
+        "The hub as a wedge on the cone; the axial force's normal and friction parts (Machinery's Handbook 1924, cone clutches).",
+        "Главината като клин върху конуса; нормалната съставка и триенето от осовата сила (Machinery's Handbook 1924, конусни съединители).",
+    ),
+    (
+        "Kimball and Barr (1909): the thread as an inclined plane with friction, the core in compression and torsion, the nut's thread pressure, Euler or Johnson buckling.",
+        "Kimball and Barr (1909); резбата като наклонена равнина с триене, сърцевината на натиск и усукване, налягането в резбата на гайката, изкълчване по Ойлер или Джонсън.",
+    ),
+    (
+        "ISO 286 deviations and the fit's clearance or interference.",
+        "Отклонения по ISO 286 и хлабината или стегнатостта на сглобката.",
+    ),
     (
         "Coiled Length at the Working Torque",
         "Дължина на навивките при работния момент",
@@ -1842,14 +2193,12 @@ const TABLE: &[(&str, &str)] = &[
     ("Tightening Moment", "Момент на затягане"),
     ("Tensile Stress", "Напрежение на опън"),
     ("Torsion Stress", "Напрежение на усукване"),
-    ("Reduced Stress", "Еквивалентно напрежение"),
     (
         "Stress from Maximum Force",
         "Напрежение от максималната сила",
     ),
     ("Safety in Tightening", "Сигурност при затягане"),
     ("Safety in Operation", "Сигурност при работа"),
-    ("Thread Pressure", "Налягане в резбата"),
     (
         "Bolt Thread Stripping Safety",
         "Сигурност срещу срязване на резбата на болта",
@@ -1911,6 +2260,38 @@ const TABLE: &[(&str, &str)] = &[
 
 /// Results' values with words in them (`{}` = any text, kept).
 const VALUE_PATTERNS: &[(&str, &str)] = &[
+    (
+        "the weld's stress {} MPa exceeds the allowable {} MPa",
+        "напрежението в шева {} MPa надхвърля допустимите {} MPa",
+    ),
+    (
+        "the smallest interference {} does not carry the load (needs {})",
+        "най-малката стегнатост {} не предава товара (нужни са {})",
+    ),
+    (
+        "the largest interference {} yields a part (at most {})",
+        "най-голямата стегнатост {} пластифицира детайл (най-много {})",
+    ),
+    (
+        "the pressure {} MPa exceeds the allowable {} MPa",
+        "налягането {} MPa надхвърля допустимите {} MPa",
+    ),
+    (
+        "the screw buckles at {} N: safety {} below {}",
+        "винтът се изкълчва при {} N; сигурност {} под {}",
+    ),
+    (
+        "the safety against yield {} is below {}",
+        "сигурността срещу провлачане {} е под {}",
+    ),
+    (
+        "the thread pressure {} MPa exceeds the allowable {} MPa (a taller nut)",
+        "налягането в резбата {} MPa надхвърля допустимите {} MPa (по-висока гайка)",
+    ),
+    (
+        "The joint cannot be drawn: {}",
+        "Съединението не може да се начертае: {}",
+    ),
     ("stress {} of {} allowed", "напрежение {} от допустими {}"),
     (
         "deflection {} of {} h0 allowed",
