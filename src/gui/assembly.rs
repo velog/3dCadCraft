@@ -2608,12 +2608,14 @@ impl CadCraftApp {
                         self.asm.sub.clear();
                         self.cons.selected = None;
                         self.cons.more.clear();
+                        self.cons.focus.link_sel = None;
                     }
                     None if !ctrl => {
                         self.asm.sel.clear();
                         self.asm.sub.clear();
                         self.cons.selected = None;
                         self.cons.more.clear();
+                        self.cons.focus.link_sel = None;
                     }
                     None => {}
                 },
@@ -2824,6 +2826,8 @@ impl CadCraftApp {
             self.asm.scene_sub = sub;
             self.scene_dirty = true;
         }
+        // The relationship in focus is lit in the overlay (built when it changes).
+        self.rel_focus_tick();
         let painter = ui.painter_at(rect);
         self.render_view(ui, frame, rect, &painter);
         self.asm_sel_mode_window(ui.ctx(), rect);
@@ -2861,6 +2865,7 @@ impl CadCraftApp {
         let on_view = !on_cube && !modal;
         self.constrain_view(&painter, rect, pointer.filter(|_| on_view), constrain_click);
         self.dof_glyphs(&painter, rect);
+        self.rel_focus_view(&painter, rect);
         self.relation_glyphs(&painter, rect, pointer.filter(|_| on_view));
         self.asm_recognize_view(&painter, rect);
         self.relation_value_box(ui.ctx());
@@ -3417,6 +3422,7 @@ impl CadCraftApp {
         self.asm.sub.clear();
         self.cons.selected = None;
         self.cons.more.clear();
+        self.cons.focus.link_sel = None;
     }
 
     /// Grounded / Visibility / Open / Delete for occurrences (view and
@@ -3697,6 +3703,9 @@ impl CadCraftApp {
             return;
         }
         if self.constraint_properties(ui) {
+            return;
+        }
+        if self.motion_link_properties(ui) {
             return;
         }
         let Some(a) = self.assembly() else {

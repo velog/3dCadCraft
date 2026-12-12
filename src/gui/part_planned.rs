@@ -2615,6 +2615,13 @@ impl PartDialog {
     /// The status-bar prompt: `<Command>: <prompt>`.
     pub(super) fn prompt(&self) -> String {
         let t = self.kind.title();
+        // The Bolted Connection's calculation tabs take no picks.
+        if self.tab > 0 && super::bolted::is_bolted(self) {
+            return format!(
+                "{t}: {}",
+                super::i18n::tr("set the loads and materials, the results below follow them")
+            );
+        }
         match self.flow().current() {
             Some(s) => format!("{t}: {}", super::i18n::tr(s.prompt)),
             None if self.kind.is_import() => {
@@ -3530,6 +3537,9 @@ impl PartDialog {
             Button("Insert Cylinder") if super::shaft::is_shaft(self) => {
                 super::shaft::sections_ui(self, ui);
             }
+            Button("Calculate") if super::bolted::is_bolted(self) => {
+                super::bolted_calc::calc_ui(self, ui);
+            }
             // In the generator's window the results have their own pane.
             Button("Calculate") if super::gear_key::in_window(self) => {}
             Button("Calculate") if super::gear_key::is_spur(self) => {
@@ -3769,23 +3779,19 @@ impl PartDialog {
                 let why = super::bolted::row_off(self, at.0, label)
                     .or_else(|| super::gear_key::row_later(self, label))
                     .or_else(|| super::calc_window::row_off(self, label));
-                let calculator = super::explain::generator_of(self).is_some();
                 let v = self.nums.entry(at).or_insert(def);
                 let on = !off && why.is_none();
                 let r = ui.add_enabled_ui(on, |ui| {
                     // A disabled field is no input of the value next to the cursor.
-                    // A calculator's quantity (N, MPa, kg/m³) is shown with
-                    // its unit and converts what is typed in another one;
-                    // lengths and angles keep the suffix (" °C" is no angle).
-                    let unit_label = unit.trim();
-                    let quantity = calculator
-                        && !unit_label.is_empty()
-                        && unit_label != "mm"
-                        && unit_label != "°";
-                    let field = if quantity {
-                        ExprValue::new(v).unit(unit_label)
-                    } else {
+                    // ` mm` and `°` are lengths and angles (` °C` is a temperature); any other
+                    // suffix (` N`, ` MPa`, ` %`) is a quantity shown with
+                    // its unit, where a typed `2 kN` converts.
+                    let label_unit = unit.trim();
+                    let field = if label_unit.is_empty() || label_unit == "mm" || label_unit == "°"
+                    {
                         ExprValue::new(v).suffix(unit)
+                    } else {
+                        ExprValue::new(v).unit(label_unit)
                     };
                     ui.add(if on { field.cursor(label) } else { field });
                 });

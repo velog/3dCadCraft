@@ -100,7 +100,8 @@ fn result_key<'a>(generator: &str, label: &'a str) -> &'a str {
 /// Whether panel `d` is drawn in the generator's own window (Spur Gears,
 /// Key, Bearing, Compression Spring; spec 6.2 §3.7).
 pub(super) fn in_window(d: &PartDialog) -> bool {
-    super::explain::generator_of(d).is_some()
+    // Bolted Connection's panel stays docked: its picks are in the view.
+    super::explain::generator_of(d).is_some() && !super::bolted::is_bolted(d)
 }
 
 /// The generator window's Results pane: the results of the panel's values
@@ -317,13 +318,14 @@ pub(super) fn lines_of(d: &PartDialog) -> Option<Lines> {
             .or_else(|| super::cam_window::lines_of(d))
             .or_else(|| super::pin_window::lines_of(d))
             .or_else(|| super::beam_window::lines_of(d))
+            .or_else(|| super::bolted_calc::lines_of(d))
             .or_else(|| super::calc_window::lines_of(d))
     }
 }
 
 /// Draws `l` as the Calculate row: `label: value` lines explained on hover,
 /// checks in their colours, the warnings, the error and the method's note.
-fn draw_lines(ui: &mut egui::Ui, generator: &str, l: &Lines) {
+pub(super) fn draw_lines(ui: &mut egui::Ui, generator: &str, l: &Lines) {
     plabel(ui, "Results");
     ui.vertical(|ui| {
         fit(ui);
