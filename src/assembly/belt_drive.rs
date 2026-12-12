@@ -317,8 +317,10 @@ pub fn old_drive(
 
 /// Edit of a drive: the old pulleys and belt (their occurrences,
 /// relationships, motion links and documents) give way to `drive` placed in
-/// the old drive's plane, each pulley on its old picked seat. On an error
-/// the project may be half changed: call it on a copy (rule 5).
+/// the old drive's plane, each pulley on its seat of `seats` (the panel's:
+/// the old drive's seats read back, or new picks). On an error the project
+/// may be half changed: call it on a copy (rule 5).
+#[allow(clippy::too_many_arguments)]
 pub fn replace(
     project: &mut Project,
     asm_id: DocumentId,
@@ -327,6 +329,7 @@ pub fn replace(
     parts: Vec<Option<PartDocument>>,
     belt: Option<PartDocument>,
     names: (&str, &str),
+    seats: &[Seat],
 ) -> Result<Placed, String> {
     let gone: Vec<(u32, DocumentId)> = old
         .pulleys
@@ -334,6 +337,13 @@ pub fn replace(
         .map(|p| (p.1, p.2))
         .chain(old.belt)
         .collect();
+    let seats_before = match project.document(asm_id).map(|d| &d.data) {
+        Some(DocumentData::Assembly(a)) => {
+            let occs: Vec<u32> = gone.iter().map(|g| g.0).collect();
+            super::elements::seats_of(project, a, &occs)
+        }
+        _ => Vec::new(),
+    };
     {
         let asm = asm_mut(project, asm_id)?;
         for (o, _) in &gone {
@@ -348,9 +358,147 @@ pub fn replace(
         // A document another assembly still places stays.
         let _ = project.remove_document(*doc);
     }
-    place_on(
-        project, asm_id, &old.frame, drive, parts, belt, names, &old.seats,
-    )
+    let placed = place_on(
+        project, asm_id, &old.frame, drive, parts, belt, names, seats,
+    )?;
+    // The old pulleys' coordinate systems go with them.
+    super::elements::drop_unused_seats(project, asm_id, &seats_before)?;
+    Ok(placed)
+}
+
+/// A drive whose pulleys stand elsewhere than where its belt was made (a
+/// shaft moved): its belt's occurrence, its name, and either the belt's new
+/// place (the pulleys moved together: the belt goes with them) or how much
+/// longer (+) or shorter the belt would have to be for where they stand now
+/// (`Err`: the belt cannot run round them any more).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Drift {
+    /// The belt's occurrence.
+    pub belt: u32,
+    /// Its name in the browser.
+    pub name: String,
+    /// The generator that made it.
+    pub command: String,
+    /// The pulleys moved as one: the belt's new place.
+    pub place: Option<Transform3>,
+    /// The length the belt would need less its own, mm.
+    pub change: Result<f64, String>,
+}
+
+/// Every belt or chain of `asm` whose pulleys moved since it was made (spec
+/// 6.2-design-calculators §4a): read from what the belt stores (its pulleys'
+/// centres, radii and sides in its own plane, its length) against where its
+/// pulleys stand now.
+pub fn drifts(project: &Project, asm: &AssemblyDocument) -> Vec<Drift> {
+    use crate::design::belt::{Path, Pulley};
+    let mut out = Vec::new();
+    for o in &asm.occurrences {
+        let Some((_, e)) = element_of(project, asm, o.id) else {
+            continue;
+        };
+        if !crate::design::explain_belts::is_drive(&e.command) {
+            continue;
+        }
+        let Some(n) = e.extra.get("n").map(|n| *n as usize) else {
+            continue;
+        };
+        if e.index != n || n < 2 {
+            continue;
+        }
+        let get = |k: String| e.extra.get(&k).copied();
+        let mut stored = Vec::with_capacity(n);
+        for i in 0..n {
+            let (Some(x), Some(y), Some(r)) = (
+                get(format!("x{i}")),
+                get(format!("y{i}")),
+                get(format!("r{i}")),
+            ) else {
+                break;
+            };
+            stored.push(Pulley {
+                center: [x, y],
+                radius: r,
+                back: get(format!("b{i}")).unwrap_or(0.0) > 0.5,
+            });
+        }
+        if stored.len() != n {
+            continue;
+        }
+        let Some(old) = old_drive(project, asm, o.id, &e.command, n, "", stored[0].center) else {
+            continue;
+        };
+        if old.pulleys.len() != n || old.belt.map(|b| b.0) != Some(o.id) {
+            continue;
+        }
+        let inv = o.transform.inverse();
+        let now: Vec<crate::kernel::Point3> = old
+            .pulleys
+            .iter()
+            .filter_map(|(_, occ, _)| {
+                let t = asm.find(*occ)?.transform;
+                Some(inv * (t * crate::kernel::Point3::origin()))
+            })
+            .collect();
+        if now.len() != n {
+            continue;
+        }
+        let size = stored.iter().map(|p| p.radius).fold(1.0, f64::max);
+        let tol = 1e-6 * size.max(100.0);
+        let still = now.iter().zip(&stored).all(|(c, p)| {
+            (c.x - p.center[0]).abs() < tol && (c.y - p.center[1]).abs() < tol && c.z.abs() < tol
+        });
+        if still {
+            continue;
+        }
+        // Moved as one in the plane (and along its normal)?
+        let (a0, b0) = (stored[0].center, stored[1].center);
+        let (a1, b1) = ([now[0].x, now[0].y], [now[1].x, now[1].y]);
+        let turn = (b1[1] - a1[1]).atan2(b1[0] - a1[0]) - (b0[1] - a0[1]).atan2(b0[0] - a0[0]);
+        let (sn, cs) = turn.sin_cos();
+        let rot = |p: [f64; 2]| [cs * p[0] - sn * p[1], sn * p[0] + cs * p[1]];
+        let ra = rot(a0);
+        let t = [a1[0] - ra[0], a1[1] - ra[1]];
+        let dz = now[0].z;
+        let rigid = now.iter().zip(&stored).all(|(c, p)| {
+            let q = rot(p.center);
+            (q[0] + t[0] - c.x).abs() < tol
+                && (q[1] + t[1] - c.y).abs() < tol
+                && (c.z - dz).abs() < tol
+        });
+        let name = o.name.clone();
+        if rigid {
+            out.push(Drift {
+                belt: o.id,
+                name,
+                command: e.command.clone(),
+                place: Some(
+                    o.transform
+                        * Transform3::new(Vector3::new(t[0], t[1], dz), Vector3::z() * turn),
+                ),
+                change: Ok(0.0),
+            });
+            continue;
+        }
+        let length = match crate::design::belt::path(&stored) {
+            Ok(p) => e.extra.get("length").copied().unwrap_or_else(|| p.length()),
+            Err(_) => continue,
+        };
+        let path = Path {
+            pulleys: stored.clone(),
+            spans: Vec::new(),
+            sweeps: Vec::new(),
+        };
+        let centres: Vec<[f64; 2]> = now.iter().map(|c| [c.x, c.y]).collect();
+        let change = crate::design::belt_layout::length_at(&path, &centres).map(|l| l - length);
+        out.push(Drift {
+            belt: o.id,
+            name,
+            command: e.command.clone(),
+            place: None,
+            change,
+        });
+    }
+    out
 }
 
 #[cfg(test)]
@@ -596,7 +744,7 @@ mod tests {
         let occs_before = asm.occurrences.len();
         let d2 = drive(240.0);
         let (v, b) = parts(&d2);
-        let again = replace(&mut p, a, &old, &d2, v, Some(b), names).unwrap();
+        let again = replace(&mut p, a, &old, &d2, v, Some(b), names, &old.seats).unwrap();
         assert_eq!(p.documents().len(), docs_before);
         let asm = match p.document(a).map(|d| &d.data) {
             Some(DocumentData::Assembly(a)) => a.clone(),
@@ -617,5 +765,187 @@ mod tests {
         let c = asm2.find(again.pulleys[1]).unwrap().transform * Point3::origin();
         let want = frame * Point3::new(300.0, 0.0, 0.0);
         assert!((c - want).norm() < 1e-6, "{c:?} vs {want:?}");
+        // Rebuilt on new seats, the old coordinate systems go.
+        let ucs_count = |p: &Project| {
+            let Some(DocumentData::Assembly(a)) = p.document(a).map(|d| &d.data) else {
+                panic!("no assembly");
+            };
+            let tools = a.features.as_ref().map(|f| f.occurrence).unwrap();
+            let doc = a.find(tools).unwrap().component.document;
+            match p.document(doc).map(|d| &d.data) {
+                Some(DocumentData::Part(q)) => q
+                    .features
+                    .iter()
+                    .filter(|f| matches!(f, crate::part::Feature::Work(_)))
+                    .count(),
+                _ => panic!("no tools part"),
+            }
+        };
+        let before = ucs_count(&p);
+        let old = old_drive(
+            &p,
+            &asm,
+            again.pulleys[1],
+            "design.v_belts",
+            2,
+            "V-Belt",
+            [0.0, 0.0],
+        )
+        .unwrap();
+        let (v, b) = parts(&d2);
+        replace(&mut p, a, &old, &d2, v, Some(b), names, &[]).unwrap();
+        assert_eq!(ucs_count(&p), before);
+    }
+
+    /// A drive laid out by the pulley list (`design::belt_layout`): its
+    /// members' parts and its belt, each stamped as the generator does
+    /// (the belt with the centres it was made for).
+    fn laid_out(
+        rows: &[crate::design::belt_layout::Row],
+    ) -> (Drive, Vec<Option<PartDocument>>, PartDocument) {
+        use crate::design::belt_layout as layout;
+        let kind = DriveKind::VBelt {
+            section: v_section("SPZ").unwrap(),
+            belts: 1,
+        };
+        let mut drive = layout::drive(kind, rows);
+        if let Some(i) = layout::mover(rows) {
+            let l = drive.path().unwrap().length();
+            layout::meet_length(&mut drive, rows, i, l + 3.0).unwrap();
+        }
+        let path = drive.path().unwrap();
+        let n = drive.members.len();
+        let mut parts = Vec::new();
+        for i in 0..n {
+            let mut q = drive.member_part(i).unwrap();
+            q.element = Some(crate::design::Element {
+                command: "design.v_belts".into(),
+                index: i,
+                ..Default::default()
+            });
+            q.regenerate().unwrap();
+            parts.push(Some(q));
+        }
+        let mut belt = drive.belt_part().unwrap();
+        let mut extra = std::collections::BTreeMap::new();
+        extra.insert("n".to_owned(), n as f64);
+        extra.insert("length".to_owned(), path.length());
+        // In the members' order (the path may run the list the other way).
+        for (i, p) in drive.pulleys().iter().enumerate() {
+            extra.insert(format!("x{i}"), p.center[0]);
+            extra.insert(format!("y{i}"), p.center[1]);
+            extra.insert(format!("r{i}"), p.radius);
+            extra.insert(format!("b{i}"), f64::from(u8::from(p.back)));
+        }
+        belt.element = Some(crate::design::Element {
+            command: "design.v_belts".into(),
+            index: n,
+            extra,
+            ..Default::default()
+        });
+        belt.regenerate().unwrap();
+        (drive, parts, belt)
+    }
+
+    /// Four members from the list (three pulleys and a tensioner on an arm
+    /// on the belt's back) are seated and linked; turning the driver turns
+    /// each by its ratio, the back idler the other way; flipped inside the
+    /// loop, the idler turns the driver's way.
+    #[test]
+    fn n_pulleys_a_flipped_wrap_and_a_tensioner_turn() {
+        use crate::design::belt_layout as layout;
+        let kind = DriveKind::VBelt {
+            section: v_section("SPZ").unwrap(),
+            belts: 1,
+        };
+        for flipped in [false, true] {
+            let mut rows = layout::default_rows(300.0);
+            rows[1].place = layout::Place::Coordinates;
+            let (j, r) = layout::new_pulley(kind, &rows);
+            rows.insert(j, r);
+            let (k, mut t) = layout::new_idler(kind, &rows);
+            t.place = layout::Place::Rotation;
+            rows.insert(k, t);
+            if flipped {
+                layout::flip(kind, &mut rows, k);
+            }
+            let (drive, parts, belt) = laid_out(&rows);
+            assert_eq!(drive.members.len(), 4);
+            assert_eq!(drive.members[k].back, !flipped);
+            let mut p = Project::new("Test");
+            let a = p.add_document("Drive", DocumentData::Assembly(AssemblyDocument::default()));
+            let placed = place(
+                &mut p,
+                a,
+                &Transform3::identity(),
+                &drive,
+                parts,
+                Some(belt),
+                ("V-Belt Pulley", "V-Belt"),
+            )
+            .unwrap();
+            assert_eq!(placed.links.len(), 3);
+            let asm = match p.document(a).map(|d| &d.data) {
+                Some(DocumentData::Assembly(a)) => a.clone(),
+                _ => panic!("no assembly"),
+            };
+            let s = elements::solve(&p, &asm);
+            assert!(s.converged, "residual {}", s.residual);
+            check_turns(&p, a, &placed, &drive);
+            // A placed drive has not drifted.
+            assert!(drifts(&p, &asm).is_empty(), "flipped {flipped}");
+        }
+    }
+
+    /// Pulleys moved together take the belt with them; a pulley moved on
+    /// its own leaves the belt where it was and says how much longer it
+    /// would have to be.
+    #[test]
+    fn a_moved_shaft_is_followed_or_said() {
+        use crate::design::belt_layout as layout;
+        let rows = layout::default_rows(300.0);
+        let (drive, parts, belt) = laid_out(&rows);
+        let mut p = Project::new("Test");
+        let a = p.add_document("Drive", DocumentData::Assembly(AssemblyDocument::default()));
+        let placed = place(
+            &mut p,
+            a,
+            &Transform3::identity(),
+            &drive,
+            parts,
+            Some(belt),
+            ("V-Belt Pulley", "V-Belt"),
+        )
+        .unwrap();
+        let b = placed.belt.unwrap();
+        let asm = match p.document(a).map(|d| &d.data) {
+            Some(DocumentData::Assembly(a)) => a.clone(),
+            _ => panic!("no assembly"),
+        };
+        assert!(drifts(&p, &asm).is_empty());
+        // Both pulleys 25 mm along Y, turned 0.2 rad about pulley 1.
+        let mv = Transform3::new(Vector3::new(0.0, 25.0, 0.0), Vector3::z() * 0.2);
+        let mut together = asm.clone();
+        for o in &placed.pulleys {
+            let t = together.find(*o).unwrap().transform;
+            together.find_mut(*o).unwrap().transform = mv * t;
+        }
+        let d = drifts(&p, &together);
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[0].belt, b);
+        let place = d[0].place.unwrap();
+        assert!((place.translation.vector - Vector3::new(0.0, 25.0, 0.0)).norm() < 1e-6);
+        assert!((place.rotation.angle() - 0.2).abs() < 1e-9);
+        // Pulley 2 alone 40 mm further out: the belt stays.
+        let mut apart = asm.clone();
+        let o = placed.pulleys[1];
+        let t = apart.find(o).unwrap().transform;
+        apart.find_mut(o).unwrap().transform =
+            Transform3::new(Vector3::new(40.0, 0.0, 0.0), Vector3::zeros()) * t;
+        let d = drifts(&p, &apart);
+        assert_eq!(d.len(), 1);
+        assert!(d[0].place.is_none());
+        let change = d[0].change.clone().unwrap();
+        assert!((change - 80.0).abs() < 1.0, "{change}");
     }
 }

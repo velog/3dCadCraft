@@ -1132,6 +1132,7 @@ impl super::CadCraftApp {
         d.active = None;
         let occs: Vec<u32> = d.element_edit.iter().map(|e| e.0).collect();
         self.seat_picks(&mut d, &occs);
+        self.belt_edit_picks(&mut d);
         if kind == AsmPlanned::SpurGear {
             super::gear_window::picks_seen(&mut d);
         } else {
