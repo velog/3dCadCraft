@@ -323,11 +323,71 @@ pub fn centre_distance(big: f64, small: f64, l: f64) -> Result<f64, String> {
     Ok(c)
 }
 
-/// The length of the path when pulley `i` is moved by `s` along `dir`.
-fn length_moved(pulleys: &[Pulley], i: usize, dir: P2, s: f64) -> Result<f64, String> {
+/// The length of the path with pulley `i` at `at`.
+fn length_at(pulleys: &[Pulley], i: usize, at: P2) -> Result<f64, String> {
     let mut p = pulleys.to_vec();
-    p[i].center = add(p[i].center, mul(dir, s));
+    p[i].center = at;
     Ok(path(&p)?.length())
+}
+
+/// The parameter `t` for which pulley `i`, moved to `place(t)`, gives a
+/// belt `target` long: stepped outwards both ways from `t = 0` by `step`
+/// (growing) until the length passes the target, then bisected. Places the
+/// belt cannot run round are passed over as walls. `limit` bounds |t|.
+fn move_to_length(
+    pulleys: &[Pulley],
+    i: usize,
+    place: &dyn Fn(f64) -> P2,
+    target: f64,
+    step: f64,
+    limit: f64,
+) -> Result<f64, String> {
+    let f = |t: f64| length_at(pulleys, i, place(t)).map(|v| v - target);
+    let f0 = f(0.0)?;
+    if f0.abs() < 1e-9 {
+        return Ok(0.0);
+    }
+    let want = if f0 < 0.0 { 1.0 } else { -1.0 };
+    let mut best: Option<f64> = None;
+    for sign in [1.0, -1.0] {
+        let mut lo = 0.0;
+        let mut st = step;
+        for _ in 0..60 {
+            let hi = lo + sign * st;
+            if hi.abs() > limit + 1e-12 {
+                break;
+            }
+            match f(hi) {
+                Ok(v) if v * want >= 0.0 => {
+                    let (mut a, mut b) = (lo, hi);
+                    for _ in 0..80 {
+                        let m = 0.5 * (a + b);
+                        match f(m) {
+                            Ok(fm) if fm * want >= 0.0 => b = m,
+                            _ => a = m,
+                        }
+                    }
+                    let t = 0.5 * (a + b);
+                    // The smaller move of the two ways wins.
+                    if best.is_none_or(|x: f64| t.abs() < x.abs()) {
+                        best = Some(t);
+                    }
+                    break;
+                }
+                Ok(_) => {
+                    lo = hi;
+                    st *= 1.6;
+                }
+                Err(_) => break,
+            }
+        }
+    }
+    best.ok_or_else(|| {
+        format!(
+            "no place of pulley {} along its way gives a belt of {target:.1} mm",
+            i + 1
+        )
+    })
 }
 
 /// How far pulley `i` must slide along the unit vector `dir` (mm) for the
@@ -339,43 +399,43 @@ pub fn slide_to_length(pulleys: &[Pulley], i: usize, dir: P2, target: f64) -> Re
         return Err("the sliding direction is not set".into());
     }
     let dir = mul(dir, 1.0 / l);
-    let f = |s: f64| length_moved(pulleys, i, dir, s).map(|v| v - target);
-    let f0 = f(0.0)?;
-    if f0.abs() < 1e-9 {
-        return Ok(0.0);
-    }
-    // Step outwards both ways until the sign changes.
+    let c = pulleys[i].center;
     let scale = pulleys.iter().map(|p| p.radius).fold(1.0, f64::max);
-    for sign in [1.0, -1.0] {
-        let want = if f0 < 0.0 { 1.0 } else { -1.0 };
-        let mut lo = 0.0;
-        let mut step = scale * 0.25;
-        for _ in 0..60 {
-            let hi = lo + sign * step;
-            match f(hi) {
-                Ok(v) if v * want >= 0.0 => {
-                    let (mut a, mut b) = (lo, hi);
-                    for _ in 0..80 {
-                        let m = 0.5 * (a + b);
-                        match f(m) {
-                            Ok(fm) if fm * want >= 0.0 => b = m,
-                            _ => a = m,
-                        }
-                    }
-                    return Ok(0.5 * (a + b));
-                }
-                Ok(_) => {
-                    lo = hi;
-                    step *= 1.6;
-                }
-                Err(_) => break,
-            }
-        }
+    move_to_length(
+        pulleys,
+        i,
+        &|s| add(c, mul(dir, s)),
+        target,
+        scale * 0.25,
+        f64::INFINITY,
+    )
+}
+
+/// How far (radians, counter-clockwise) pulley `i` must turn about `pivot`
+/// on its arm (the distance from the pivot to its centre) for the belt to be
+/// `target` long: Inventor's rotation driven sliding, a tensioner arm. Turns
+/// of at most half a turn either way; the smaller one wins.
+pub fn turn_to_length(pulleys: &[Pulley], i: usize, pivot: P2, target: f64) -> Result<f64, String> {
+    if i >= pulleys.len() {
+        return Err("no such pulley".into());
     }
-    Err(format!(
-        "no place of pulley {} along its direction gives a belt of {target:.1} mm",
-        i + 1
-    ))
+    let r0 = sub(pulleys[i].center, pivot);
+    let arm = len(r0);
+    if arm < 1e-9 {
+        return Err(format!(
+            "pulley {} stands on its arm's centre: the arm has no length",
+            i + 1
+        ));
+    }
+    let a0 = r0[1].atan2(r0[0]);
+    move_to_length(
+        pulleys,
+        i,
+        &|t| add(pivot, [arm * (a0 + t).cos(), arm * (a0 + t).sin()]),
+        target,
+        0.02,
+        PI,
+    )
 }
 
 // ---------------------------------------------------------------- V-belts
@@ -621,15 +681,21 @@ pub fn v_belt(path: &Path, grooves: &[f64], load: &VBeltLoad) -> Result<VBeltRes
     let velocity = 2.0 * PI * r1 * 1e-3 * load.speed / 60.0;
     let pull = load.power * load.service.max(1.0) / velocity;
     let z = centrifugal_tension(load.mass, velocity);
-    // The weakest pulley: the smallest e^(μθ) among the pulleys.
+    // The weakest pulley: the smallest e^(μθ) among the pulleys that carry
+    // the load (an idler, flat, carries none: its wrap does not limit the
+    // drive).
     let mut wrap = f64::INFINITY;
     let mut friction = load.mu;
     let mut grip = f64::INFINITY;
+    let grooved = grooves.iter().any(|g| *g > 0.0);
     for (i, _) in path.pulleys.iter().enumerate() {
         if path.pulleys[i].back {
             continue;
         }
         let g = grooves.get(i).copied().unwrap_or(0.0);
+        if grooved && g <= 0.0 {
+            continue;
+        }
         let mu = if g > 0.0 {
             groove_friction(load.mu, g)
         } else {

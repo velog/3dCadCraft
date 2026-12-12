@@ -90,6 +90,13 @@ fn kind_of(d: &PartDialog) -> Option<&'static str> {
     }
 }
 
+/// The bolted connection owning record `rec` (`bolt:<id>`).
+fn bolt_of(rec: &CalcRecord) -> Option<u32> {
+    rec.owners
+        .iter()
+        .find_map(|o| o.item.as_deref()?.strip_prefix("bolt:")?.parse().ok())
+}
+
 pub(super) fn planned_of(command: &str) -> Option<AsmPlanned> {
     Some(match command {
         explain::GEARS => AsmPlanned::SpurGear,
@@ -110,6 +117,7 @@ pub(super) fn planned_of(command: &str) -> Option<AsmPlanned> {
         crate::design::explain_belts::V_BELTS => AsmPlanned::VBelts,
         crate::design::explain_belts::SYNC_BELTS => AsmPlanned::SyncBelts,
         crate::design::explain_belts::CHAINS => AsmPlanned::RollerChains,
+        crate::design::explain_beam::BEAM => AsmPlanned::BeamColumn,
         crate::design::explain_calcs::BUTT => AsmPlanned::ButtWeld,
         crate::design::explain_calcs::FILLET_PLANE => AsmPlanned::FilletWeldPlane,
         crate::design::explain_calcs::FILLET_SPATIAL => AsmPlanned::FilletWeldSpatial,
@@ -137,9 +145,25 @@ fn dialog_inputs(d: &PartDialog) -> serde_json::Value {
         command: kind_of(d).unwrap_or_default().to_owned(),
         index: 0,
         values: d.values(),
-        extra: Default::default(),
+        extra: if super::beam_window::is_beam(d) {
+            d.beam.to_extra()
+        } else {
+            Default::default()
+        },
     };
     serde_json::to_value(e).unwrap_or_default()
+}
+
+/// The panel of a stored generator input (the Beam and Column Calculator's
+/// supports and loads too).
+fn dialog_from(p: AsmPlanned, e: &crate::design::Element) -> PartDialog {
+    let mut d = PartDialog::from_values(p, &e.values);
+    if p == AsmPlanned::BeamColumn
+        && let Some(b) = super::beam_window::BeamList::from_extra(&e.extra)
+    {
+        d.beam = b;
+    }
+    d
 }
 
 /// The calculation of panel `d` as a revision with `inputs`.
@@ -154,7 +178,16 @@ pub(super) fn revision_from_dialog(d: &PartDialog, inputs: serde_json::Value) ->
     let g = super::explain::generator_of(d)?;
     let lines = super::gear_key::lines_of(d)?;
     let mut rev = Revision::new(d.kind.title(), inputs).explained_by(g);
+    let beam = super::beam_window::is_beam(d);
     for v in d.values() {
+        // Rows the chosen modes hide (a typed section's sizes under
+        // Library) were no input of this calculation.
+        if beam
+            && (super::beam_window::tab_hidden(d, v.tab)
+                || super::beam_window::row_hidden(d, v.tab, &v.label))
+        {
+            continue;
+        }
         let e = explain::input(g, &v.label);
         let label = v.label.split(" (").next().unwrap_or(&v.label);
         let unit = e.map_or("", |e| e.unit);
@@ -164,6 +197,14 @@ pub(super) fn revision_from_dialog(d: &PartDialog, inputs: serde_json::Value) ->
             &super::gear_key::value_text(d, &v),
             unit,
         );
+    }
+    if beam && !super::beam_window::tab_hidden(d, 1) {
+        for (label, text) in d.beam.input_lines() {
+            rev.input(&label, "", &text, "");
+        }
+    }
+    if beam && let Ok(c) = super::beam_window::calculate(d, &d.beam) {
+        rev.graphs = super::beam_window::graphs(&c);
     }
     rev.results = lines.rows;
     for w in lines.warnings {
@@ -197,6 +238,11 @@ pub(super) fn revision_from_inputs(
     if kind == record::FRAME_ANALYSIS {
         return Err("Simulate the simulation again, then Publish › Report adds a revision".into());
     }
+    if kind == record::BOLTED {
+        let c: crate::design::bolt::BoltCase = serde_json::from_value(inputs.clone())
+            .map_err(|e| format!("the stored connection: {e}"))?;
+        return Ok(super::bolted_calc::revision(&c));
+    }
     let Some(p) = planned_of(kind) else {
         return Err(format!(
             "this build cannot calculate a {} again",
@@ -205,7 +251,7 @@ pub(super) fn revision_from_inputs(
     };
     let e: crate::design::Element =
         serde_json::from_value(inputs.clone()).map_err(|e| format!("the stored input: {e}"))?;
-    let d = PartDialog::from_values(p, &e.values);
+    let d = dialog_from(p, &e);
     revision_from_dialog(&d, inputs.clone()).ok_or_else(|| "nothing to calculate".into())
 }
 
@@ -242,6 +288,7 @@ fn kind_icon(kind: &str) -> Icon {
         crate::design::explain_springs::BELLEVILLE => Icon::Belleville,
         record::BOLTED => Icon::Bolt,
         record::FRAME_ANALYSIS => Icon::BeamColumn,
+        crate::design::explain_beam::BEAM => Icon::BeamColumn,
         crate::design::explain_calcs::BUTT => Icon::ButtWeld,
         crate::design::explain_calcs::FILLET_PLANE => Icon::FilletWeld,
         crate::design::explain_calcs::FILLET_SPATIAL => Icon::FilletWeldSpatial,
@@ -343,6 +390,12 @@ impl CadCraftApp {
         if doc != self.part_id {
             return stored();
         }
+        // A bolted connection's calculation reads the connection's inputs.
+        if rec.kind == record::BOLTED {
+            let id = bolt_of(rec)?;
+            let b = self.assembly()?.bolts.iter().find(|b| b.id == id)?;
+            return serde_json::to_value(b.calc.as_ref()?).ok();
+        }
         for o in &rec.owners {
             if let Some(occ) = o.occurrence {
                 let a = self.assembly()?;
@@ -426,6 +479,52 @@ impl CadCraftApp {
         let mut rec = CalcRecord::new(kind, &name, rev);
         rec.owners = owners;
         self.calc_save(doc, rec);
+    }
+
+    /// OK of the Beam and Column Calculator: the panel's calculation as a
+    /// record owned by frame member `member` (an occurrence of the active
+    /// assembly; a member of a frame subassembly names the record only), a
+    /// new revision of the member's last one. One Undo step; the record's
+    /// name.
+    pub(super) fn beam_save(
+        &mut self,
+        d: &PartDialog,
+        member: Option<u32>,
+    ) -> Result<String, String> {
+        let kind = crate::design::explain_beam::BEAM;
+        let rev = revision_from_dialog(d, dialog_inputs(d)).ok_or("nothing to calculate")?;
+        let pick = d
+            .picks_of("member")
+            .first()
+            .map(|w| super::frame_select::pick_name(w).to_owned());
+        let owner = member.filter(|&o| {
+            self.assembly()
+                .and_then(|a| a.find(o))
+                .is_some_and(|x| Some(&x.name) == pick.as_ref())
+        });
+        let name = pick.unwrap_or_else(|| d.kind.title().to_owned());
+        let doc = self.part_id;
+        let title = d.kind.title();
+        self.calcs_edit(doc, title, |c| {
+            if let Some(o) = owner {
+                let who = Owner::occurrence(o);
+                if let Some(id) = c
+                    .records
+                    .iter()
+                    .rev()
+                    .find(|r| r.kind == kind && r.owners.contains(&who))
+                    .map(|r| r.id)
+                    && let Some(r) = c.get_mut(id)
+                {
+                    r.push_revision(rev);
+                    return Ok(r.name.clone());
+                }
+                let id = c.add(CalcRecord::new(kind, &name, rev).owned_by(who));
+                return Ok(c.get(id).map(|r| r.name.clone()).unwrap_or_default());
+            }
+            let id = c.add(CalcRecord::new(kind, &name, rev));
+            Ok(c.get(id).map(|r| r.name.clone()).unwrap_or_default())
+        })
     }
 
     /// Save Calculation of the open generator: a record without a component
@@ -673,6 +772,22 @@ impl CadCraftApp {
         let Some(rec) = self.calcs(doc).and_then(|c| c.get(id)).cloned() else {
             return;
         };
+        if rec.kind == record::BOLTED {
+            match bolt_of(&rec).filter(|b| {
+                doc == self.part_id
+                    && self
+                        .assembly()
+                        .is_some_and(|a| a.bolts.iter().any(|x| x.id == *b))
+            }) {
+                Some(b) => self.bolt_edit(b),
+                None => {
+                    self.file_status = Some(Err(
+                        "Edit in Generator: the bolted connection is gone".into()
+                    ))
+                }
+            }
+            return;
+        }
         if doc == self.part_id
             && let Some(occ) = rec.owners.iter().find_map(|o| o.occurrence)
             && self.assembly().and_then(|a| a.find(occ)).is_some()
@@ -713,7 +828,7 @@ impl CadCraftApp {
             )));
             return;
         };
-        let mut d = PartDialog::from_values(p, &e.values);
+        let mut d = dialog_from(p, &e);
         d.active = None;
         self.part_planned = Some(d);
     }

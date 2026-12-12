@@ -100,7 +100,8 @@ fn result_key<'a>(generator: &str, label: &'a str) -> &'a str {
 /// Whether panel `d` is drawn in the generator's own window (Spur Gears,
 /// Key, Bearing, Compression Spring; spec 6.2 §3.7).
 pub(super) fn in_window(d: &PartDialog) -> bool {
-    super::explain::generator_of(d).is_some()
+    // Bolted Connection's panel stays docked: its picks are in the view.
+    super::explain::generator_of(d).is_some() && !super::bolted::is_bolted(d)
 }
 
 /// The generator window's Results pane: the results of the panel's values
@@ -194,6 +195,7 @@ pub(super) fn row_later(d: &PartDialog, label: &str) -> Option<&'static str> {
         Planned::Asm(AsmPlanned::VBelts | AsmPlanned::SyncBelts | AsmPlanned::RollerChains) => {
             super::belt_window::ROWS_LATER
         }
+        Planned::Asm(AsmPlanned::BeamColumn) => super::beam_window::ROWS_LATER,
         _ => &[],
     };
     if let Some(why) = super::spring_window::row_off(d, label) {
@@ -315,13 +317,15 @@ pub(super) fn lines_of(d: &PartDialog) -> Option<Lines> {
             .map(|w| super::belt_window::lines(w, d))
             .or_else(|| super::cam_window::lines_of(d))
             .or_else(|| super::pin_window::lines_of(d))
+            .or_else(|| super::beam_window::lines_of(d))
+            .or_else(|| super::bolted_calc::lines_of(d))
             .or_else(|| super::calc_window::lines_of(d))
     }
 }
 
 /// Draws `l` as the Calculate row: `label: value` lines explained on hover,
 /// checks in their colours, the warnings, the error and the method's note.
-fn draw_lines(ui: &mut egui::Ui, generator: &str, l: &Lines) {
+pub(super) fn draw_lines(ui: &mut egui::Ui, generator: &str, l: &Lines) {
     plabel(ui, "Results");
     ui.vertical(|ui| {
         fit(ui);
@@ -1128,6 +1132,7 @@ impl super::CadCraftApp {
         d.active = None;
         let occs: Vec<u32> = d.element_edit.iter().map(|e| e.0).collect();
         self.seat_picks(&mut d, &occs);
+        self.belt_edit_picks(&mut d);
         if kind == AsmPlanned::SpurGear {
             super::gear_window::picks_seen(&mut d);
         } else {

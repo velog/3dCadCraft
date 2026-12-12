@@ -74,6 +74,7 @@ const MEMBER_COMMANDS: &[AsmPlanned] = &[
     AsmPlanned::LengthenShorten,
     AsmPlanned::RemoveEndTreatments,
     AsmPlanned::FrameMemberInfo,
+    AsmPlanned::BeamColumn,
 ];
 
 impl CadCraftApp {

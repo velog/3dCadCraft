@@ -48,7 +48,7 @@ pub(super) fn member_colour(d: &PartDialog, key: &str) -> Option<[f32; 3]> {
             | EditFrame | FrameRefresh,
             "members",
         )
-        | (FrameMemberInfo, "member")
+        | (FrameMemberInfo | BeamColumn, "member")
         | (Reuse, "source") => Some(BLUE),
         _ => None,
     }
@@ -69,7 +69,10 @@ fn single(d: &PartDialog, key: &str) -> bool {
     matches!(
         (d.kind, key),
         (Planned::Asm(AsmPlanned::CornerJoint), "first" | "second")
-            | (Planned::Asm(AsmPlanned::FrameMemberInfo), "member")
+            | (
+                Planned::Asm(AsmPlanned::FrameMemberInfo | AsmPlanned::BeamColumn),
+                "member"
+            )
             | (Planned::Asm(AsmPlanned::Reuse), "source")
     )
 }

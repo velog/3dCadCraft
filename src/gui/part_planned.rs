@@ -1850,6 +1850,7 @@ impl Planned {
                     | super::asm_planned::AsmPlanned::Notch
                     | super::asm_planned::AsmPlanned::EditFrame
                     | super::asm_planned::AsmPlanned::FrameMemberInfo
+                    | super::asm_planned::AsmPlanned::BeamColumn
                     | super::asm_planned::AsmPlanned::PlaceImported
                     | super::asm_planned::AsmPlanned::BoltedConnection
                     | super::asm_planned::AsmPlanned::Shaft
@@ -2190,10 +2191,15 @@ pub(super) struct PartDialog {
     pub skel: SkeletonList,
     /// Bolted Connection: the library and the fastener stack (`gui/bolted.rs`).
     pub bolt: super::bolted::BoltPanel,
+    /// V-Belts, Synchronous Belts, Roller Chains: the pulley list and the
+    /// library's choice (`gui/belt_window.rs`).
+    pub belt: super::belt_window::BeltPanel,
     /// Shaft: the sections, loads and results (`gui/shaft.rs`).
     pub shaft: super::shaft::ShaftPanel,
     /// Spur Gears: the preview and the proposal from picks (`gui/gear_window.rs`).
     pub gear: super::gear_window::GearPanel,
+    /// Beam and Column Calculator's supports and loads.
+    pub beam: super::beam_window::BeamList,
     /// Simplify: the preset the fields were last filled from (`gui/simplify.rs`).
     pub simplify_preset: Option<usize>,
     /// Edit of generated machine elements (gears, key, bearing, spring): the
@@ -2435,8 +2441,10 @@ impl PartDialog {
             members: MemberEditState::default(),
             skel: SkeletonList::default(),
             bolt: Default::default(),
+            belt: Default::default(),
             shaft: Default::default(),
             gear: Default::default(),
+            beam: Default::default(),
             simplify_preset: None,
             element_edit: Vec::new(),
             busy: false,
@@ -2484,11 +2492,22 @@ impl PartDialog {
                 out.push(v);
             }
         }
+        if super::belt_window::which_of(self).is_some() {
+            let mut b = self.belt.clone();
+            b.ensure();
+            out.extend(super::belt_window::encode(&b));
+        }
         out
     }
 
     /// The text of choice `i` of drop-down / radio row `label` of tab `ti`.
     pub(super) fn choice_text(&self, ti: usize, label: &str, i: usize) -> String {
+        // Lists read from a table (a section library's sizes, materials)
+        // name their choice there, not in the page's placeholder list.
+        if let Some(t) = super::frame::frame_combo(self, ti, label).and_then(|o| o.get(i).cloned())
+        {
+            return t;
+        }
         self.kind
             .pages()
             .get(ti)
@@ -2526,6 +2545,9 @@ impl PartDialog {
             if let Some(c) = v.check {
                 self.set_check(v.tab, &v.label, c);
             }
+        }
+        if let Some(which) = super::belt_window::which_of(self) {
+            self.belt = super::belt_window::decode(which, values, self);
         }
     }
 
@@ -2605,6 +2627,13 @@ impl PartDialog {
     /// The status-bar prompt: `<Command>: <prompt>`.
     pub(super) fn prompt(&self) -> String {
         let t = self.kind.title();
+        // The Bolted Connection's calculation tabs take no picks.
+        if self.tab > 0 && super::bolted::is_bolted(self) {
+            return format!(
+                "{t}: {}",
+                super::i18n::tr("set the loads and materials, the results below follow them")
+            );
+        }
         match self.flow().current() {
             Some(s) => format!("{t}: {}", super::i18n::tr(s.prompt)),
             None if self.kind.is_import() => {
@@ -2759,7 +2788,10 @@ impl PartDialog {
 
     /// A selector the options chosen have no use for: it is not shown and takes no pick.
     pub(super) fn sel_hidden(&self, key: &str) -> bool {
-        if super::bolted::sel_hidden(self, key) || super::gear_window::sel_hidden(self, key) {
+        if super::bolted::sel_hidden(self, key)
+            || super::gear_window::sel_hidden(self, key)
+            || super::belt_window::sel_hidden(self, key)
+        {
             return true;
         }
         let Planned::Part(k) = self.kind else {
@@ -3045,6 +3077,9 @@ impl PartDialog {
 
     /// Rule Fillet's rule tabs appear one by one: the next is there once the last has a source.
     fn tab_hidden(&self, ti: usize) -> bool {
+        if super::beam_window::tab_hidden(self, ti) {
+            return true;
+        }
         if self.kind != Planned::Part(PartPlanned::RuleFillet) || ti == 0 || ti >= RULE_TABS {
             return false;
         }
@@ -3325,6 +3360,8 @@ impl PartDialog {
         let mut ev = RowEvents::default();
         if super::gear_key::is_spur(self) && ti == 0 {
             self.spur_design_page(ui, ti, page.1, &flow, &mut ev);
+        } else if ti == 0 && super::belt_window::which_of(self).is_some() {
+            self.belt_design_page(ui, ti, page.1, &flow, &mut ev);
         } else {
             egui::Grid::new(("part_planned", self.kind.title(), ti))
                 .num_columns(2)
@@ -3479,6 +3516,9 @@ impl PartDialog {
                 ui.label(RichText::new(t).strong());
                 ui.end_row();
             }
+            Note(t) if t == super::beam_window::LIST && super::beam_window::is_beam(self) => {
+                super::beam_window::list_ui(self, ui);
+            }
             Note(t) if t == super::repair::RESULTS && super::repair::is_repair(self) => {
                 super::repair::results_ui(self, ui);
             }
@@ -3513,6 +3553,9 @@ impl PartDialog {
             }
             Button("Insert Cylinder") if super::shaft::is_shaft(self) => {
                 super::shaft::sections_ui(self, ui);
+            }
+            Button("Calculate") if super::bolted::is_bolted(self) => {
+                super::bolted_calc::calc_ui(self, ui);
             }
             // In the generator's window the results have their own pane.
             Button("Calculate") if super::gear_key::in_window(self) => {}
@@ -3616,6 +3659,7 @@ impl PartDialog {
                 if super::bolted::row_hidden(self, at.0, label)
                     || super::gear_window::row_hidden(self, at.0, label)
                     || super::cam_window::row_hidden(self, at.0, label)
+                    || super::beam_window::row_hidden(self, at.0, label)
                     || super::calc_window::row_hidden(self, at.0, label) => {}
             Check(label, on) => {
                 let off = self
@@ -3756,7 +3800,16 @@ impl PartDialog {
                 let on = !off && why.is_none();
                 let r = ui.add_enabled_ui(on, |ui| {
                     // A disabled field is no input of the value next to the cursor.
-                    let field = ExprValue::new(v).suffix(unit);
+                    // ` mm` and `°` are lengths and angles (` °C` is a temperature); any other
+                    // suffix (` N`, ` MPa`, ` %`) is a quantity shown with
+                    // its unit, where a typed `2 kN` converts.
+                    let label_unit = unit.trim();
+                    let field = if label_unit.is_empty() || label_unit == "mm" || label_unit == "°"
+                    {
+                        ExprValue::new(v).suffix(unit)
+                    } else {
+                        ExprValue::new(v).unit(label_unit)
+                    };
                     ui.add(if on { field.cursor(label) } else { field });
                 });
                 if let Some(t) = why {
@@ -4282,6 +4335,7 @@ impl CadCraftApp {
                                 }
                                 super::cam_picture::picture(&mut d, ui);
                                 super::pin_picture::picture(&mut d, ui);
+                                super::beam_picture::picture(&mut d, ui);
                                 super::belt_picture::picture(&mut d, ui);
                                 super::spring_picture::picture(&mut d, ui);
                                 super::calc_picture::picture(&mut d, ui);
@@ -4485,6 +4539,11 @@ impl CadCraftApp {
             }
             Planned::Asm(super::asm_planned::AsmPlanned::FrameChange) => {
                 if self.change_ok(&d) {
+                    self.part_planned = None;
+                }
+            }
+            Planned::Asm(super::asm_planned::AsmPlanned::BeamColumn) => {
+                if self.beam_ok(&d) {
                     self.part_planned = None;
                 }
             }

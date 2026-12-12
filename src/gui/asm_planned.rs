@@ -1130,12 +1130,15 @@ impl AsmPlanned {
                         Combo("Force Input Factor", &["0.3", "0.5", "0.7", "1"], 1),
                         Num("Joint Friction Factor", 0.15, ""),
                         Num("Required Safety Factor", 1.5, ""),
+                        Num("Preload Scatter", 25.0, " %"),
                         Head("Plates Material"),
-                        Text("Material", "Steel"),
-                        Num("Functional Width", 20.0, " mm"),
+                        Combo("Material", &["From the parts"], 0),
+                        Num("Functional Width", 0.0, " mm"),
                         Head("Bolt"),
                         Num("Number of Bolts", 1.0, ""),
+                        Combo("Bolt Material", super::bolted_calc::GRADE_NAMES, 5),
                         Num("Yield Strength", 640.0, " MPa"),
+                        Num("Tensile Strength", 800.0, " MPa"),
                         Num("Allowable Thread Pressure", 160.0, " MPa"),
                         Num("Thread Friction Factor", 0.15, ""),
                         Num("Head Friction Factor", 0.15, ""),
@@ -1146,7 +1149,15 @@ impl AsmPlanned {
                     "Fatigue Calculation",
                     &[
                         Check("Fatigue Calculation", false),
-                        Note("Fatigue check of the joint (comes after the strength check)"),
+                        Combo(
+                            "Load Type",
+                            &["Pulsating (0 to max)", "Alternating (± max)"],
+                            0,
+                        ),
+                        Num("Fatigue Limit", 400.0, " MPa"),
+                        Num("Fatigue Stress Concentration", 3.0, ""),
+                        Num("Required Fatigue Safety", 1.5, ""),
+                        Button("Calculate"),
                     ],
                 ),
             ],
@@ -1633,55 +1644,7 @@ impl AsmPlanned {
                     ),
                 ],
             )],
-            BeamColumn => &[
-                Page(
-                    "Model",
-                    &[
-                        Sel(
-                            "member",
-                            "Frame Member",
-                            "select the member to check",
-                            MEMBERS,
-                        ),
-                        Num("Beam Length", 1000.0, " mm"),
-                        Combo(
-                            "Material",
-                            &[
-                                "Steel S235",
-                                "Steel S355",
-                                "Stainless Steel 304",
-                                "Aluminium 6061-T6",
-                            ],
-                            0,
-                        ),
-                        Head("Supports"),
-                        Combo("Support A", &["Fixed", "Pinned", "Free"], 1),
-                        Combo("Support B", &["Fixed", "Pinned", "Free"], 1),
-                    ],
-                ),
-                Page(
-                    "Loads",
-                    &[
-                        Combo(
-                            "Load",
-                            &["Force", "Continuous Load", "Bending Moment", "Axial Force"],
-                            0,
-                        ),
-                        Num("Force", 1000.0, " N"),
-                        Num("Position", 500.0, " mm"),
-                        Num("Angle", 270.0, "°"),
-                    ],
-                ),
-                Page(
-                    "Calculation",
-                    &[
-                        Radio("Calculation", &["Beam", "Column", "Beam and Column"], 0),
-                        Num("Safety Factor", 1.5, ""),
-                        Check("Include Own Weight", true),
-                        Button("Calculate"),
-                    ],
-                ),
-            ],
+            BeamColumn => super::beam_window::PAGES,
             Shaft => &[Page(
                 "Design",
                 &[
@@ -2292,6 +2255,17 @@ impl CadCraftApp {
                 && let Some(g) = d.ref_of(key)
             {
                 self.draw_geom(painter, rect, g, col.gamma_multiply(0.6));
+            }
+        }
+        // Belts and chains: every other row's shaft too, a little fainter
+        // (the Shaft selector holds only the current row's).
+        let shaft = d.sel_color(super::belt_window::SHAFT);
+        for (i, s) in d.belt.shafts.iter().enumerate() {
+            if let Some((_, g)) = s
+                && i != d.belt.current
+                && d.belt.shaft_of(i).is_some()
+            {
+                self.draw_geom(painter, rect, g, shaft.gamma_multiply(0.6));
             }
         }
         if let (Some(p), Some(cur)) = (pointer, d.flow().current())

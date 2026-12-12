@@ -573,6 +573,68 @@ pub fn mesh_turn(t1: &Transform3, t2: &Transform3, teeth: [u32; 2]) -> Transform
     t2 * Transform3::new(Vector3::zeros(), Vector3::z() * (s * delta))
 }
 
+/// The UCS seats of the Assembly Features part that the axis Mates of the
+/// occurrences `occs` stand on ([`seat_ucs`]).
+pub fn seats_of(project: &Project, asm: &AssemblyDocument, occs: &[u32]) -> Vec<String> {
+    let tools = asm.features.as_ref().map(|f| f.occurrence);
+    let mut out = Vec::new();
+    for c in &asm.constraints {
+        if !occs.contains(&c.a.occurrence()) {
+            continue;
+        }
+        if let Some((o, ucs)) = seat_ucs(project, asm, c.id)
+            && Some(o) == tools
+            && !out.contains(&ucs)
+        {
+            out.push(ucs);
+        }
+    }
+    out
+}
+
+/// Deletes the UCS seats `ucs` of the Assembly Features part of `asm_id`
+/// that no relationship uses any more (a rebuilt element made new ones).
+pub fn drop_unused_seats(
+    project: &mut Project,
+    asm_id: DocumentId,
+    ucs: &[String],
+) -> Result<(), String> {
+    if ucs.is_empty() {
+        return Ok(());
+    }
+    let Some(DocumentData::Assembly(a)) = project.document(asm_id).map(|d| &d.data) else {
+        return Err("not an assembly".into());
+    };
+    let Some(tools) = a.features.as_ref().map(|f| f.occurrence) else {
+        return Ok(());
+    };
+    let used = |id: &str| {
+        a.constraints.iter().any(|c| {
+            [&c.a, &c.b].iter().any(|g| match g {
+                GeomRef::Work {
+                    occurrence, id: w, ..
+                } => *occurrence == tools && w.split(':').next() == Some(id),
+                _ => false,
+            })
+        })
+    };
+    let gone: Vec<String> = ucs.iter().filter(|u| !used(u)).cloned().collect();
+    if gone.is_empty() {
+        return Ok(());
+    }
+    let Some(doc) = a.find(tools).map(|o| o.component.document) else {
+        return Ok(());
+    };
+    let Some(DocumentData::Part(p)) = project.document_mut(doc).map(|d| &mut d.data) else {
+        return Ok(());
+    };
+    p.features.retain(|f| match f {
+        crate::part::Feature::Work(w) => !gone.contains(&w.id),
+        _ => true,
+    });
+    p.regenerate().map_err(|e| e.to_string())
+}
+
 /// Moves UCS `ucs` of the Assembly Features part of `asm_id` to `at`.
 pub fn move_ucs(
     project: &mut Project,

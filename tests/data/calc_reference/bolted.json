@@ -1,0 +1,37 @@
+{
+  "calculator": "design.bolted",
+  "cases": [
+    { "id": "rp1228-k-0.05", "source": "NASA RP-1228 (1990), Table VI, torque coefficient for μ = μc = 0.05, recomputed for a 1/2-20 UNF thread (the thread that reproduces the table) with a 1.5 d head over a d hole",
+      "calc": "nut_factor", "inputs": { "d": 12.7, "p": 1.27, "mu": 0.05, "mu_c": 0.05, "bearing": 19.05, "hole": 12.7 },
+      "expected": [ { "output": "k", "value": 0.074, "unit": "", "tolerance": 0.015, "why": "the table gives three decimals; its thread is not named" } ] },
+    { "id": "rp1228-k-0.10", "source": "NASA RP-1228 (1990), Table VI, μ = μc = 0.10, 1/2-20 UNF",
+      "calc": "nut_factor", "inputs": { "d": 12.7, "p": 1.27, "mu": 0.10, "mu_c": 0.10, "bearing": 19.05, "hole": 12.7 },
+      "expected": [ { "output": "k", "value": 0.133, "unit": "", "tolerance": 0.015, "why": "three decimals in the table" } ] },
+    { "id": "rp1228-k-0.15", "source": "NASA RP-1228 (1990), Table VI, μ = μc = 0.15, 1/2-20 UNF",
+      "calc": "nut_factor", "inputs": { "d": 12.7, "p": 1.27, "mu": 0.15, "mu_c": 0.15, "bearing": 19.05, "hole": 12.7 },
+      "expected": [ { "output": "k", "value": 0.189, "unit": "", "tolerance": 0.015, "why": "three decimals in the table" } ] },
+    { "id": "rp1228-k-0.20", "source": "NASA RP-1228 (1990), Table VI, μ = μc = 0.20, 1/2-20 UNF",
+      "calc": "nut_factor", "inputs": { "d": 12.7, "p": 1.27, "mu": 0.20, "mu_c": 0.20, "bearing": 19.05, "hole": 12.7 },
+      "expected": [ { "output": "k", "value": 0.250, "unit": "", "tolerance": 0.015, "why": "three decimals in the table" } ] },
+    { "id": "tm106943-1/4-28", "source": "NASA TM-106943 (1995), Table I, A-286 1/4-28 (Fty = 85 ksi, 65 % of yield, u = ±25 %, 5 % relaxation: eq. 3, 4, 14, 16)",
+      "calc": "preload", "inputs": { "d": 6.35, "p": 0.907142857, "unified": 1, "fty": 586.0543, "fraction": 0.65, "scatter": 0.25 },
+      "expected": [
+        { "output": "at", "value": 23.4838, "unit": "mm²", "tolerance": 0.003, "why": "0.0364 in² to three digits" },
+        { "output": "nominal", "value": 8945.37, "unit": "N", "tolerance": 0.003, "why": "2011 lb, the table's At rounded" },
+        { "output": "min", "value": 6387.65, "unit": "N", "tolerance": 0.003, "why": "1436 lb" },
+        { "output": "max", "value": 11182.83, "unit": "N", "tolerance": 0.003, "why": "2514 lb" } ] },
+    { "id": "tm106943-10-32", "source": "NASA TM-106943 (1995), Table I, A-286 #10-32 (eq. 3, 4, 14, 16)",
+      "calc": "preload", "inputs": { "d": 4.826, "p": 0.79375, "unified": 1, "fty": 586.0543, "fraction": 0.65, "scatter": 0.25 },
+      "expected": [
+        { "output": "at", "value": 12.9032, "unit": "mm²", "tolerance": 0.003, "why": "0.0200 in² to three digits" },
+        { "output": "nominal", "value": 4915.28, "unit": "N", "tolerance": 0.003, "why": "1105 lb" },
+        { "output": "min", "value": 3509.65, "unit": "N", "tolerance": 0.003, "why": "789 lb" },
+        { "output": "max", "value": 6142.99, "unit": "N", "tolerance": 0.003, "why": "1381 lb" } ] },
+    { "id": "tm106943-eq38-hand", "source": "NASA TM-106943 (1995), eq. 33 / 38 worked by hand: two steel plates, d = 10, L = 20, dw = 15 mm, E = 210 GPa",
+      "calc": "joint_stiffness", "inputs": { "d": 10.0, "e": 210000.0, "grip": 20.0, "bearing": 15.0, "hole": 11.0 },
+      "expected": [ { "output": "kj", "value": 3228765.5, "unit": "N/mm", "tolerance": 1e-6, "why": "π E d / (2 ln(5 (L + 0.5 d)/(L + 2.5 d))) to eight digits" } ] },
+    { "id": "rp1228-pullout-hand", "source": "NASA RP-1228 (1990), p. 21, pull-out load of a tapped hole P = π dm Fs L / 3, worked by hand: M10 into 6061-T6 (Fty 276 MPa, Fs = 0.577 Fty from TM-106943), 15 mm engaged",
+      "calc": "pullout", "inputs": { "d": 10.0, "p": 1.5, "fty": 276.0, "engagement": 15.0 },
+      "expected": [ { "output": "load", "value": 22578.06, "unit": "N", "tolerance": 1e-5, "why": "π · 9.02572 · 159.252 · 15 / 3" } ] }
+  ]
+}

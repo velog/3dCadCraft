@@ -6901,6 +6901,7 @@ fn bolted_connection_within_budget() {
             holes: Vec::new(),
             drilled: Vec::new(),
             free_turn: false,
+            calc: None,
         },
     };
     let t = std::time::Instant::now();

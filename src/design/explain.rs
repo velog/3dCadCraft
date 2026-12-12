@@ -32,7 +32,9 @@ fn shared(generator: &str) -> Option<&'static str> {
     matches!(generator, BEVEL | WORM).then_some(GEARS)
 }
 
+use super::explain_beam as beam;
 use super::explain_belts as belts;
+use super::explain_bolts as bolts;
 use super::explain_calcs as calcs;
 use super::explain_springs as springs;
 
@@ -86,6 +88,8 @@ pub fn input(generator: &str, id: &str) -> Option<&'static Entry> {
             INPUTS.iter().find(|e| e.generator == g && e.id == id)
         })
         .or_else(|| springs::find(springs::INPUTS, generator, id))
+        .or_else(|| beam::find(beam::INPUTS, generator, id))
+        .or_else(|| bolts::find(bolts::INPUTS, generator, id))
         .or_else(|| calcs::find(calcs::INPUTS, generator, id))
 }
 
@@ -97,6 +101,8 @@ pub fn result(generator: &str, id: &str) -> Option<&'static Entry> {
         .or_else(|| cams::find(cams::RESULTS, generator, id))
         .or_else(|| belts::find(belts::RESULTS, generator, id))
         .or_else(|| springs::find(springs::RESULTS, generator, id))
+        .or_else(|| beam::find(beam::RESULTS, generator, id))
+        .or_else(|| bolts::find(bolts::RESULTS, generator, id))
         .or_else(|| calcs::find(calcs::RESULTS, generator, id))
 }
 
@@ -118,6 +124,12 @@ pub fn formula(generator: &str, id: &str) -> Option<&'static Formula> {
                 .iter()
                 .find(|f| f.id == id && springs::formula_of(f, generator))
         })
+        .or_else(|| beam::formula(generator, id))
+        .or_else(|| {
+            bolts::FORMULAS
+                .iter()
+                .find(|f| f.id == id && f.generator == generator)
+        })
         .or_else(|| calcs::formula(generator, id))
 }
 
@@ -134,6 +146,12 @@ pub fn formulas(generator: &str) -> impl Iterator<Item = &'static Formula> + '_ 
             springs::FORMULAS
                 .iter()
                 .filter(move |f| springs::formula_of(f, generator)),
+        )
+        .chain(beam::formulas_of(generator))
+        .chain(
+            bolts::FORMULAS
+                .iter()
+                .filter(move |f| f.generator == generator),
         )
         .chain(calcs::formulas_of(generator))
 }
@@ -181,6 +199,8 @@ pub fn method(generator: &str) -> &'static str {
         g if cams::is_cam(g) => cams::method(g),
         g if belts::is_drive(g) => belts::method(g),
         g if springs::is_spring(g) => springs::method(g),
+        beam::BEAM => beam::METHOD,
+        super::record::BOLTED => bolts::METHOD,
         g if calcs::is_calc(g) => calcs::method(g),
         _ => "",
     }

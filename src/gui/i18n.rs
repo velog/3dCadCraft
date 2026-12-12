@@ -588,6 +588,53 @@ const TABLE: &[(&str, &str)] = &[
         "Drawn to scale; click a dimension to change it",
         "В мащаб; щракнете размер, за да го промените",
     ),
+    ("Supports", "Опори"),
+    ("Torque", "Усукващ момент"),
+    ("Delete", "Изтрий"),
+    ("Fixed Support", "Неподвижна опора"),
+    ("Free Support", "Подвижна опора"),
+    ("Restraint", "Запъване"),
+    ("Axial Force", "Осова сила"),
+    ("Continuous Load", "Разпределено натоварване"),
+    ("Bending Moment", "Огъващ момент"),
+    (
+        "Adds it at the beam's middle",
+        "Добавя го в средата на гредата",
+    ),
+    ("Graph", "Графика"),
+    (
+        "Shear Force, vertical plane",
+        "Срязваща сила, вертикална равнина",
+    ),
+    (
+        "Bending Moment, vertical plane",
+        "Огъващ момент, вертикална равнина",
+    ),
+    (
+        "Deflection Angle, vertical plane",
+        "Ъгъл на провисване, вертикална равнина",
+    ),
+    (
+        "Deflection, vertical plane",
+        "Провисване, вертикална равнина",
+    ),
+    (
+        "Shear Force, horizontal plane",
+        "Срязваща сила, хоризонтална равнина",
+    ),
+    (
+        "Bending Moment, horizontal plane",
+        "Огъващ момент, хоризонтална равнина",
+    ),
+    (
+        "Deflection Angle, horizontal plane",
+        "Ъгъл на провисване, хоризонтална равнина",
+    ),
+    (
+        "Deflection, horizontal plane",
+        "Провисване, хоризонтална равнина",
+    ),
+    ("Beams and Columns", "Греди и колони"),
     (
         "Click to type the value",
         "Щракнете, за да въведете стойността",
@@ -1710,7 +1757,163 @@ const TABLE: &[(&str, &str)] = &[
         "Geometry only; the disc or set, its stacking, heights and travel. No free source gives the load–deflection relation of a coned disc, so forces and stresses are not calculated.",
         "Само геометрия; дискът или пакетът, подреждането, височините и ходът. Никой свободен източник не дава зависимостта сила–провисване на коничен диск, затова сили и напрежения не се изчисляват.",
     ),
+    // ---- belt and chain generators: the Design page (gui/belt_grid.rs)
+    (
+        "Choose the belt from the library (every standard with its section, filtered by category)",
+        "Изберете ремъка от библиотеката (всеки стандарт със сечението си, филтриран по категория)",
+    ),
+    (
+        "in travel order; the first drives, the last sliding one meets the length",
+        "по посоката на движение; първата задвижва, последната подвижна спазва дължината",
+    ),
+    (
+        "Flips the wrap side; the belt runs round this pulley from the other side (inside the loop or on its back)",
+        "Обръща страната на обхвата; ремъкът минава около тази шайба от другата страна (вътре в контура или по гърба си)",
+    ),
+    (
+        "Adds a pulley below the drive, in the list where the belt runs round it (move it after)",
+        "Добавя шайба под предавката, в списъка там, където ремъкът минава около нея (преместете я после)",
+    ),
+    (
+        "Adds a flat idler on the back of the longest span (a tensioner when it slides or turns)",
+        "Добавя гладка ролка на гърба на най-дългия клон (обтегач, когато се плъзга или върти)",
+    ),
+    (
+        "On the belt's back (outside the loop)",
+        "По гърба на ремъка (извън контура)",
+    ),
+    ("Inside the loop", "Вътре в контура"),
+    (
+        "Back to the automatic size (the smallest good one, twice it for a driven pulley)",
+        "Обратно към автоматичния размер (най-малкият подходящ, двойно повече за задвижвана шайба)",
+    ),
+    ("automatic", "автоматично"),
+    (
+        "Until a shaft is picked the pulley stands at X / Y",
+        "Докато не е избран вал, шайбата стои в X / Y",
+    ),
+    ("Arm length", "Дължина на рамото"),
+    (
+        "A drive needs at least two pulleys",
+        "Предавката изисква поне две шайби",
+    ),
+    (
+        "a sold standard: its numbers come from no free source yet, so the size cannot be used (spec 6.2 §0: the owner decides)",
+        "платен стандарт: числата му още не идват от свободен източник, затова размерът не може да се използва (spec 6.2 §0: решава собственикът)",
+    ),
     // ---- belt and chain generators (design::explain_belts inputs)
+    (
+        "Grooved (V-belt), toothed (synchronous belt) or a sprocket (chain) carries the belt and turns at the ratio; Flat (idler) only guides it.",
+        "Шайба с канали (клиновиден ремък), зъбна шайба (зъбен ремък) или верижно колело (верига) носи ремъка и се върти с предавателното число; Flat (ролка) само го води.",
+    ),
+    (
+        "Grooved or toothed on every driving and driven shaft; flat idlers to tension the belt or to lead it round an obstacle.",
+        "С канали или зъби на всеки задвижващ и задвижван вал; гладки ролки за опъване на ремъка или за заобикаляне на препятствие.",
+    ),
+    (
+        "Which side of the belt runs on the pulley; inside the loop, or on the belt's back (the pulley outside the loop, turning the other way). Flip moves the pulley across its span to the other side.",
+        "Коя страна на ремъка лежи на шайбата; вътре в контура или по гърба на ремъка (шайбата е извън контура и се върти обратно). Flip премества шайбата през клона на другата страна.",
+    ),
+    (
+        "Driving and driven pulleys inside; tensioning idlers often on the back of the slack span.",
+        "Задвижващата и задвижваните шайби вътре; обтегачните ролки често по гърба на хлабавия клон.",
+    ),
+    (
+        "A V-belt's back on a grooved pulley or a single-sided synchronous belt's back on a toothed one does not work (warned).",
+        "Гърбът на клиновиден ремък върху шайба с канали или на едностранен зъбен ремък върху зъбна шайба не работи (предупреждение).",
+    ),
+    (
+        "The pulley's datum (pitch) diameter; Auto takes the smallest the section allows, twice it for a driven pulley.",
+        "Изчислителният (делителен) диаметър на шайбата; Auto взема най-малкия, който сечението допуска, двойно повече за задвижвана шайба.",
+    ),
+    (
+        "At least the section's smallest pulley; larger pulleys bend the belt less and last longer.",
+        "Поне най-малката шайба за сечението; по-големите шайби огъват ремъка по-малко и той трае по-дълго.",
+    ),
+    (
+        "Below the section's smallest pulley; the belt bends too hard (warned).",
+        "Под най-малката шайба за сечението; ремъкът се огъва твърде силно (предупреждение).",
+    ),
+    (
+        "Teeth of this pulley or sprocket; Auto takes the profile's minimum (chains: 17), twice it for a driven one. The ratio to the driver is the teeth's ratio.",
+        "Зъбите на тази шайба или верижно колело; Auto взема минимума на профила (вериги: 17), двойно повече за задвижвано. Предавателното число спрямо задвижващото е отношението на зъбите.",
+    ),
+    (
+        "Synchronous, at least the profile's minimum; chains, 17–25 for smooth running.",
+        "Зъбни ремъци, поне минимума на профила; вериги, 17–25 за плавен ход.",
+    ),
+    (
+        "Few teeth; rough running and wear (warned).",
+        "Малко зъби; неравен ход и износване (предупреждение).",
+    ),
+    (
+        "A flat idler's outside diameter; Auto takes the first pulley's size.",
+        "Външният диаметър на гладка ролка; Auto взема размера на първата шайба.",
+    ),
+    (
+        "The pulley's bore (0: none). A picked shaft proposes its diameter.",
+        "Отворът на шайбата (0: без). Избран вал предлага диаметъра си.",
+    ),
+    (
+        "How the pulley is held; Fixed by Coordinates (X and Y typed), Fixed by Geometry (on a picked shaft), Free Sliding (along the line from the pulley before it), Controlled Sliding (along a typed direction) or Rotation Driven (on an arm turning about a centre: a tensioner). The last moving pulley meets the belt's length.",
+        "Как е закрепена шайбата; Fixed by Coordinates (въведени X и Y), Fixed by Geometry (на избран вал), Free Sliding (по линията от предишната шайба), Controlled Sliding (по въведена посока) или Rotation Driven (на рамо, въртящо се около център: обтегач). Последната подвижна шайба спазва дължината на ремъка.",
+    ),
+    (
+        "Driving and driven pulleys fixed; one pulley or idler sliding or on an arm, so the belt can take a standard length.",
+        "Задвижващата и задвижваните шайби неподвижни; една шайба или ролка плъзгаща се или на рамо, за да може ремъкът да има стандартна дължина.",
+    ),
+    (
+        "Nothing moves; the belt takes the length the pulleys give, a length no belt has (warned).",
+        "Нищо не се движи; ремъкът взема дължината, която шайбите дават, дължина, каквато ремък няма (предупреждение).",
+    ),
+    (
+        "More than one moving pulley; only the last one moves (warned).",
+        "Повече от една подвижна шайба; движи се само последната (предупреждение).",
+    ),
+    (
+        "The pulley centre's X in the drive's plane (pulley 1 at the origin when it stands on no shaft).",
+        "X на центъра на шайбата в равнината на предавката (шайба 1 в началото, когато не стои на вал).",
+    ),
+    (
+        "The pulley centre's Y in the drive's plane.",
+        "Y на центъра на шайбата в равнината на предавката.",
+    ),
+    (
+        "Where the moving pulley starts (X); it then moves until the belt has its length.",
+        "Откъде тръгва подвижната шайба (X); после тя се движи, докато ремъкът получи дължината си.",
+    ),
+    (
+        "Near where it should end; the nearest place that gives the length is taken.",
+        "Близо до мястото, където трябва да спре; взема се най-близкото място, което дава дължината.",
+    ),
+    (
+        "Where the moving pulley starts (Y).",
+        "Откъде тръгва подвижната шайба (Y).",
+    ),
+    (
+        "The direction a Controlled Sliding pulley moves in, as an angle from the drive's X axis.",
+        "Посоката, в която се движи шайба с Controlled Sliding, като ъгъл от оста X на предавката.",
+    ),
+    (
+        "Square to the span it presses; the shortest travel for a change of length.",
+        "Перпендикулярно на клона, който натиска; най-краткият ход за промяна на дължината.",
+    ),
+    (
+        "Along the span; the length hardly changes and no place may give it.",
+        "По клона; дължината почти не се променя и може да няма място, което да я дава.",
+    ),
+    (
+        "The centre a tensioner's arm turns about (X); the arm's length is the distance to the pulley.",
+        "Центърът, около който се върти рамото на обтегача (X); дължината на рамото е разстоянието до шайбата.",
+    ),
+    (
+        "Close to the pulley, away from the span it presses.",
+        "Близо до шайбата, далеч от клона, който натиска.",
+    ),
+    (
+        "The centre a tensioner's arm turns about (Y).",
+        "Центърът, около който се върти рамото на обтегача (Y).",
+    ),
     (
         "Moves the belt's plane off the picked plane, along its normal.",
         "Отмества равнината на ремъка от избраната равнина по нейната нормала.",
@@ -2139,6 +2342,123 @@ const TABLE: &[(&str, &str)] = &[
         "not calculated (no free source)",
         "не се изчислява (няма свободен източник)",
     ),
+    (
+        "Type of Strength Calculation",
+        "Вид на якостното изчисление",
+    ),
+    ("Bolt Diameter Design", "Проектиране на диаметъра на болта"),
+    ("Bolt Number Design", "Проектиране на броя болтове"),
+    ("Bolt Material Design", "Проектиране на материала на болта"),
+    ("Check Calculation", "Проверочно изчисление"),
+    ("Loads", "Натоварвания"),
+    ("Max. Axial Force", "Макс. осова сила"),
+    ("Max. Tangent Force", "Макс. тангенциална сила"),
+    ("Tightness Factor", "Коефициент на плътност"),
+    ("Force Input Factor", "Коефициент на въвеждане на силата"),
+    (
+        "Joint Friction Factor",
+        "Коефициент на триене в съединението",
+    ),
+    ("Required Safety Factor", "Изискван коефициент на сигурност"),
+    ("Preload Scatter", "Разсейване на предварителното натягане"),
+    ("Plates Material", "Материал на плочите"),
+    ("From the parts", "От детайлите"),
+    ("Functional Width", "Функционална ширина"),
+    ("Number of Bolts", "Брой болтове"),
+    ("Bolt Material", "Материал на болта"),
+    ("Yield Strength", "Граница на провлачане"),
+    ("Tensile Strength", "Якост на опън"),
+    ("Allowable Thread Pressure", "Допустимо налягане в резбата"),
+    ("Thread Friction Factor", "Коефициент на триене в резбата"),
+    ("Head Friction Factor", "Коефициент на триене под главата"),
+    ("Fatigue Calculation", "Изчисление на умора"),
+    ("Load Type", "Вид на натоварването"),
+    ("Pulsating (0 to max)", "Пулсиращо (0 до макс.)"),
+    ("Alternating (± max)", "Знакопроменливо (± макс.)"),
+    ("Fatigue Limit", "Граница на умора"),
+    (
+        "Fatigue Stress Concentration",
+        "Концентрация на напрежения при умора",
+    ),
+    ("Required Fatigue Safety", "Изисквана сигурност при умора"),
+    ("Tensile Stress Area", "Площ на напречното сечение при опън"),
+    ("Nut Factor", "Коефициент на въртящия момент"),
+    ("Bolt Stiffness", "Коравина на болта"),
+    ("Joint Stiffness", "Коравина на съединението"),
+    ("Load Factor", "Коефициент на натоварване"),
+    ("Required Clamping Force", "Необходима сила на притягане"),
+    ("Prestress Force", "Сила на предварително натягане"),
+    (
+        "Maximum Prestress Force",
+        "Максимална сила на предварително натягане",
+    ),
+    ("Working Force", "Работна сила"),
+    ("Tightening Moment", "Момент на затягане"),
+    ("Tensile Stress", "Напрежение на опън"),
+    ("Torsion Stress", "Напрежение на усукване"),
+    (
+        "Stress from Maximum Force",
+        "Напрежение от максималната сила",
+    ),
+    ("Safety in Tightening", "Сигурност при затягане"),
+    ("Safety in Operation", "Сигурност при работа"),
+    (
+        "Bolt Thread Stripping Safety",
+        "Сигурност срещу срязване на резбата на болта",
+    ),
+    (
+        "Nut Thread Stripping Safety",
+        "Сигурност срещу срязване на резбата на гайката",
+    ),
+    (
+        "Tapped Thread Stripping Safety",
+        "Сигурност срещу срязване на нарязаната резба",
+    ),
+    ("Pressure under the Head", "Налягане под главата"),
+    ("Separation Safety", "Сигурност срещу разтваряне"),
+    ("Fatigue Safety", "Сигурност при умора"),
+    ("Stress Amplitude", "Амплитуда на напрежението"),
+    ("Mean Stress", "Средно напрежение"),
+    ("Allowed Amplitude", "Допустима амплитуда"),
+    ("Proposed Diameter", "Предложен диаметър"),
+    ("Proposed Number of Bolts", "Предложен брой болтове"),
+    ("Proposed Bolt Material", "Предложен материал на болта"),
+    (
+        "NASA RP-1228 nut factor, NASA TM-106943 preloaded joint (45° cones, loading plane n), Goodman line for fatigue",
+        "Коефициент на момента по NASA RP-1228, предварително натегнато съединение по NASA TM-106943 (конуси 45°, равнина на натоварване n), линия на Goodman за умора",
+    ),
+    (
+        "no load: enter the forces the connection carries",
+        "няма натоварване: въведете силите, които съединението поема",
+    ),
+    (
+        "set the loads and materials, the results below follow them",
+        "задайте натоварванията и материалите, резултатите отдолу ги следват",
+    ),
+    (
+        "pick the placement: the plates along the bolt give the joint",
+        "изберете разположението: плочите по болта определят съединението",
+    ),
+    (
+        "choose a thread and a diameter",
+        "изберете резба и диаметър",
+    ),
+    (
+        "no diameter of the thread type passes every check",
+        "нито един диаметър от този вид резба не издържа всички проверки",
+    ),
+    (
+        "no number of bolts up to 100 passes every check",
+        "никой брой болтове до 100 не издържа всички проверки",
+    ),
+    (
+        "no property class up to 12.9 passes every check",
+        "нито един клас на якост до 12.9 не издържа всички проверки",
+    ),
+    (
+        "Sets the panel to the proposal of the design mode",
+        "Задава в панела предложението на режима на проектиране",
+    ),
 ];
 
 /// Results' values with words in them (`{}` = any text, kept).
@@ -2189,6 +2509,36 @@ const VALUE_PATTERNS: &[(&str, &str)] = &[
         "Навивките се затварят върху пръта Ø{} при работния момент",
     ),
     ("{} at {}", "{} при {}"),
+    (
+        "the bolt yields while tightening: safety {} below {}",
+        "болтът провлачва при затягане: сигурност {} под {}",
+    ),
+    (
+        "the bolt is overloaded in service: safety {} below {}",
+        "болтът е претоварен при работа: сигурност {} под {}",
+    ),
+    (
+        "the thread pressure {} MPa exceeds {} MPa: a longer nut or engagement",
+        "налягането в резбата {} MPa надхвърля {} MPa: по-дълга гайка или по-дълго завиване",
+    ),
+    (
+        "the head presses {} MPa into the plate, which bears {} MPa: add a washer",
+        "главата натиска плочата с {} MPa, а тя поема {} MPa: добавете шайба",
+    ),
+    (
+        "the plates come close to separating: safety {} below {}",
+        "плочите са близо до разтваряне: сигурност {} под {}",
+    ),
+    (
+        "the bolt's thread may fail in fatigue: safety {} below {}",
+        "резбата на болта може да се разруши от умора: сигурност {} под {}",
+    ),
+    (
+        "the preload needs {} % of the bolt's yield load: a larger bolt or more bolts",
+        "предварителното натягане изисква {} % от товара на провлачане на болта: по-голям болт или повече болтове",
+    ),
+    ("Use {} bolts", "Използвай {} болта"),
+    ("Use {}", "Използвай {}"),
 ];
 
 /// A result's value, warning or note in the hint language: an entry of the
