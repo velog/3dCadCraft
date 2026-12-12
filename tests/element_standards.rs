@@ -486,3 +486,73 @@ fn keys_are_b_by_h() {
         assert!((got - want).abs() / want < 1e-3, "Ø{d}: {got} vs {want}");
     }
 }
+
+/// ISO 286 limits of the pin holes' fits, typed from the published tables
+/// (the fundamental deviations and IT grades): (fit, size, upper, lower).
+const PIN_FITS: &[(&str, Real, Real, Real)] = &[
+    ("H7", 8.0, 0.015, 0.0),
+    ("H7", 20.0, 0.021, 0.0),
+    ("H8", 10.0, 0.022, 0.0),
+    ("H11", 12.0, 0.110, 0.0),
+    ("H11", 16.0, 0.110, 0.0),
+    ("D9", 10.0, 0.076, 0.040),
+    ("D11", 12.0, 0.160, 0.050),
+    ("H12", 6.0, 0.120, 0.0),
+];
+
+/// The holes a pin cuts (`pin_holes::drill`, spec 6.2-design-calculators
+/// §3.10): through a plate at the pin's nominal diameter, square to the
+/// face; on a hidden work plane when the pin enters off the face's normal;
+/// the fit's note carries the ISO 286 limits.
+#[test]
+fn pin_holes_as_cut() {
+    use cadcraft3d::assembly::pin_holes::{Cut, Depth, drill};
+    use cadcraft3d::kernel::Vector3;
+    for &(code, d, up, lo) in PIN_FITS {
+        let note = cadcraft3d::design::fit_note::note(d, code).expect("a note");
+        let dev = |v: Real| {
+            if v == 0.0 {
+                "0".to_owned()
+            } else {
+                format!("{v:+.3}")
+            }
+        };
+        let want = format!("Ø{} {code} ({} / {})", d, dev(up), dev(lo));
+        assert_eq!(note, want);
+    }
+    for d in [6.0, 8.0, 12.0] {
+        let mut p = plate();
+        let v0 = volume(&p);
+        let cut = Cut {
+            component: DocRef::local(DocumentId::new_random()),
+            path: vec![1],
+            origin: Point3::new(30.0, 20.0, 20.0),
+            dir: -Vector3::z(),
+            depth: Depth::ThroughAll,
+            entry: None,
+        };
+        let h = drill(&mut p, &cut, d, Some("Box1:Top")).expect("drill");
+        assert!(h.plane.is_none(), "on the face");
+        assert!(p.feature_health.is_empty(), "{:?}", p.feature_health);
+        let (radii, _) = faces(&p);
+        assert!(has(&radii, d / 2.0), "Ø{d}: {radii:?}");
+        let want = std::f64::consts::PI * d * d / 4.0 * 20.0;
+        assert!(((v0 - volume(&p)) - want).abs() < 2e-3 * want);
+        // Blind with a drilled point, from a work plane (the pin leans).
+        let mut q = plate();
+        let lean = Vector3::new(0.3, 0.0, -1.0).normalize();
+        let cut = Cut {
+            dir: lean,
+            depth: Depth::Blind {
+                depth: 12.0,
+                point: true,
+            },
+            ..cut
+        };
+        let h = drill(&mut q, &cut, d, Some("Box1:Top")).expect("drill");
+        assert!(h.plane.is_some(), "a leaning pin goes on a work plane");
+        assert!(q.feature_health.is_empty(), "{:?}", q.feature_health);
+        let (radii, _) = faces(&q);
+        assert!(has(&radii, d / 2.0), "Ø{d} leaning: {radii:?}");
+    }
+}

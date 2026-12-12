@@ -1909,6 +1909,12 @@ impl AsmPlanned {
                             CYLINDER,
                         ),
                         Sel("start", "Start Plane", "select the start plane", PLANE),
+                        Sel(
+                            "housing",
+                            "Housing Bore",
+                            "select the housing's bore (optional: the outside diameter and the seat's check)",
+                            CYLINDER,
+                        ),
                         Num("Diameter", 20.0, " mm"),
                         Num("Outside Diameter", 47.0, " mm"),
                         Num("Width", 14.0, " mm"),

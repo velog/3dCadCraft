@@ -915,19 +915,33 @@ fn pin(t: &mut Target, kind: PinKind) -> Result<(), String> {
         axial: 0.0,
     };
     let part = built(cadcraft3d::design::pin::pin_part(&j)?);
-    let (f, _) = frame(t)?;
-    let linked = t.linked.clone();
-    let occ = elements::with_linked(linked, || {
-        cam_drive::place_seated(
-            &mut t.project,
-            t.asm,
-            part,
-            "Pin",
-            f,
-            Some(t.axis.clone()),
-            Some(t.start.clone()),
-        )
-    })?;
+    // As the panel's By Hole: from the start plane into the material, the
+    // holes asked for (the bore is there: nothing to cut).
+    let ((p, d), (q, n)) = axis_and_plane(t)?;
+    let at = p + d * (n.dot(&(q - p)) / n.dot(&d));
+    let m = cadcraft3d::assembly::pin_holes::Making {
+        pin: 0,
+        at,
+        dir: -n,
+        length: j.length,
+        d: j.d,
+        fit: "H7".into(),
+        skip: Vec::new(),
+    };
+    let (occ, _) = cadcraft3d::assembly::pin_holes::place(
+        &mut t.project,
+        &t.linked,
+        t.asm,
+        part,
+        "Pin",
+        &m,
+        true,
+        Some(t.axis.clone()),
+        Some(t.start.clone()),
+    )?;
+    if cadcraft3d::assembly::pin_holes::of(asm_of(&t.project, t.asm), occ).is_some() {
+        return Err("a pin in its bore cut a hole".into());
+    }
     seated_checks(t, occ)
 }
 
@@ -994,5 +1008,343 @@ fn targets_are_what_they_say() {
         let (_, r) = frame(&t).unwrap();
         assert!((r.unwrap() * 2.0 - t.d).abs() < 1e-6, "{}: {r:?}", t.name);
         assert_ne!(t.axis.occurrence(), ASSEMBLY);
+    }
+}
+
+// ---- pins that cut their holes (spec 6.2-design-calculators §3.10) ---------
+
+/// A plain plate (no holes) `t` thick.
+fn blank_plate(t: Real) -> PartDocument {
+    built(PartDocument::with_box("Box1", [60.0, 40.0, t]).expect("box"))
+}
+
+fn volume(p: &PartDocument) -> Real {
+    p.exact_bodies
+        .0
+        .iter()
+        .filter_map(|b| b.volume_at(1e-3))
+        .sum()
+}
+
+/// The part `r` in the target's project or its linked files.
+fn part_in(p: &Project, linked: &Linked, r: DocRef) -> PartDocument {
+    cadcraft3d::assembly::tree::part_of(p, linked, r)
+        .cloned()
+        .expect("the part")
+}
+
+/// A pin case: the assembly, its linked files, the parts it should cut (with
+/// the hole's length through each), where the pin starts and goes, the
+/// start plane pick and the occurrence that moves to see it follow.
+struct PinCase {
+    name: &'static str,
+    project: Project,
+    asm: DocumentId,
+    linked: Linked,
+    /// (part, the length of material the hole removes, blind).
+    expect: Vec<(DocRef, Real)>,
+    at: Point3,
+    dir: Vector3,
+    start: GeomRef,
+    kind: PinKind,
+    d: Real,
+    length: Real,
+    mover: u32,
+}
+
+fn top_plane(part: &PartDocument, top: u32, sub: &[u32], z: Real) -> GeomRef {
+    face_where(
+        part,
+        top,
+        sub,
+        |g| matches!(g, Geom::Plane { p, n } if n.z > 1.0 - 1e-9 && (p.z - z).abs() < 1e-6),
+    )
+    .expect("the top face")
+}
+
+fn pin_cases() -> Vec<PinCase> {
+    let mut out = Vec::new();
+    let inclined = turn([0.4, -0.7, 0.3], [15.0, -8.0, 22.0]);
+    // 1. A plate on an inclined place, a secure pin straight through.
+    {
+        let mut project = Project::new("Pins");
+        let plate = blank_plate(10.0);
+        let doc = project.add_document("Plate", DocumentData::Part(plate.clone()));
+        let asm = project.add_document("Asm", DocumentData::Assembly(AssemblyDocument::default()));
+        let top = asm_mut(&mut project, asm).place(DocRef::local(doc), "Plate", inclined, true);
+        out.push(PinCase {
+            name: "plate on an inclined place",
+            asm,
+            linked: Linked::new(),
+            expect: vec![(DocRef::local(doc), 10.0)],
+            at: inclined * Point3::new(30.0, 20.0, 10.0),
+            dir: inclined * -Vector3::z(),
+            start: top_plane(&plate, top, &[], 10.0),
+            kind: PinKind::Secure,
+            d: 8.0,
+            length: 10.0,
+            mover: top,
+            project,
+        });
+    }
+    // 2. The plate in a linked file.
+    {
+        let mut lib = Project::new("PlateFile");
+        let plate = blank_plate(12.0);
+        let doc = lib.add_document("Plate", DocumentData::Part(plate.clone()));
+        let lib_id = cadcraft3d::document::LibraryId::new_random();
+        let mut linked = Linked::new();
+        linked.insert(lib_id, Rc::new(lib));
+        let mut project = Project::new("Pins");
+        let asm = project.add_document("Asm", DocumentData::Assembly(AssemblyDocument::default()));
+        let r = DocRef {
+            library: Some(lib_id),
+            document: doc,
+            variant: None,
+        };
+        let top = asm_mut(&mut project, asm).place(r, "Linked Plate", inclined, true);
+        out.push(PinCase {
+            name: "plate in a linked file",
+            asm,
+            linked,
+            expect: vec![(r, 12.0)],
+            at: inclined * Point3::new(20.0, 15.0, 12.0),
+            dir: inclined * -Vector3::z(),
+            start: top_plane(&plate, top, &[], 12.0),
+            kind: PinKind::Secure,
+            d: 6.0,
+            length: 12.0,
+            mover: top,
+            project,
+        });
+    }
+    // 3. The plate inside a subassembly, turned in it.
+    {
+        let mut project = Project::new("Pins");
+        let plate = blank_plate(10.0);
+        let doc = project.add_document("Plate", DocumentData::Part(plate.clone()));
+        let mut sub = AssemblyDocument::default();
+        let inner_at = turn([0.0, 0.5, 0.0], [10.0, 0.0, 5.0]);
+        let inner = sub.place(DocRef::local(doc), "Plate", inner_at, true);
+        let sub_doc = project.add_document("Sub", DocumentData::Assembly(sub));
+        let asm = project.add_document("Asm", DocumentData::Assembly(AssemblyDocument::default()));
+        let at = turn([0.1, 0.0, 0.6], [-20.0, 15.0, 3.0]);
+        let top = asm_mut(&mut project, asm).place(DocRef::local(sub_doc), "Sub", at, true);
+        let w = at * inner_at;
+        out.push(PinCase {
+            name: "plate inside a subassembly",
+            asm,
+            linked: Linked::new(),
+            expect: vec![(DocRef::local(doc), 10.0)],
+            at: w * Point3::new(40.0, 10.0, 10.0),
+            dir: w * -Vector3::z(),
+            start: top_plane(&plate, top, &[inner], 10.0),
+            kind: PinKind::Secure,
+            d: 8.0,
+            length: 10.0,
+            mover: top,
+            project,
+        });
+    }
+    // 4. A clevis: fork plates (one part placed twice) round a rod plate.
+    {
+        let mut project = Project::new("Pins");
+        let fork = blank_plate(8.0);
+        let rod = blank_plate(12.0);
+        let f = project.add_document("Fork", DocumentData::Part(fork.clone()));
+        let r = project.add_document("Rod", DocumentData::Part(rod));
+        let asm = project.add_document("Asm", DocumentData::Assembly(AssemblyDocument::default()));
+        let up = |z: Real| inclined * Transform3::translation(0.0, 0.0, z);
+        let a = asm_mut(&mut project, asm);
+        let top = a.place(DocRef::local(f), "Fork:1", up(20.0), true);
+        a.place(DocRef::local(r), "Rod", up(8.0), true);
+        a.place(DocRef::local(f), "Fork:2", up(0.0), true);
+        out.push(PinCase {
+            name: "clevis: fork part twice, rod",
+            asm,
+            linked: Linked::new(),
+            expect: vec![(DocRef::local(f), 8.0), (DocRef::local(r), 12.0)],
+            at: up(20.0) * Point3::new(30.0, 20.0, 8.0),
+            dir: inclined * -Vector3::z(),
+            start: top_plane(&fork, top, &[], 8.0),
+            kind: PinKind::Clevis,
+            d: 10.0,
+            length: 28.0,
+            mover: top,
+            project,
+        });
+    }
+    out
+}
+
+/// Each pin case through the same functions the app's OK calls
+/// (`pin_holes::place`): the holes land in the parts it passes (one per
+/// part, of the pin's diameter, through), nothing is sick, the first solve
+/// moves nothing, the pin keeps its turn about its axis and follows the part
+/// it is mated to, and removing the pin's holes gives the parts back.
+#[test]
+fn pins_cut_their_holes() {
+    use cadcraft3d::assembly::pin_holes::{self, Making};
+    let mut failed = Vec::new();
+    for c in pin_cases() {
+        let r = (|| -> Result<(), String> {
+            let j = PinJoint {
+                kind: c.kind,
+                d: c.d,
+                length: c.length,
+                force: 1000.0,
+                rod: 12.0,
+                fork: 8.0,
+                // A secure pin's model wants a hub round a shaft twice the
+                // pin's diameter; the holes follow the case's own length.
+                shaft: 2.0 * c.d + 1.0,
+                hub: 4.0 * c.d + 1.0,
+                depth: 0.5 * c.d,
+                torque: 1000.0,
+                axial: 0.0,
+            };
+            let part = built(cadcraft3d::design::pin::pin_part(&j)?);
+            let before: Vec<Real> = c
+                .expect
+                .iter()
+                .map(|(r, _)| volume(&part_in(&c.project, &c.linked, *r)))
+                .collect();
+            let mut project = c.project.clone();
+            let m = Making {
+                pin: 0,
+                at: c.at,
+                dir: c.dir,
+                length: c.length,
+                d: c.d,
+                fit: "H7".into(),
+                skip: Vec::new(),
+            };
+            let (occ, lk) = pin_holes::place(
+                &mut project,
+                &c.linked,
+                c.asm,
+                part,
+                "Pin",
+                &m,
+                true,
+                None,
+                Some(c.start.clone()),
+            )?;
+            let rec = pin_holes::of(asm_of(&project, c.asm), occ)
+                .cloned()
+                .ok_or("no holes recorded")?;
+            if rec.holes.len() != c.expect.len() {
+                return Err(format!(
+                    "{} holes, {} expected",
+                    rec.holes.len(),
+                    c.expect.len()
+                ));
+            }
+            for ((r, t), v0) in c.expect.iter().zip(&before) {
+                let p = part_in(&project, &lk, *r);
+                if !p.feature_health.is_empty() {
+                    return Err(format!("sick: {:?}", p.feature_health));
+                }
+                let want = std::f64::consts::PI * c.d * c.d / 4.0 * t;
+                let got = v0 - volume(&p);
+                if (got - want).abs() > 0.01 * want {
+                    return Err(format!("the hole removed {got:.2} mm³, {want:.2} expected"));
+                }
+            }
+            if c.expect.iter().any(|(r, _)| r.library.is_some()) && project.linked_edits.is_empty()
+            {
+                return Err("the linked part's hole is not in the file's edits".into());
+            }
+            // Solved as placed, the turn left, following its plate.
+            let mut t = Target {
+                name: c.name.into(),
+                kind: Kind::Bore,
+                project,
+                asm: c.asm,
+                linked: Rc::new(lk.clone()),
+                top: c.mover,
+                axis: GeomRef::Origin {
+                    occurrence: occ,
+                    sub: Vec::new(),
+                    item: OriginItem::ZAxis,
+                },
+                start: c.start.clone(),
+                d: c.d,
+                moved: asm_of(&c.project, c.asm)
+                    .find(c.mover)
+                    .ok_or("no mover")?
+                    .transform
+                    * turn([0.2, -0.1, 0.35], [12.0, -7.0, 5.0]),
+            };
+            let before = places(&t);
+            let s = solve(&mut t)?;
+            for ((id, a), (_, b)) in before.iter().zip(places(&t)) {
+                let moved = (a * Point3::origin() - b * Point3::origin()).norm();
+                if moved > TOL {
+                    return Err(format!("the first solve moved {id} by {moved:.2e}"));
+                }
+            }
+            if s.dof.get(&occ).copied().unwrap_or(0) != 1 {
+                return Err(format!("{:?} degrees of freedom", s.dof.get(&occ)));
+            }
+            // The pin follows the plate it is mated to: still on the hole's
+            // axis (the wall's) after the plate moved.
+            let wall = asm_of(&t.project, t.asm)
+                .constraints
+                .iter()
+                .find_map(|k| match &k.b {
+                    GeomRef::Face { name, .. } if name.ends_with(":Bore:1") => Some(k.b.clone()),
+                    _ => None,
+                })
+                .ok_or("the pin is not mated to its hole")?;
+            let (moved, mover) = (t.moved, t.mover());
+            asm_mut(&mut t.project, t.asm)
+                .find_mut(mover)
+                .ok_or("the mover is gone")?
+                .transform = moved;
+            solve(&mut t)?;
+            let (p, d) = match world(&t, &wall)? {
+                Geom::Cylinder { p, d, .. } => (p, d),
+                g => return Err(format!("the wall is {g:?}")),
+            };
+            let o = asm_of(&t.project, t.asm).find(occ).ok_or("gone")?.transform;
+            let q = o * Point3::origin();
+            let off = (q - p) - d * d.dot(&(q - p));
+            if off.norm() > TOL || (o * Vector3::z()).cross(&d).norm() > 1e-6 {
+                return Err(format!("after the move {:.2e} mm off its hole", off.norm()));
+            }
+            // Removing the pin's holes gives the parts back.
+            let mut q = t.project.clone();
+            let lk2 = pin_holes::remove(&mut q, &lk, c.asm, occ)?;
+            for ((r, _), v0) in c.expect.iter().zip(&before_volumes(&c)) {
+                let v = volume(&part_in(&q, &lk2, *r));
+                if (v - v0).abs() > 1e-6 * v0 {
+                    return Err(format!("after removing the holes {v:.2}, {v0:.2} before"));
+                }
+            }
+            Ok(())
+        })();
+        let cell = match &r {
+            Ok(()) => "pass".to_owned(),
+            Err(e) => {
+                failed.push(format!("{}: {e}", c.name));
+                format!("FAIL: {e}")
+            }
+        };
+        println!("| Pin with holes | {} | {cell} |", c.name);
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+fn before_volumes(c: &PinCase) -> Vec<Real> {
+    c.expect
+        .iter()
+        .map(|(r, _)| volume(&part_in(&c.project, &c.linked, *r)))
+        .collect()
+}
+
+impl Target {
+    fn mover(&self) -> u32 {
+        self.top
     }
 }

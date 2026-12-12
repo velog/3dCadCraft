@@ -2039,6 +2039,46 @@ pub const RESULTS: &[Entry] = &[
         "Below: choose a bigger bearing.",
         "—"
     ),
+    e!(
+        BEARING,
+        "Shaft Shoulder",
+        "",
+        "mm",
+        "The shoulder the bearing's inner ring rests against (the start face), its largest diameter. It must rise above the bore and stay below the pitch circle (d + D) / 2, so it bears on the inner ring only.",
+        "Between the bore and the pitch circle; the bearing maker gives the exact abutment.",
+        "No higher than the bore: no shoulder.",
+        "Past the pitch circle: it rubs the outer ring or the cage."
+    ),
+    e!(
+        BEARING,
+        "Housing Shoulder",
+        "",
+        "mm",
+        "A shoulder of the housing the outer ring rests against (the start face reaching in), its smallest diameter. It must stay above the pitch circle (d + D) / 2.",
+        "Between the pitch circle and the outside diameter.",
+        "Below the pitch circle: it rubs the inner ring.",
+        "—"
+    ),
+    e!(
+        BEARING,
+        "Housing Bore",
+        "",
+        "mm",
+        "The picked housing bore's diameter against the bearing's outside diameter. The list shows only bearings of that outside diameter.",
+        "The outside diameter; its fit (J7, K7, M7…) comes from the bearing maker.",
+        "Smaller: the bearing does not go in.",
+        "More than 0.5 mm larger: loose."
+    ),
+    e!(
+        BEARING,
+        "Housing Axis",
+        "",
+        "mm",
+        "How far the housing bore's axis is from the shaft's across the bearing's width.",
+        "0 (coaxial).",
+        "—",
+        "Off the axis: the bearing is tilted or forced."
+    ),
     // ---------------------------------------------------------- Spring
     e!(
         SPRING,

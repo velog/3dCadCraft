@@ -663,6 +663,18 @@ fn bearing_lines(d: &PartDialog) -> Lines {
         }
         Err(e) => l.error = Some(format!("Bearing: {e}")),
     }
+    if let Some(c) = &d.bearing.seat {
+        for (name, text, ok) in &c.rows {
+            l.row(*name, text.clone()).status = if *ok { Status::Ok } else { Status::Fail };
+        }
+        l.warnings.extend(c.warnings.iter().cloned());
+    }
+    if d.bearing.no_od {
+        l.warnings.push(
+            "no bearing of the library has the housing bore's outside diameter: all bores' are listed"
+                .into(),
+        );
+    }
     l
 }
 
@@ -1679,8 +1691,13 @@ pub(super) fn seat_on(
 /// changes.
 #[derive(Clone, Debug, Default)]
 pub struct BearingList {
-    /// What the rows were found for: (diameter in µm, category).
-    key: Option<(i64, usize)>,
+    /// What the rows were found for: (diameter, housing bore in µm, category).
+    key: Option<(i64, i64, usize)>,
+    /// The seat's check and what it was made for (picks, bearing chosen).
+    pub seat: Option<crate::design::bearing::SeatCheck>,
+    seat_key: String,
+    /// No bearing of the library has the housing bore's outside diameter.
+    pub no_od: bool,
     /// The library they come from.
     catalog: Option<std::sync::Arc<crate::components::catalog::Catalog>>,
     /// (family, member, d, D, B, label, category).
@@ -1758,6 +1775,13 @@ impl super::CadCraftApp {
         } else {
             None
         };
+        let housing = d
+            .ref_of("housing")
+            .and_then(|r| self.bolt_world(r))
+            .and_then(|g| match g {
+                crate::assembly::relation::Geom::Cylinder { r, .. } => Some(2.0 * r),
+                _ => None,
+            });
         let Some(d) = self.part_planned.as_mut() else {
             return;
         };
@@ -1771,7 +1795,15 @@ impl super::CadCraftApp {
         }
         let dia = d.num(0, "Diameter").unwrap_or(0.0);
         let category = d.index(0, "Category");
-        let key = ((dia * 1000.0).round() as i64, category);
+        let key = (
+            (dia * 1000.0).round() as i64,
+            housing.map_or(-1, |h| (h * 1000.0).round() as i64),
+            category,
+        );
+        self.bearing_seat_follow();
+        let Some(d) = self.part_planned.as_mut() else {
+            return;
+        };
         // The chosen bearing's sizes on show.
         if let Some(&BearingRow { size: (od, w), .. }) = d.bearing.rows.get(d.bearing.chosen) {
             for (row, v) in [("Outside Diameter", od), ("Width", w)] {
@@ -1792,8 +1824,22 @@ impl super::CadCraftApp {
                 std::sync::Arc::new(crate::components::catalog::Catalog::load(&root))
             }
         };
-        let rows = catalog
-            .bearings_for(dia, category)
+        let mut found = catalog.bearings_for(dia, category);
+        // A picked housing bore keeps the bearings of its outside diameter.
+        let mut no_od = false;
+        if let Some(h) = housing {
+            let fits: Vec<_> = found
+                .iter()
+                .copied()
+                .filter(|x| (x.3 - h).abs() < 0.01)
+                .collect();
+            if fits.is_empty() {
+                no_od = !found.is_empty();
+            } else {
+                found = fits;
+            }
+        }
+        let rows = found
             .into_iter()
             .map(|(f, m, b, od, w)| {
                 let fam = &catalog.families[f];
@@ -1818,7 +1864,109 @@ impl super::CadCraftApp {
             catalog: Some(catalog),
             rows,
             chosen: 0,
+            seat: d.bearing.seat.take(),
+            seat_key: String::new(),
+            no_od,
         };
+    }
+
+    /// The Bearing's seat check (spec 6.2-design-calculators §3.5), found
+    /// again when the picks or the bearing chosen change: the start face's
+    /// diameters about the bearing's axis and the housing bore against the
+    /// outer ring.
+    fn bearing_seat_follow(&mut self) {
+        use crate::assembly::relation::Geom;
+        let Some(d) = self.part_planned.as_ref() else {
+            return;
+        };
+        let (dia, od, w) = match d.bearing.rows.get(d.bearing.chosen) {
+            Some(r) => (d.num(0, "Diameter").unwrap_or(0.0), r.size.0, r.size.1),
+            None => (
+                d.num(0, "Diameter").unwrap_or(0.0),
+                d.num(0, "Outside Diameter").unwrap_or(0.0),
+                d.num(0, "Width").unwrap_or(0.0),
+            ),
+        };
+        let key = format!(
+            "{:?}|{:?}|{:?}|{dia}|{od}|{w}",
+            d.ref_of("cyl"),
+            d.ref_of("start"),
+            d.ref_of("housing")
+        );
+        if d.bearing.seat_key == key {
+            return;
+        }
+        let world = |k: &str| d.ref_of(k).and_then(|r| self.bolt_world(r));
+        let line = |g: Option<Geom>| match g {
+            Some(Geom::Cylinder { p, d, .. }) => Some((p, d.normalize())),
+            _ => None,
+        };
+        let shaft = line(world("cyl"));
+        let housing = world("housing");
+        let axis = shaft.or_else(|| line(housing));
+        let shoulder = match (axis, d.ref_of("start")) {
+            (Some((p, u)), Some(r)) => {
+                let pts = self.face_world_points(r);
+                let radial = |q: &crate::kernel::Point3| {
+                    let v = q - p;
+                    (v - u * u.dot(&v)).norm()
+                };
+                let lo = pts.iter().map(radial).fold(f64::INFINITY, f64::min);
+                let hi = pts.iter().map(radial).fold(0.0, f64::max);
+                lo.is_finite().then_some((2.0 * lo, 2.0 * hi))
+            }
+            _ => None,
+        };
+        let bore = match (housing, shaft) {
+            (Some(Geom::Cylinder { p, d: v, r }), shaft) => {
+                let off = shaft.map_or(0.0, |(q, u)| {
+                    let v = v.normalize();
+                    let dq = p - q;
+                    let across = (dq - u * u.dot(&dq)).norm();
+                    across + v.cross(&u).norm() * w
+                });
+                Some((2.0 * r, off))
+            }
+            _ => None,
+        };
+        let check = (shoulder.is_some() || bore.is_some())
+            .then(|| crate::design::bearing::seat_check(dia, od, shoulder, bore));
+        let Some(d) = self.part_planned.as_mut() else {
+            return;
+        };
+        d.bearing.seat = check;
+        d.bearing.seat_key = key;
+    }
+
+    /// The display triangles' corners of a picked face, in assembly
+    /// coordinates (inside subassemblies too).
+    pub(super) fn face_world_points(
+        &self,
+        g: &crate::assembly::GeomRef,
+    ) -> Vec<crate::kernel::Point3> {
+        let crate::assembly::GeomRef::Face { name, .. } = g else {
+            return Vec::new();
+        };
+        let Some((component, t)) = self.geom_part(g) else {
+            return Vec::new();
+        };
+        let Some(mesh) = self.asm_mesh(component) else {
+            return Vec::new();
+        };
+        let ids: Vec<crate::kernel::FaceId> = self
+            .with_part(component, |p| {
+                p.body
+                    .faces()
+                    .filter(|(_, f)| f.name.as_deref() == Some(name.as_str()))
+                    .map(|(id, _)| id)
+                    .collect()
+            })
+            .unwrap_or_default();
+        mesh.triangles()
+            .iter()
+            .filter(|(f, _)| ids.contains(f))
+            .flat_map(|(_, c)| c.iter().map(|q| t * q))
+            .collect()
     }
 
     /// Bearing OK: the bearing chosen from the library (linked, so the
@@ -1864,7 +2012,13 @@ impl super::CadCraftApp {
             .find(|x| matches!(x.data, DocumentData::Part(_)))
             .map(|x| x.id)
             .ok_or("the bearing's file holds no part")?;
-        let (place, _) = self.axis_placement(d, "cyl", "start", false)?;
+        // On the shaft; without one, in the housing's bore.
+        let axis_key = if d.ref_of("cyl").is_none() && d.ref_of("housing").is_some() {
+            "housing"
+        } else {
+            "cyl"
+        };
+        let (place, _) = self.axis_placement(d, axis_key, "start", false)?;
         let asm_id = self.part_id;
         let owner = std::path::PathBuf::from(self.file_path.trim());
         let mut trial = self.project.clone();
@@ -1877,14 +2031,14 @@ impl super::CadCraftApp {
             .clone();
         let mut a = asm_copy(&trial, asm_id)?;
         let first = a.occurrences.is_empty();
-        let picked = ["cyl", "start"]
+        let picked = [axis_key, "start"]
             .iter()
             .any(|k| d.refs.get(k).is_some_and(|v| !v.is_empty()));
         let occ = a.place(r, &name, place, first && !picked);
         put_asm(&mut trial, asm_id, a);
         if picked {
             // The linked part's origin is read through the app's cache.
-            seat_on(&mut trial, asm_id, d, occ, "cyl", "start", &place)?;
+            seat_on(&mut trial, asm_id, d, occ, axis_key, "start", &place)?;
         }
         self.history.break_coalescing();
         self.checkpoint("Bearing");
@@ -1894,7 +2048,11 @@ impl super::CadCraftApp {
         self.asm.sel = vec![occ];
         self.asm.sub.clear();
         self.scene_dirty = true;
-        Ok(format!("Bearing: {} placed", row.label))
+        let mut text = format!("Bearing: {} placed", row.label);
+        if let Some(w) = d.bearing.seat.as_ref().and_then(|c| c.warnings.first()) {
+            text.push_str(&format!(" (Warning: {w})"));
+        }
+        Ok(text)
     }
 
     /// Compression Spring OK: the spring's part (its wire as a mesh body, `spring_model`) on

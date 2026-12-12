@@ -47,7 +47,20 @@ pub fn note(d: f64, code: &str) -> Option<String> {
 /// Properties (custom property [`BORE_FIT_PROPERTY`], replaced when there).
 /// Nothing for no bore. Returns whether a note was written.
 pub fn write(project: &mut Project, doc: DocumentId, d: f64) -> bool {
-    let Some(text) = note(d, BORE_FIT) else {
+    write_as(project, doc, d, BORE_FIT, BORE_FIT_PROPERTY)
+}
+
+/// Writes the note of a Ø`d` hole made to `code` into document `doc`'s
+/// custom property `property` (replaced when there): a pin's *Pin Hole
+/// Fit*. Returns whether a note was written.
+pub fn write_as(
+    project: &mut Project,
+    doc: DocumentId,
+    d: f64,
+    code: &str,
+    property: &str,
+) -> bool {
+    let Some(text) = note(d, code) else {
         return false;
     };
     let Some(x) = project.document_mut(doc) else {
@@ -55,10 +68,10 @@ pub fn write(project: &mut Project, doc: DocumentId, d: f64) -> bool {
     };
     let custom = &mut x.properties.custom;
     let value = PropValue::Text(text);
-    match custom.iter_mut().find(|c| c.name == BORE_FIT_PROPERTY) {
+    match custom.iter_mut().find(|c| c.name == property) {
         Some(c) => c.value = value,
         None => custom.push(CustomProperty {
-            name: BORE_FIT_PROPERTY.into(),
+            name: property.into(),
             value,
         }),
     }

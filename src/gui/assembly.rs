@@ -2251,6 +2251,20 @@ impl CadCraftApp {
         if ids.is_empty() {
             return;
         }
+        // A pin's holes go with it (one Undo step with the Delete).
+        let pins = self.assembly().is_some_and(|a| {
+            ids.iter()
+                .any(|o| crate::assembly::pin_holes::of(a, *o).is_some())
+        });
+        if pins {
+            self.history.break_coalescing();
+            self.checkpoint("Delete");
+            if let Err(e) = self.pin_holes_remove(ids) {
+                self.history.cancel();
+                self.file_status = Some(Err(format!("Delete: the pin's holes: {e}")));
+                return;
+            }
+        }
         self.edit_assembly("Delete", |a| {
             for &i in ids {
                 a.remove(i);
