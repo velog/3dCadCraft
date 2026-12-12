@@ -2789,6 +2789,7 @@ impl PartDialog {
     /// A selector the options chosen have no use for: it is not shown and takes no pick.
     pub(super) fn sel_hidden(&self, key: &str) -> bool {
         if super::bolted::sel_hidden(self, key)
+            || super::pin_window::sel_hidden(self, key)
             || super::gear_window::sel_hidden(self, key)
             || super::belt_window::sel_hidden(self, key)
         {
@@ -3657,6 +3658,7 @@ impl PartDialog {
             }
             Check(label, _) | Num(label, ..) | Combo(label, ..)
                 if super::bolted::row_hidden(self, at.0, label)
+                    || super::pin_window::row_hidden(self, at.0, label)
                     || super::gear_window::row_hidden(self, at.0, label)
                     || super::cam_window::row_hidden(self, at.0, label)
                     || super::beam_window::row_hidden(self, at.0, label)

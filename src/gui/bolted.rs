@@ -1200,7 +1200,7 @@ impl CadCraftApp {
     }
 
     /// Where a face was picked (assembly coordinates).
-    fn bolt_pick_point(&self, r: &GeomRef) -> Option<Point3> {
+    pub(super) fn bolt_pick_point(&self, r: &GeomRef) -> Option<Point3> {
         let GeomRef::Face {
             occurrence, hint, ..
         } = r

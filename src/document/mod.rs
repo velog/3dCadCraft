@@ -472,6 +472,12 @@ pub struct AssemblyDocument {
     /// holes assembly features, so older builds show both.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bolts: Vec<crate::assembly::bolted::BoltedConnection>,
+    /// The holes generated pins cut into the parts they join (spec
+    /// 6.2-design-calculators §3.10): the Hole features each pin made, so
+    /// Delete and Edit of the pin find them. Older builds ignore it (the
+    /// holes stay in the parts as ordinary Hole features).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pin_holes: Vec<crate::assembly::pin_holes::PinHoles>,
     /// View and positional representations and model states (spec 3.9). Older
     /// builds ignore them: the assembly opens as it was saved.
     #[serde(
@@ -842,6 +848,7 @@ mod tests {
             import: None,
             features: None,
             bolts: Vec::new(),
+            pin_holes: Vec::new(),
         })
     }
 
