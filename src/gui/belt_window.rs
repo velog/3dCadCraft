@@ -420,7 +420,21 @@ pub(super) fn sized(
         }
         _ => path.length(),
     };
-    layout::meet_length(&mut drive, &rows, i, target)?;
+    if let Err(e) = layout::meet_length(&mut drive, &rows, i, target) {
+        // Out of the moving pulley's reach (a tensioner's arm is short):
+        // it stays where it starts and the belt takes the length the
+        // pulleys give; never a refusal.
+        warn.push(format!(
+            "{e}: {} stays where it starts (move it, or choose another length)",
+            member_name(which, drive.members[i].flat, i)
+        ));
+        let value = match drive.kind {
+            DriveKind::VBelt { .. } => path.length(),
+            DriveKind::Sync { profile, .. } => path.length() / profile.pitch,
+            DriveKind::Chain { size, .. } => chain::links(size, &path, &drive.teeth()),
+        };
+        return Ok((drive, value, path, warn));
+    }
     let mut path = drive.path()?;
     if let DriveKind::Chain { size, .. } = drive.kind {
         // Links count the teeth wrapped, not the pitch circles' arcs: move
@@ -439,7 +453,13 @@ pub(super) fn sized(
                 break;
             }
             let next = l + off / slope;
-            layout::meet_length(&mut drive, &rows, i, next)?;
+            if layout::meet_length(&mut drive, &rows, i, next).is_err() {
+                warn.push(format!(
+                    "{} cannot reach a whole number of links: the chain is {n:.2} links",
+                    member_name(which, drive.members[i].flat, i)
+                ));
+                break;
+            }
             path = drive.path()?;
             let (l2, n2) = (path.length(), chain::links(size, &path, &drive.teeth()));
             if (l2 - l).abs() > 1e-12 {
@@ -1190,7 +1210,8 @@ impl super::CadCraftApp {
             extra.insert("n".to_owned(), n as f64);
             extra.insert("length".to_owned(), path.length());
             extra.insert("value".to_owned(), value);
-            for (i, p) in path.pulleys.iter().enumerate() {
+            // In the members' order (the path may run the list the other way).
+            for (i, p) in drive.pulleys().iter().enumerate() {
                 extra.insert(format!("x{i}"), p.center[0]);
                 extra.insert(format!("y{i}"), p.center[1]);
                 extra.insert(format!("r{i}"), p.radius);
@@ -1568,8 +1589,8 @@ mod tests {
             let kind = p.kind(which);
             let rows = p.list();
             rows[1].place = layout::Place::Coordinates;
-            let r = layout::new_pulley(kind, rows);
-            rows.push(r);
+            let (j, r) = layout::new_pulley(kind, rows);
+            rows.insert(j, r);
             let (k, mut t) = layout::new_idler(kind, rows);
             t.place = layout::Place::Rotation;
             rows.insert(k, t);

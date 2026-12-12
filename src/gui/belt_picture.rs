@@ -125,13 +125,13 @@ pub(super) fn picture(d: &mut PartDialog, ui: &mut egui::Ui) {
     let (drive, value, path) = match sized(which, d) {
         Ok((drive, value, path, _)) => (drive, value, path),
         Err(e) => {
-            painter.text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
+            let g = painter.layout(
                 format!("The drive cannot be laid out: {e}"),
                 egui::FontId::proportional(13.0),
                 tok.error,
+                rect.width() - 24.0,
             );
+            painter.galley(rect.center() - g.size() / 2.0, g, tok.error);
             edit_box(d, ui.ctx());
             return;
         }

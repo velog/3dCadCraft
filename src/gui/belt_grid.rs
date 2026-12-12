@@ -294,8 +294,8 @@ impl PartDialog {
             let (r, _) = ui.allocate_exact_size(ICON, Sense::hover());
             if let Some((_, e)) = self.belt_entry(which) {
                 paint_section(ui.painter(), r, e, ink);
-                ui.label(RichText::new(e.label()).strong());
-                ui.label(RichText::new(super::i18n::tr(e.category)).weak());
+                ui.label(RichText::new(e.label()).strong())
+                    .on_hover_text(super::i18n::tr(e.category));
             }
             let b = ui
                 .selectable_label(self.belt.library_open, super::i18n::tr("Library..."))
@@ -413,16 +413,17 @@ impl PartDialog {
         } else {
             "Pulleys"
         };
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(super::i18n::tr(head)).strong());
-            ui.label(
+        ui.label(RichText::new(super::i18n::tr(head)).strong());
+        ui.add(
+            egui::Label::new(
                 RichText::new(super::i18n::tr(
                     "in travel order; the first drives, the last sliding one meets the length",
                 ))
                 .weak()
                 .small(),
-            );
-        });
+            )
+            .wrap(),
+        );
         let ink = ui.visuals().text_color();
         let n = self.belt.rows.len();
         let mut act: Option<(usize, u8)> = None;
@@ -433,41 +434,57 @@ impl PartDialog {
                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
                 paint_member(ui.painter(), rect, which, &r, ink);
                 let text = describe(which, i, &r, sizes.get(i).copied().unwrap_or(r.size));
-                let w = (ui.available_width() - 110.0).max(80.0);
-                let l = ui.add_sized(
-                    [w, 20.0],
-                    egui::Button::selectable(sel, egui::RichText::new(text)).truncate(),
-                );
-                if l.clicked() {
-                    act = Some((i, 0));
-                }
-                if super::theme::glyph(ui, super::theme::Glyph::Up).clicked() {
-                    act = Some((i, 1));
-                }
-                if super::theme::glyph(ui, super::theme::Glyph::Down).clicked() {
-                    act = Some((i, 2));
-                }
-                if ui
-                    .small_button(super::i18n::tr("Flip"))
-                    .on_hover_text(super::i18n::tr(
-                        "Flips the wrap side; the belt runs round this pulley from the other side (inside the loop or on its back)",
-                    ))
-                    .clicked()
-                {
-                    act = Some((i, 3));
-                }
-                let del = ui.add_enabled(n > 2, super::theme::GlyphButton(super::theme::Glyph::Close));
-                if del.clicked() {
-                    act = Some((i, 4));
-                }
-                del.on_disabled_hover_text(super::i18n::tr("A drive needs at least two pulleys"));
+                // The row's buttons from the right edge, the description in
+                // what is left (cut with an ellipsis, whole on hover).
+                // The panel may be wider than what shows: keep to the visible
+                // part.
+                let right = ui.clip_rect().right().min(ui.max_rect().right()) - 4.0;
+                let room = (right - ui.cursor().left()).max(160.0);
+                let layout = egui::Layout::right_to_left(egui::Align::Center);
+                ui.allocate_ui_with_layout(Vec2::new(room, 22.0), layout, |ui| {
+                    let del = ui.add_enabled(
+                        n > 2,
+                        super::theme::GlyphButton(super::theme::Glyph::Close),
+                    );
+                    if del.clicked() {
+                        act = Some((i, 4));
+                    }
+                    del.on_disabled_hover_text(super::i18n::tr(
+                        "A drive needs at least two pulleys",
+                    ));
+                    if ui
+                        .small_button(super::i18n::tr("Flip"))
+                        .on_hover_text(super::i18n::tr(
+                            "Flips the wrap side; the belt runs round this pulley from the other side (inside the loop or on its back)",
+                        ))
+                        .clicked()
+                    {
+                        act = Some((i, 3));
+                    }
+                    if super::theme::glyph(ui, super::theme::Glyph::Down).clicked() {
+                        act = Some((i, 2));
+                    }
+                    if super::theme::glyph(ui, super::theme::Glyph::Up).clicked() {
+                        act = Some((i, 1));
+                    }
+                    let w = ui.available_width().max(60.0);
+                    let l = ui
+                        .add_sized(
+                            [w, 20.0],
+                            egui::Button::selectable(sel, egui::RichText::new(&text)).truncate(),
+                        )
+                        .on_hover_text(&text);
+                    if l.clicked() {
+                        act = Some((i, 0));
+                    }
+                });
             });
         }
         ui.horizontal(|ui| {
             if ui
                 .button(format!("+ {}", super::i18n::tr(if which == Which::Chain { "Add Sprocket" } else { "Add Pulley" })))
                 .on_hover_text(super::i18n::tr(
-                    "Adds a pulley at the end of the list, below the drive (move it after)",
+                    "Adds a pulley below the drive, in the list where the belt runs round it (move it after)",
                 ))
                 .clicked()
             {
@@ -486,6 +503,7 @@ impl PartDialog {
         let Some((i, what)) = act else {
             return;
         };
+        let before = self.belt.rows.clone();
         let kind = kind.unwrap_or(DriveKind::VBelt {
             section: &belt::V_SECTIONS[0],
             belts: 1,
@@ -503,12 +521,20 @@ impl PartDialog {
             }
             4 => self.belt.remove(i),
             5 => {
-                let r = layout::new_pulley(kind, &self.belt.rows);
-                self.belt.insert(n, r);
+                let (k, r) = layout::new_pulley(kind, &self.belt.rows);
+                self.belt.insert(k, r);
             }
             _ => {
                 let (k, r) = layout::new_idler(kind, &self.belt.rows);
                 self.belt.insert(k, r);
+            }
+        }
+        // Places the list computed are shown to a hundredth of a millimetre.
+        if self.belt.rows != before {
+            let round = |v: f64| (v * 100.0).round() / 100.0;
+            for r in &mut self.belt.rows {
+                r.at = [round(r.at[0]), round(r.at[1])];
+                r.pivot = [round(r.pivot[0]), round(r.pivot[1])];
             }
         }
     }
@@ -618,7 +644,12 @@ impl PartDialog {
             // A new arm: its centre beside the pulley along the span it
             // presses, so the arm pushes it into the belt.
             let d = layout::drive(k, &self.belt.rows);
-            r.pivot = layout::arm_pivot(&d, &self.belt.rows, i);
+            let p = layout::arm_pivot(&d, &self.belt.rows, i);
+            r.pivot = p.map(|v| (v * 100.0).round() / 100.0);
+        }
+        if place == Place::Geometry && r.place != Place::Geometry {
+            // On geometry: the Shaft selector takes the next click.
+            self.active = Some(bw::SHAFT);
         }
         r.place = place;
         let shaft = self.belt.shafts.get(i).cloned().flatten();
@@ -693,6 +724,10 @@ impl PartDialog {
         }
         if flip && let Some(k) = kind {
             layout::flip(k, &mut self.belt.rows, i);
+            let round = |v: f64| (v * 100.0).round() / 100.0;
+            let r = &mut self.belt.rows[i];
+            r.at = [round(r.at[0]), round(r.at[1])];
+            r.pivot = [round(r.pivot[0]), round(r.pivot[1])];
         }
     }
 }

@@ -337,6 +337,13 @@ pub fn replace(
         .map(|p| (p.1, p.2))
         .chain(old.belt)
         .collect();
+    let seats_before = match project.document(asm_id).map(|d| &d.data) {
+        Some(DocumentData::Assembly(a)) => {
+            let occs: Vec<u32> = gone.iter().map(|g| g.0).collect();
+            super::elements::seats_of(project, a, &occs)
+        }
+        _ => Vec::new(),
+    };
     {
         let asm = asm_mut(project, asm_id)?;
         for (o, _) in &gone {
@@ -351,9 +358,12 @@ pub fn replace(
         // A document another assembly still places stays.
         let _ = project.remove_document(*doc);
     }
-    place_on(
+    let placed = place_on(
         project, asm_id, &old.frame, drive, parts, belt, names, seats,
-    )
+    )?;
+    // The old pulleys' coordinate systems go with them.
+    super::elements::drop_unused_seats(project, asm_id, &seats_before)?;
+    Ok(placed)
 }
 
 /// A drive whose pulleys stand elsewhere than where its belt was made (a
@@ -755,6 +765,36 @@ mod tests {
         let c = asm2.find(again.pulleys[1]).unwrap().transform * Point3::origin();
         let want = frame * Point3::new(300.0, 0.0, 0.0);
         assert!((c - want).norm() < 1e-6, "{c:?} vs {want:?}");
+        // Rebuilt on new seats, the old coordinate systems go.
+        let ucs_count = |p: &Project| {
+            let Some(DocumentData::Assembly(a)) = p.document(a).map(|d| &d.data) else {
+                panic!("no assembly");
+            };
+            let tools = a.features.as_ref().map(|f| f.occurrence).unwrap();
+            let doc = a.find(tools).unwrap().component.document;
+            match p.document(doc).map(|d| &d.data) {
+                Some(DocumentData::Part(q)) => q
+                    .features
+                    .iter()
+                    .filter(|f| matches!(f, crate::part::Feature::Work(_)))
+                    .count(),
+                _ => panic!("no tools part"),
+            }
+        };
+        let before = ucs_count(&p);
+        let old = old_drive(
+            &p,
+            &asm,
+            again.pulleys[1],
+            "design.v_belts",
+            2,
+            "V-Belt",
+            [0.0, 0.0],
+        )
+        .unwrap();
+        let (v, b) = parts(&d2);
+        replace(&mut p, a, &old, &d2, v, Some(b), names, &[]).unwrap();
+        assert_eq!(ucs_count(&p), before);
     }
 
     /// A drive laid out by the pulley list (`design::belt_layout`): its
@@ -790,7 +830,8 @@ mod tests {
         let mut extra = std::collections::BTreeMap::new();
         extra.insert("n".to_owned(), n as f64);
         extra.insert("length".to_owned(), path.length());
-        for (i, p) in path.pulleys.iter().enumerate() {
+        // In the members' order (the path may run the list the other way).
+        for (i, p) in drive.pulleys().iter().enumerate() {
             extra.insert(format!("x{i}"), p.center[0]);
             extra.insert(format!("y{i}"), p.center[1]);
             extra.insert(format!("r{i}"), p.radius);
@@ -820,8 +861,8 @@ mod tests {
         for flipped in [false, true] {
             let mut rows = layout::default_rows(300.0);
             rows[1].place = layout::Place::Coordinates;
-            let r = layout::new_pulley(kind, &rows);
-            rows.push(r);
+            let (j, r) = layout::new_pulley(kind, &rows);
+            rows.insert(j, r);
             let (k, mut t) = layout::new_idler(kind, &rows);
             t.place = layout::Place::Rotation;
             rows.insert(k, t);

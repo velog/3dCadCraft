@@ -401,23 +401,52 @@ pub fn new_idler(kind: DriveKind, rows: &[Row]) -> (usize, Row) {
     (k + 1, idler)
 }
 
-/// A new grooved pulley for the rows: below the drive, far enough from the
-/// others for the belt to run round it, at the end of the list.
-pub fn new_pulley(kind: DriveKind, rows: &[Row]) -> Row {
+/// A new grooved pulley for the rows: below the drive (else above, right or
+/// left of it), far enough from the others for the belt to run round it, put
+/// in the list where the belt runs round it the shortest way (its place in
+/// travel order); returns that index and the row.
+pub fn new_pulley(kind: DriveKind, rows: &[Row]) -> (usize, Row) {
     let d = drive(kind, rows);
     let n = rows.len().max(1) as f64;
     let cx = rows.iter().map(|r| r.at[0]).sum::<f64>() / n;
-    let low = (0..rows.len())
-        .map(|i| rows[i].at[1] - d.pitch_radius(i))
-        .fold(f64::MAX, f64::min);
-    let low = if low.is_finite() { low } else { 0.0 };
+    let cy = rows.iter().map(|r| r.at[1]).sum::<f64>() / n;
+    let edge = |dir: usize, sign: f64| {
+        let v = (0..rows.len())
+            .map(|i| sign * rows[i].at[dir] + d.pitch_radius(i))
+            .fold(f64::MIN, f64::max);
+        if v.is_finite() { v } else { 0.0 }
+    };
     let mut r = Row::pulley([cx, 0.0]);
     let mut rows2 = rows.to_vec();
     rows2.push(r);
     let rr = drive(kind, &rows2).pitch_radius(rows.len());
-    r.at = [cx, low - 2.5 * rr - 50.0];
-    r.pivot = [cx, r.at[1] - 100.0];
-    r
+    let gap = 2.5 * rr + 50.0;
+    // Below the drive first, then above, right, left: the first place the
+    // belt can run round, at the place in the list that keeps it shortest.
+    let places = [
+        [cx, -(edge(1, -1.0) + gap)],
+        [cx, edge(1, 1.0) + gap],
+        [edge(0, 1.0) + gap, cy],
+        [-(edge(0, -1.0) + gap), cy],
+    ];
+    for at in places {
+        r.at = at;
+        r.pivot = [at[0], at[1] - 100.0];
+        let best = (1..=rows.len())
+            .filter_map(|k| {
+                let mut t = rows.to_vec();
+                t.insert(k, r);
+                let l = drive(kind, &t).path().ok()?.length();
+                Some((k, l))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((k, _)) = best {
+            return (k, r);
+        }
+    }
+    r.at = places[0];
+    r.pivot = [r.at[0], r.at[1] - 100.0];
+    (rows.len(), r)
 }
 
 /// Messages about the rows that never block OK: what the belt cannot do
@@ -586,13 +615,27 @@ mod tests {
     #[test]
     fn an_added_pulley_makes_a_belt() {
         let mut rows = default_rows(400.0);
-        let r = new_pulley(vkind(), &rows);
-        rows.push(r);
+        let (k, r) = new_pulley(vkind(), &rows);
+        rows.insert(k, r);
         let d = drive(vkind(), &rows);
         let p = d.path().unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(p.pulleys.len(), 3);
-        let moved =
-            length_at(&p, &[[0.0, 0.0], [420.0, 0.0], r.at]).unwrap_or_else(|e| panic!("{e}"));
+        // In the path's own order (it turns a clockwise list round).
+        let mut at: Vec<P2> = p.pulleys.iter().map(|q| q.center).collect();
+        // The rightmost pulley moved further out lengthens the belt.
+        let far = (0..at.len())
+            .max_by(|a, b| at[*a][0].total_cmp(&at[*b][0]))
+            .unwrap_or(0);
+        at[far][0] += 20.0;
+        let moved = length_at(&p, &at).unwrap_or_else(|e| panic!("{e}"));
         assert!(moved > p.length());
+        // With an idler on the back, a new pulley still makes a belt.
+        let (k, idler) = new_idler(vkind(), &rows);
+        rows.insert(k, idler);
+        let (k, r) = new_pulley(vkind(), &rows);
+        rows.insert(k, r);
+        drive(vkind(), &rows)
+            .path()
+            .unwrap_or_else(|e| panic!("{e}"));
     }
 }

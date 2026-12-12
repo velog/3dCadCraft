@@ -2212,6 +2212,17 @@ impl CadCraftApp {
                 self.draw_geom(painter, rect, g, col.gamma_multiply(0.6));
             }
         }
+        // Belts and chains: every other row's shaft too, a little fainter
+        // (the Shaft selector holds only the current row's).
+        let shaft = d.sel_color(super::belt_window::SHAFT);
+        for (i, s) in d.belt.shafts.iter().enumerate() {
+            if let Some((_, g)) = s
+                && i != d.belt.current
+                && d.belt.shaft_of(i).is_some()
+            {
+                self.draw_geom(painter, rect, g, shaft.gamma_multiply(0.6));
+            }
+        }
         if let (Some(p), Some(cur)) = (pointer, d.flow().current())
             && let Ok(g) = self.planned_geom_at(p, rect, cur.accepts)
         {

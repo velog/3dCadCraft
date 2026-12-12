@@ -1724,8 +1724,8 @@ const TABLE: &[(&str, &str)] = &[
         "Обръща страната на обхвата; ремъкът минава около тази шайба от другата страна (вътре в контура или по гърба си)",
     ),
     (
-        "Adds a pulley at the end of the list, below the drive (move it after)",
-        "Добавя шайба в края на списъка, под предавката (преместете я после)",
+        "Adds a pulley below the drive, in the list where the belt runs round it (move it after)",
+        "Добавя шайба под предавката, в списъка там, където ремъкът минава около нея (преместете я после)",
     ),
     (
         "Adds a flat idler on the back of the longest span (a tensioner when it slides or turns)",

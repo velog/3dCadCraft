@@ -681,15 +681,21 @@ pub fn v_belt(path: &Path, grooves: &[f64], load: &VBeltLoad) -> Result<VBeltRes
     let velocity = 2.0 * PI * r1 * 1e-3 * load.speed / 60.0;
     let pull = load.power * load.service.max(1.0) / velocity;
     let z = centrifugal_tension(load.mass, velocity);
-    // The weakest pulley: the smallest e^(μθ) among the pulleys.
+    // The weakest pulley: the smallest e^(μθ) among the pulleys that carry
+    // the load (an idler, flat, carries none: its wrap does not limit the
+    // drive).
     let mut wrap = f64::INFINITY;
     let mut friction = load.mu;
     let mut grip = f64::INFINITY;
+    let grooved = grooves.iter().any(|g| *g > 0.0);
     for (i, _) in path.pulleys.iter().enumerate() {
         if path.pulleys[i].back {
             continue;
         }
         let g = grooves.get(i).copied().unwrap_or(0.0);
+        if grooved && g <= 0.0 {
+            continue;
+        }
         let mu = if g > 0.0 {
             groove_friction(load.mu, g)
         } else {
