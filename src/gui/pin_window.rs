@@ -63,7 +63,7 @@ macro_rules! design {
             Sel(
                 "start",
                 "Start Plane",
-                "select the face the pin enters by (optional for By Hole)",
+                "select the face the pin enters by",
                 PLANE,
             ),
             Sel(
@@ -350,23 +350,35 @@ impl super::CadCraftApp {
         &self,
         d: &PartDialog,
     ) -> Result<(Point3, Vector3, Option<f64>), String> {
-        use crate::assembly::bolted::{self, Reference};
+        // Edit: where the pin stands, unless the picks place it anew (Edit
+        // keeps some picks, not every one a placement needs).
+        let standing = d
+            .element_edit
+            .first()
+            .and_then(|&(occ, _)| self.assembly()?.find(occ))
+            .map(|o| {
+                (
+                    o.transform * Point3::origin(),
+                    o.transform * Vector3::z(),
+                    None,
+                )
+            });
         let picked = |k: &str| d.ref_of(k).is_some();
         let any = ["hole", "point", "start", "ref1", "ref2", "circle"]
             .iter()
             .any(|k| picked(k) && !sel_hidden(d, k));
         if !any {
-            if let Some(&(occ, _)) = d.element_edit.first()
-                && let Some(o) = self.assembly().and_then(|a| a.find(occ))
-            {
-                return Ok((
-                    o.transform * Point3::origin(),
-                    o.transform * Vector3::z(),
-                    None,
-                ));
-            }
-            return Ok((Point3::origin(), Vector3::z(), None));
+            return Ok(standing.unwrap_or((Point3::origin(), Vector3::z(), None)));
         }
+        match (self.pin_axis_picked(d), standing) {
+            (Err(_), Some(s)) => Ok(s),
+            (r, _) => r,
+        }
+    }
+
+    /// [`Self::pin_axis`] from the picks of the placement chosen.
+    fn pin_axis_picked(&self, d: &PartDialog) -> Result<(Point3, Vector3, Option<f64>), String> {
+        use crate::assembly::bolted::{self, Reference};
         let geom = |k: &str| d.ref_of(k).and_then(|r| self.bolt_world(r));
         let need = |k: &str, what: &str| geom(k).ok_or_else(|| format!("pick the {what}"));
         let radius = |g: &Geom| match *g {

@@ -671,7 +671,7 @@ fn bearing_lines(d: &PartDialog) -> Lines {
     }
     if d.bearing.no_od {
         l.warnings.push(
-            "no bearing of the library has the housing bore's outside diameter: all bores' are listed"
+            "no bearing of the library has the housing bore's outside diameter; every size is listed"
                 .into(),
         );
     }
