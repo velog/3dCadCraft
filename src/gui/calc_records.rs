@@ -90,6 +90,13 @@ fn kind_of(d: &PartDialog) -> Option<&'static str> {
     }
 }
 
+/// The bolted connection owning record `rec` (`bolt:<id>`).
+fn bolt_of(rec: &CalcRecord) -> Option<u32> {
+    rec.owners
+        .iter()
+        .find_map(|o| o.item.as_deref()?.strip_prefix("bolt:")?.parse().ok())
+}
+
 pub(super) fn planned_of(command: &str) -> Option<AsmPlanned> {
     Some(match command {
         explain::GEARS => AsmPlanned::SpurGear,
@@ -110,6 +117,15 @@ pub(super) fn planned_of(command: &str) -> Option<AsmPlanned> {
         crate::design::explain_belts::V_BELTS => AsmPlanned::VBelts,
         crate::design::explain_belts::SYNC_BELTS => AsmPlanned::SyncBelts,
         crate::design::explain_belts::CHAINS => AsmPlanned::RollerChains,
+        crate::design::explain_calcs::BUTT => AsmPlanned::ButtWeld,
+        crate::design::explain_calcs::FILLET_PLANE => AsmPlanned::FilletWeldPlane,
+        crate::design::explain_calcs::FILLET_SPATIAL => AsmPlanned::FilletWeldSpatial,
+        crate::design::explain_calcs::PLUG => AsmPlanned::PlugWeld,
+        crate::design::explain_calcs::SPOT => AsmPlanned::SpotWeld,
+        crate::design::explain_calcs::PRESS => AsmPlanned::PressFit,
+        crate::design::explain_calcs::CONE => AsmPlanned::ConeJoint,
+        crate::design::explain_calcs::SCREW => AsmPlanned::PowerScrew,
+        crate::design::explain_calcs::FITS => AsmPlanned::LimitsFits,
         _ => return None,
     })
 }
@@ -188,6 +204,11 @@ pub(super) fn revision_from_inputs(
     if kind == record::FRAME_ANALYSIS {
         return Err("Simulate the simulation again, then Publish › Report adds a revision".into());
     }
+    if kind == record::BOLTED {
+        let c: crate::design::bolt::BoltCase = serde_json::from_value(inputs.clone())
+            .map_err(|e| format!("the stored connection: {e}"))?;
+        return Ok(super::bolted_calc::revision(&c));
+    }
     let Some(p) = planned_of(kind) else {
         return Err(format!(
             "this build cannot calculate a {} again",
@@ -233,6 +254,15 @@ fn kind_icon(kind: &str) -> Icon {
         crate::design::explain_springs::BELLEVILLE => Icon::Belleville,
         record::BOLTED => Icon::Bolt,
         record::FRAME_ANALYSIS => Icon::BeamColumn,
+        crate::design::explain_calcs::BUTT => Icon::ButtWeld,
+        crate::design::explain_calcs::FILLET_PLANE => Icon::FilletWeld,
+        crate::design::explain_calcs::FILLET_SPATIAL => Icon::FilletWeldSpatial,
+        crate::design::explain_calcs::PLUG => Icon::PlugWeld,
+        crate::design::explain_calcs::SPOT => Icon::SpotWeld,
+        crate::design::explain_calcs::PRESS => Icon::PressFit,
+        crate::design::explain_calcs::CONE => Icon::ConeJoint,
+        crate::design::explain_calcs::SCREW => Icon::PowerScrew,
+        crate::design::explain_calcs::FITS => Icon::LimitsFits,
         _ => Icon::CalcReport,
     }
 }
@@ -325,6 +355,12 @@ impl CadCraftApp {
         if doc != self.part_id {
             return stored();
         }
+        // A bolted connection's calculation reads the connection's inputs.
+        if rec.kind == record::BOLTED {
+            let id = bolt_of(rec)?;
+            let b = self.assembly()?.bolts.iter().find(|b| b.id == id)?;
+            return serde_json::to_value(b.calc.as_ref()?).ok();
+        }
         for o in &rec.owners {
             if let Some(occ) = o.occurrence {
                 let a = self.assembly()?;
@@ -413,26 +449,37 @@ impl CadCraftApp {
     /// Save Calculation of the open generator: a record without a component
     /// (the panel's values, not applied to the model). One Undo step.
     fn calc_save_dialog(&mut self) {
-        let Some(d) = self.part_planned.as_ref() else {
+        let Some(d) = self.part_planned.clone() else {
             return;
         };
+        self.calc_save_from(
+            &d,
+            "Saved from the open generator; not applied to the model",
+        );
+    }
+
+    /// A record of panel `d`'s calculation without a component, its
+    /// revision noted `note`; one Undo step. False when nothing was saved.
+    pub(super) fn calc_save_from(&mut self, d: &PartDialog, note: &str) -> bool {
         let Some(kind) = kind_of(d) else {
-            return;
+            return false;
         };
         let Some(mut rev) = revision_from_dialog(d, dialog_inputs(d)) else {
-            return;
+            return false;
         };
-        rev.note = "Saved from the open generator; not applied to the model".into();
+        rev.note = note.into();
         let title = d.kind.title().to_owned();
         let doc = self.part_id;
         let r = self.calcs_edit(doc, "Save Calculation", |c| {
             let id = c.add(CalcRecord::new(kind, &title, rev));
             Ok(c.get(id).map(|r| r.name.clone()).unwrap_or_default())
         });
+        let ok = r.is_ok();
         self.file_status = Some(match r {
             Ok(n) => Ok(format!("Save Calculation: {n} kept in Calculations")),
             Err(e) => Err(format!("Save Calculation: {e}")),
         });
+        ok
     }
 
     /// Calculation Report... of a component: the newest record it owns (a
@@ -644,6 +691,22 @@ impl CadCraftApp {
         let Some(rec) = self.calcs(doc).and_then(|c| c.get(id)).cloned() else {
             return;
         };
+        if rec.kind == record::BOLTED {
+            match bolt_of(&rec).filter(|b| {
+                doc == self.part_id
+                    && self
+                        .assembly()
+                        .is_some_and(|a| a.bolts.iter().any(|x| x.id == *b))
+            }) {
+                Some(b) => self.bolt_edit(b),
+                None => {
+                    self.file_status = Some(Err(
+                        "Edit in Generator: the bolted connection is gone".into()
+                    ))
+                }
+            }
+            return;
+        }
         if doc == self.part_id
             && let Some(occ) = rec.owners.iter().find_map(|o| o.occurrence)
             && self.assembly().and_then(|a| a.find(occ)).is_some()

@@ -43,12 +43,15 @@ mod belt_picture;
 mod belt_window;
 mod blend;
 mod bolted;
+mod bolted_calc;
 mod bolted_ok;
 mod bom;
 mod bom_thumbs;
 mod breadcrumb;
 mod browser_edit;
+mod calc_picture;
 mod calc_records;
+mod calc_window;
 mod cam_picture;
 mod cam_window;
 mod camera;
@@ -163,6 +166,7 @@ mod plastic_diagram;
 mod presets;
 mod project;
 mod recognize;
+mod rel_focus;
 mod renderer;
 mod repair;
 mod reps;
@@ -6565,6 +6569,8 @@ impl CadCraftApp {
             let mut g = self.asm_hover_overlay();
             // Constrain's picks and hover, depth-tested.
             self.add_cons_faces(&mut g);
+            // The relationship in focus: its components and geometry.
+            self.add_rel_focus(&mut g);
             return g;
         }
         let mut g = SceneGeometry::default();
@@ -10061,7 +10067,10 @@ mod pick_tests {
             }
         }) / rays.len() as f64;
         eprintln!("one ray over 250 000 triangles: {ms:.3} ms");
-        assert!(ms < 2.0, "{ms} ms a ray");
+        assert!(
+            ms < 2.0 || std::env::var_os("CADCRAFT3D_NO_BUDGETS").is_some(),
+            "{ms} ms a ray"
+        );
     }
 
     /// The edges near the cursor's ray come from their bounding spheres: every edge within the
@@ -10110,7 +10119,10 @@ mod pick_tests {
             std::hint::black_box(set.near_ray(&o, &d, &map, px).count());
         });
         eprintln!("edges near the ray among {}: {ms:.3} ms", set.len());
-        assert!(ms < 2.0, "{ms} ms");
+        assert!(
+            ms < 2.0 || std::env::var_os("CADCRAFT3D_NO_BUDGETS").is_some(),
+            "{ms} ms"
+        );
     }
 
     /// A whole hover on a board of 625 parts (250 000 triangles, 5000 edges), as

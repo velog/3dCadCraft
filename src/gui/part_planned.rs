@@ -1871,6 +1871,15 @@ impl Planned {
                     | super::asm_planned::AsmPlanned::VBelts
                     | super::asm_planned::AsmPlanned::SyncBelts
                     | super::asm_planned::AsmPlanned::RollerChains
+                    | super::asm_planned::AsmPlanned::ButtWeld
+                    | super::asm_planned::AsmPlanned::FilletWeldPlane
+                    | super::asm_planned::AsmPlanned::FilletWeldSpatial
+                    | super::asm_planned::AsmPlanned::PlugWeld
+                    | super::asm_planned::AsmPlanned::SpotWeld
+                    | super::asm_planned::AsmPlanned::PressFit
+                    | super::asm_planned::AsmPlanned::ConeJoint
+                    | super::asm_planned::AsmPlanned::PowerScrew
+                    | super::asm_planned::AsmPlanned::LimitsFits
                     | super::asm_planned::AsmPlanned::Simplify
             ) | Planned::Part(
                 PartPlanned::Emboss
@@ -2608,6 +2617,13 @@ impl PartDialog {
     /// The status-bar prompt: `<Command>: <prompt>`.
     pub(super) fn prompt(&self) -> String {
         let t = self.kind.title();
+        // The Bolted Connection's calculation tabs take no picks.
+        if self.tab > 0 && super::bolted::is_bolted(self) {
+            return format!(
+                "{t}: {}",
+                super::i18n::tr("set the loads and materials, the results below follow them")
+            );
+        }
         match self.flow().current() {
             Some(s) => format!("{t}: {}", super::i18n::tr(s.prompt)),
             None if self.kind.is_import() => {
@@ -3522,6 +3538,9 @@ impl PartDialog {
             Button("Insert Cylinder") if super::shaft::is_shaft(self) => {
                 super::shaft::sections_ui(self, ui);
             }
+            Button("Calculate") if super::bolted::is_bolted(self) => {
+                super::bolted_calc::calc_ui(self, ui);
+            }
             // In the generator's window the results have their own pane.
             Button("Calculate") if super::gear_key::in_window(self) => {}
             Button("Calculate") if super::gear_key::is_spur(self) => {
@@ -3623,13 +3642,15 @@ impl PartDialog {
             Check(label, _) | Num(label, ..) | Combo(label, ..)
                 if super::bolted::row_hidden(self, at.0, label)
                     || super::gear_window::row_hidden(self, at.0, label)
-                    || super::cam_window::row_hidden(self, at.0, label) => {}
+                    || super::cam_window::row_hidden(self, at.0, label)
+                    || super::calc_window::row_hidden(self, at.0, label) => {}
             Check(label, on) => {
                 let off = self
                     .kind
                     .option_off(label, None)
                     .or_else(|| super::bolted::row_off(self, at.0, label))
-                    .or_else(|| super::gear_key::row_later(self, label));
+                    .or_else(|| super::gear_key::row_later(self, label))
+                    .or_else(|| super::calc_window::row_off(self, label));
                 let g = super::explain::generator_of(self);
                 let v = self.bools.entry(at).or_insert(on);
                 let mut changed = None;
@@ -3692,7 +3713,8 @@ impl PartDialog {
                     .kind
                     .option_off(label, None)
                     .or_else(|| super::bolted::row_off(self, at.0, label))
-                    .or_else(|| super::gear_key::row_later(self, label));
+                    .or_else(|| super::gear_key::row_later(self, label))
+                    .or_else(|| super::calc_window::row_off(self, label));
                 // Frame panels: the section table's lists (gui/frame.rs); Bolted
                 // Connection: the thread and library lists (gui/bolted.rs).
                 let list: Vec<String> = super::frame::frame_combo(self, at.0, label)
@@ -3755,12 +3777,22 @@ impl PartDialog {
                         if super::plastic::row_off(self, k, at.0, label))
                     || super::gear_key::guide_computes(self, at.0, label);
                 let why = super::bolted::row_off(self, at.0, label)
-                    .or_else(|| super::gear_key::row_later(self, label));
+                    .or_else(|| super::gear_key::row_later(self, label))
+                    .or_else(|| super::calc_window::row_off(self, label));
                 let v = self.nums.entry(at).or_insert(def);
                 let on = !off && why.is_none();
                 let r = ui.add_enabled_ui(on, |ui| {
                     // A disabled field is no input of the value next to the cursor.
-                    let field = ExprValue::new(v).suffix(unit);
+                    // ` mm` and `°` are lengths and angles; any other
+                    // suffix (` N`, ` MPa`, ` %`) is a quantity shown with
+                    // its unit, where a typed `2 kN` converts.
+                    let label_unit = unit.trim();
+                    let field = if label_unit.is_empty() || label_unit == "mm" || unit.contains('°')
+                    {
+                        ExprValue::new(v).suffix(unit)
+                    } else {
+                        ExprValue::new(v).unit(label_unit)
+                    };
                     ui.add(if on { field.cursor(label) } else { field });
                 });
                 if let Some(t) = why {
@@ -4288,6 +4320,7 @@ impl CadCraftApp {
                                 super::pin_picture::picture(&mut d, ui);
                                 super::belt_picture::picture(&mut d, ui);
                                 super::spring_picture::picture(&mut d, ui);
+                                super::calc_picture::picture(&mut d, ui);
                                 super::gear_key::results_pane(&mut d, ui);
                             });
                     });
@@ -4566,6 +4599,21 @@ impl CadCraftApp {
                 | super::asm_planned::AsmPlanned::RollerChains,
             ) => {
                 if self.design_ok(&d) {
+                    self.part_planned = None;
+                }
+            }
+            Planned::Asm(
+                super::asm_planned::AsmPlanned::ButtWeld
+                | super::asm_planned::AsmPlanned::FilletWeldPlane
+                | super::asm_planned::AsmPlanned::FilletWeldSpatial
+                | super::asm_planned::AsmPlanned::PlugWeld
+                | super::asm_planned::AsmPlanned::SpotWeld
+                | super::asm_planned::AsmPlanned::PressFit
+                | super::asm_planned::AsmPlanned::ConeJoint
+                | super::asm_planned::AsmPlanned::PowerScrew
+                | super::asm_planned::AsmPlanned::LimitsFits,
+            ) => {
+                if self.calc_ok(&d) {
                     self.part_planned = None;
                 }
             }

@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 use super::explain::{BEARING, GEARS, KEY, SHAFT, SPRING};
+use super::explain_calcs::{BUTT, CONE, FITS, PRESS, SCREW};
 
 /// One calculator's reference file.
 #[derive(Clone, Debug, Deserialize)]
@@ -107,6 +108,30 @@ const FILES: &[(&str, &str)] = &[
     (
         SPRING,
         include_str!("../../tests/data/calc_reference/spring.json"),
+    ),
+    (
+        super::record::BOLTED,
+        include_str!("../../tests/data/calc_reference/bolted.json"),
+    ),
+    (
+        BUTT,
+        include_str!("../../tests/data/calc_reference/welds.json"),
+    ),
+    (
+        PRESS,
+        include_str!("../../tests/data/calc_reference/press_fit.json"),
+    ),
+    (
+        CONE,
+        include_str!("../../tests/data/calc_reference/cone_joint.json"),
+    ),
+    (
+        SCREW,
+        include_str!("../../tests/data/calc_reference/power_screw.json"),
+    ),
+    (
+        FITS,
+        include_str!("../../tests/data/calc_reference/limits_fits.json"),
     ),
 ];
 
@@ -496,7 +521,169 @@ pub fn evaluate(calculator: &str, c: &Case) -> Out {
             put("mean_radius", r);
             put("active", n);
         }
+        (super::record::BOLTED, "nut_factor") => put(
+            "k",
+            super::bolt::nut_factor(
+                i("d")?,
+                i("p")?,
+                i("mu")?,
+                i("mu_c")?,
+                i("bearing")?,
+                i("hole")?,
+            ),
+        ),
+        (super::record::BOLTED, "preload") => {
+            let t = super::bolt::thread(i("d")?, i("p")?, o("unified", 0.0) > 0.5);
+            let nominal = i("fraction")? * i("fty")? * t.at;
+            let (min, max) = super::bolt::preload_bounds(nominal, i("scatter")?);
+            put("at", t.at);
+            put("nominal", nominal);
+            put("min", min);
+            put("max", max);
+        }
+        (super::record::BOLTED, "joint_stiffness") => put(
+            "kj",
+            super::bolt::joint_stiffness(
+                i("d")?,
+                i("e")?,
+                i("grip")?,
+                i("bearing")?,
+                i("hole")?,
+                0.0,
+            ),
+        ),
+        (super::record::BOLTED, "pullout") => {
+            let t = super::bolt::thread(i("d")?, i("p")?, false);
+            put(
+                "load",
+                super::bolt::pullout(t.d2, 0.577 * i("fty")?, i("engagement")?),
+            );
+        }
         (SPRING, "safe_stress") => put("stress", super::spring::safe_stress(i("wire")?)),
+        (BUTT, "butt") => {
+            use super::weld::{ButtDesign, ButtWeld, Strength};
+            let w = ButtWeld {
+                design: match o("design", 0.0) as i64 {
+                    1 => ButtDesign::Oblique,
+                    2 => ButtDesign::Tube,
+                    _ => ButtDesign::Plate,
+                },
+                thickness: o("s", 10.0),
+                width: o("b", 100.0),
+                angle: o("angle", 90.0),
+                tube_d: o("d", 60.0),
+                tube_t: o("t", 4.0),
+                force: o("force", 0.0),
+                shear: o("shear", 0.0),
+                moment_in_plane: o("m1", 0.0),
+                moment_out: o("m2", 0.0) + o("torque", 0.0),
+            };
+            let r = w.calculate(&Strength::default())?;
+            put("sigma", r.stresses.normal);
+            put("tau", r.stresses.shear);
+            put("reduced", r.stresses.reduced);
+        }
+        (BUTT, "fillet") => {
+            use super::weld::{FilletWeld, Group, Strength};
+            let w = FilletWeld {
+                group: Group::ALL
+                    .get(o("group", 0.0) as usize)
+                    .copied()
+                    .unwrap_or_default(),
+                throat: i("a")?,
+                width: o("b", 0.0),
+                height: o("h", 0.0),
+                diameter: o("d", 0.0),
+                force: o("force", 0.0),
+                arm: o("arm", 0.0),
+                force_x: o("fx", 0.0),
+                torque: o("torque", 0.0),
+                normal: o("normal", 0.0),
+                moment_x: o("mx", 0.0),
+                moment_y: o("my", 0.0),
+            };
+            let r = w.calculate(&Strength::default())?;
+            put("sigma", r.stresses.normal);
+            put("tau", r.stresses.shear);
+            put("area", r.area);
+        }
+        (PRESS, "pressure") => {
+            use super::hub::{Material, PressFit};
+            let m = Material {
+                e: i("e")?,
+                nu: i("nu")?,
+                yield_strength: 1.0e12,
+                alpha: 1.0e-5,
+            };
+            let f = PressFit {
+                d: i("d")?,
+                di: o("di", 0.0),
+                dh: i("dh")?,
+                hub: m,
+                shaft: m,
+                ..PressFit::default()
+            };
+            let p = i("delta")? / f.compliance();
+            put("pressure", p);
+            put("shaft_bore", f.stress_per_pressure().1 * p);
+        }
+        (PRESS, "heating") => put(
+            "rise",
+            super::hub::temperature_change(i("expand")?, i("d")?, i("alpha")?),
+        ),
+        (CONE, "capacity") => {
+            use super::hub::{ConeJoint, ConeSize};
+            let a = i("half_angle")?;
+            let dm = i("dm")?;
+            let c = ConeJoint {
+                size: ConeSize::Angle,
+                half_angle: a,
+                d_large: dm + a.to_radians().tan(),
+                length: 1.0,
+                dh: 10.0 * dm,
+                axial: i("axial")?,
+                friction: i("mu")?,
+                ..ConeJoint::default()
+            };
+            let r = c.calculate()?;
+            put("torque", r.torque_capacity);
+            put("force_at_radius", 2.0 * r.torque_capacity / r.dm);
+        }
+        (SCREW, "screw") => {
+            use super::power_screw::{PowerScrew, Profile};
+            let s = PowerScrew {
+                profile: match o("profile", 0.0) as i64 {
+                    1 => Profile::Acme,
+                    2 => Profile::Square,
+                    _ => Profile::Trapezoidal,
+                },
+                d: i("d")?,
+                pitch: i("p")?,
+                starts: o("starts", 1.0),
+                force: i("force")?,
+                friction: i("mu")?,
+                collar_friction: o("collar_mu", 0.0),
+                collar: o("collar", 0.0),
+                length: o("length", 0.0),
+                allowed_pressure: 1.0e12,
+                ..PowerScrew::default()
+            };
+            let r = s.calculate()?;
+            put("efficiency", r.efficiency);
+            put("tan_lead", r.lead_angle.tan());
+            put("raise", r.raise);
+            put("lower", r.lower);
+        }
+        (FITS, "fit") => {
+            use crate::drawing::fits::{HOLES, SHAFTS};
+            let h = HOLES.get(i("hole")? as usize).ok_or("no such hole code")?;
+            let s = SHAFTS
+                .get(i("shaft")? as usize)
+                .ok_or("no such shaft code")?;
+            let f = super::limits_fits::fit(i("size")?, h, s)?;
+            put("min_um", f.min_clearance * 1000.0);
+            put("max_um", f.max_clearance * 1000.0);
+        }
         _ => {
             return Err(format!(
                 "{}: no calculation {} for {calculator}",

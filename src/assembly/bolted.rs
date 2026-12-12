@@ -90,6 +90,29 @@ pub fn sizes(st: &Standards, thread: &str) -> Vec<String> {
         .collect()
 }
 
+/// The sizes of thread type `thread` a strength calculation's design modes
+/// may choose (smallest first), each with its pitch and clearance hole.
+pub fn calc_sizes(
+    st: &Standards,
+    thread: &str,
+    fit: FastenerFit,
+) -> Vec<crate::design::bolt::Size> {
+    let mut v: Vec<crate::design::bolt::Size> = sizes(st, thread)
+        .into_iter()
+        .filter_map(|s| {
+            let h = hole_sizes(st, thread, &s, fit)?;
+            Some(crate::design::bolt::Size {
+                name: s,
+                d: h.major,
+                p: h.pitch,
+                hole: h.clearance,
+            })
+        })
+        .collect();
+    v.sort_by(|a, b| a.d.total_cmp(&b.d));
+    v
+}
+
 /// Where the bolt's axis is on the start plane (spec 6.2 §3.2).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Reference {
@@ -759,6 +782,12 @@ pub struct BoltedConnection {
     /// default: each fastener's axis Mate holds its turn (owner 2026-11-08).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub free_turn: bool,
+    /// The Calculation tab's inputs and the joint they were found for, as at
+    /// OK (spec 6.2 §3.7; additive field, no format revision: an old build
+    /// drops it). Its calculation record (`design::record::BOLTED`, owned by
+    /// `bolt:<id>`) is out of date when this changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calc: Option<Box<crate::design::bolt::BoltCase>>,
 }
 
 fn is_zero(v: &u32) -> bool {
@@ -1953,6 +1982,7 @@ mod tests {
             holes: Vec::new(),
             drilled: Vec::new(),
             free_turn: false,
+            calc: None,
         }
     }
 

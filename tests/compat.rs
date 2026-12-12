@@ -4357,6 +4357,7 @@ fn bolted_r66() -> Project {
             holes: Vec::new(),
             drilled: Vec::new(),
             free_turn: false,
+            calc: None,
         },
     };
     bolted::make(&mut p, asm, m).unwrap();

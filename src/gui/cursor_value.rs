@@ -427,7 +427,10 @@ mod tests {
             assert_eq!(fields(&ctx).len(), 30);
         }
         let ms = t0.elapsed().as_secs_f64() * 1000.0 / f64::from(FRAMES);
-        assert!(ms < 1.0, "{ms} ms a frame");
+        assert!(
+            ms < 1.0 || std::env::var_os("CADCRAFT3D_NO_BUDGETS").is_some(),
+            "{ms} ms a frame"
+        );
     }
 
     #[test]

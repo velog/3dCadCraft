@@ -36,7 +36,9 @@ pub(super) struct RelGlyphs {
     pub all: bool,
     /// Show Joints: every joint is shown.
     pub joints: bool,
-    /// The glyphs as drawn last (for the pointer).
+    /// The relationships in focus this frame (`rel_focus_ids`): shown with their value.
+    pub focus: Vec<u32>,
+    /// The glyphs and value labels as drawn last (for the pointer).
     spots: Vec<(Rect, u32)>,
     /// The frame members' glyphs as drawn last (frame document ids).
     members: Vec<(Rect, u32)>,
@@ -49,8 +51,9 @@ pub(super) struct RelGlyphs {
     drag: Option<GlyphDrag>,
     /// The geometry of a relationship's end: by (relationship, second end), with the
     /// part's signature and the reference it was resolved from. Finding a face's centre
-    /// walks its triangles: not for every frame (rule 20).
-    local: HashMap<(u32, bool), (String, String, Geom)>,
+    /// walks its triangles: not for every frame (rule 20). `None`: the geometry is gone
+    /// (looked for once per signature, not each frame).
+    local: HashMap<(u32, bool), (String, String, Option<Geom>)>,
 }
 
 /// A drag of a joint's glyph: its value follows the pointer.
@@ -75,12 +78,13 @@ const TURN_PER_PX: Real = 1.0;
 impl RelGlyphs {
     /// Any relationship shown.
     pub fn shown(&self) -> bool {
-        !self.of.is_empty() || self.sick || self.all || self.joints
+        !self.of.is_empty() || self.sick || self.all || self.joints || !self.focus.is_empty()
     }
 
     /// Is relationship `c` shown (`sick`: it is sick now)?
     fn shows(&self, c: &relation::Constraint, sick: bool) -> bool {
         self.of.iter().any(|o| c.uses(*o))
+            || self.focus.contains(&c.id)
             || (self.sick && sick)
             || (self.all && !c.kind.is_joint())
             || (self.joints && c.kind.is_joint())
@@ -88,12 +92,12 @@ impl RelGlyphs {
 }
 
 /// Whether a relationship's value is an angle (joints and Mates of axes measure a turn).
-fn is_angle(kind: ConstraintKind, axes: bool) -> bool {
+pub(super) fn is_angle(kind: ConstraintKind, axes: bool) -> bool {
     axes || matches!(kind, ConstraintKind::Angle | ConstraintKind::Rotational)
 }
 
 /// Does `c` have a value to show and type next to its glyph?
-fn has_value(c: &relation::Constraint, axes: bool) -> bool {
+pub(super) fn has_value(c: &relation::Constraint, axes: bool) -> bool {
     if c.kind.is_joint() {
         c.kind.joint_value().is_some()
     } else {
@@ -257,8 +261,8 @@ impl CadCraftApp {
             }
             return;
         }
-        self.cons.selected = Some(id);
-        self.cons.more.clear();
+        // The browser opens at its row (spec 3.1 §3.2c).
+        self.select_relation(id, None);
     }
 
     /// Show Constraints (`joints` false) or Show Joints: on or off.
@@ -307,7 +311,7 @@ impl CadCraftApp {
 
     /// The value relationship `c` has as the components stand (the cached ends'
     /// geometry, no face walk): an offset, an angle, a joint's turn or slide.
-    fn relation_value_now(&mut self, c: &relation::Constraint) -> Option<Real> {
+    pub(super) fn relation_value_now(&mut self, c: &relation::Constraint) -> Option<Real> {
         let (a, ta) = self.relation_local(c.id, false, &c.a)?;
         let (b, tb) = self.relation_local(c.id, true, &c.b)?;
         let (a, b) = (
@@ -323,7 +327,7 @@ impl CadCraftApp {
     }
 
     /// Is `c` a Mate / Flush of axes (its value is the turn about them)?
-    fn relation_axes(&mut self, c: &relation::Constraint) -> bool {
+    pub(super) fn relation_axes(&mut self, c: &relation::Constraint) -> bool {
         let (Some(a), Some(b)) = (
             self.relation_local(c.id, false, &c.a),
             self.relation_local(c.id, true, &c.b),
@@ -588,54 +592,11 @@ impl CadCraftApp {
         true
     }
 
-    /// The right-click menu of a glyph.
+    /// The right-click menu of a glyph: the relationship's menu (`rel_focus`), as in the
+    /// browser, with Hide All.
     pub(super) fn relation_glyph_menu(&mut self, ui: &mut egui::Ui, id: u32) {
-        let Some(c) = self.assembly().and_then(|a| a.constraint(id)).cloned() else {
-            return;
-        };
-        let suppressed = c.suppressed;
-        let axes = self.relation_axes(&c);
-        if ui.button("Edit").clicked() {
-            self.edit_constraint(id);
-            ui.close();
-        }
-        if ((c.kind.is_joint() && c.kind.joint_value().is_some()) || axes)
-            && ui
-                .button(if c.locked { "Unlock" } else { "Lock" })
-                .clicked()
-        {
-            self.toggle_relation_lock(id);
-            ui.close();
-        }
-        if has_value(&c, axes) || c.kind.joint_value().is_some() {
-            if ui.button("Limits...").clicked() {
-                self.edit_constraint(id);
-                ui.close();
-            }
-            if ui.button("Drive...").clicked() {
-                self.open_drive(id);
-                ui.close();
-            }
-        }
-        if flipped(&c).is_some() && ui.button("Flip").clicked() {
-            self.flip_relation(id);
-            ui.close();
-        }
-        if ui
-            .button(if suppressed { "Unsuppress" } else { "Suppress" })
-            .clicked()
-        {
-            self.toggle_constraint_suppress(id);
-            ui.close();
-        }
-        if ui.button("Delete").clicked() {
-            self.delete_constraint(id);
-            ui.close();
-        }
-        ui.separator();
-        if ui.button("Hide All").clicked() {
-            self.hide_relationships();
-            ui.close();
+        if let Some(cmd) = self.relation_menu(ui, id, None, true) {
+            self.run_rel_cmd(cmd);
         }
     }
 
@@ -652,7 +613,12 @@ impl CadCraftApp {
 
     /// The geometry of the end `second` of relationship `id` in its occurrence (cached by
     /// the part's signature) and that occurrence's placement.
-    fn relation_local(&mut self, id: u32, second: bool, r: &GeomRef) -> Option<(Geom, Transform3)> {
+    pub(super) fn relation_local(
+        &mut self,
+        id: u32,
+        second: bool,
+        r: &GeomRef,
+    ) -> Option<(Geom, Transform3)> {
         let t = if r.occurrence() == relation::ASSEMBLY {
             Transform3::identity()
         } else {
@@ -670,14 +636,14 @@ impl CadCraftApp {
             && *s == signature
             && *l == label
         {
-            return Some((*g, t));
+            return g.map(|g| (g, t));
         }
-        let g = self.asm_local_geom(r).ok()?;
+        let g = self.asm_local_geom(r).ok();
         self.cons
             .glyphs
             .local
             .insert((id, second), (signature, label, g));
-        Some((g, t))
+        g.map(|g| (g, t))
     }
 
     /// The glyphs of the relationships shown: one at each end, joined by a thin line; the
@@ -691,6 +657,7 @@ impl CadCraftApp {
         self.cons.glyphs.spots.clear();
         self.cons.glyphs.members.clear();
         self.cons.glyphs.value_at = None;
+        self.cons.glyphs.focus = self.rel_focus_ids();
         if !self.cons.glyphs.shown() {
             return;
         }
@@ -708,7 +675,9 @@ impl CadCraftApp {
         let colours = super::theme::canvas();
         let mut spots: Vec<(Rect, u32)> = Vec::new();
         let mut under = None;
+        let mut glyph_at: Vec<(u32, Pos2)> = Vec::new();
         for c in &list {
+            let focused = self.cons.glyphs.focus.contains(&c.id);
             let mut ends: Vec<Pos2> = Vec::new();
             for (second, r) in [(false, &c.a), (true, &c.b)] {
                 if let Some(p) = self.relation_end(c.id, second, r) {
@@ -733,9 +702,27 @@ impl CadCraftApp {
                 colours.dimension
             };
             if let [p, q] = ends[..] {
-                painter.line_segment([p, q], Stroke::new(1.0, colour));
+                let w = if focused { 2.0 } else { 1.0 };
+                painter.line_segment([p, q], Stroke::new(w, colour));
             }
-            for at in ends {
+            // The value where a dimension's text would stand: between the ends.
+            let label_at = match ends[..] {
+                [p, q] => Some(p + (q - p) / 2.0 + Vec2::new(0.0, -GLYPH.y * 2.5)),
+                [p] => Some(p + Vec2::new(0.0, -GLYPH.y * 2.5)),
+                _ => None,
+            };
+            let sick_now = sick.contains_key(&c.id);
+            for (k, at) in ends.into_iter().enumerate() {
+                // In focus: each end in its side's colour (Constrain's picks).
+                let colour = if focused && !sick_now {
+                    if k == 0 {
+                        super::constrain::CONS_FIRST
+                    } else {
+                        super::constrain::CONS_SECOND
+                    }
+                } else {
+                    colour
+                };
                 let mut r = Rect::from_center_size(at, GLYPH * 2.0);
                 // Several at one place stand side by side.
                 while spots.iter().any(|(o, _)| o.intersects(r)) {
@@ -756,6 +743,9 @@ impl CadCraftApp {
                     colour,
                 );
                 spots.push((r, c.id));
+                if k == 0 {
+                    glyph_at.push((c.id, r.center()));
+                }
                 if self.cons.selected == Some(c.id) && self.cons.glyphs.value_at.is_none() {
                     self.cons.glyphs.value_at = Some((c.id, r.left_bottom() + Vec2::new(0.0, 4.0)));
                 }
@@ -763,7 +753,17 @@ impl CadCraftApp {
                     under = Some(c.clone());
                 }
             }
+            if focused && let Some(at) = label_at {
+                if self.cons.selected == Some(c.id) {
+                    // Selected: the field stands where the label would (rule 13).
+                    self.cons.glyphs.value_at = Some((c.id, at - Vec2::new(45.0, 12.0)));
+                } else if let Some(r) = self.rel_value_label(painter, c, at, colour) {
+                    // A click on the label selects it, and its field opens there.
+                    spots.push((r, c.id));
+                }
+            }
         }
+        self.link_label(painter, &glyph_at);
         let member_under = self.member_glyphs(painter, rect, pointer, &spots);
         self.cons.glyphs.spots = spots;
         if let (Some(text), Some(p)) = (member_under, pointer)

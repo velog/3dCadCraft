@@ -29,8 +29,9 @@ use crate::kernel::{Point3, Vector3};
 use crate::part::hole::FastenerFit;
 use crate::part::standards::Standards;
 
-/// The tooltip of the Calculation and Fatigue Calculation rows.
-const CALC_TIP: &str = "Strength check: comes after the geometry (spec 6.2 §3.7)";
+/// The tooltip of the Templates Library (the presets row stands for it).
+const TEMPLATES_TIP: &str =
+    "Templates Library: the presets row keeps the panel's values (spec 6.2 §3.6)";
 /// Plates closer than this are one stack (mm).
 const STACK_TOL: f64 = 0.05;
 /// A **+** or the length arrow in the view is hit this close (px).
@@ -74,6 +75,8 @@ pub(super) struct PlateRow {
     pub component: crate::document::DocRef,
     pub face: Option<String>,
     pub local: Point3,
+    /// Its part's material (the Calculation tab's From the parts).
+    pub material: Option<String>,
 }
 
 /// The Component Library window opened for the stack: which place, whether
@@ -171,6 +174,10 @@ pub(super) struct BoltPanel {
     pub radius_for: Option<String>,
     /// Edit: the stored Radius stays when the reference first arrives.
     pub keep_radius: bool,
+    /// The Bolt Material the strength rows were last filled from.
+    pub grade_for: Option<usize>,
+    /// The number of axes Number of Bolts was last set to.
+    pub count_for: Option<usize>,
 }
 
 impl std::fmt::Debug for Ghost {
@@ -310,6 +317,9 @@ pub(super) fn placement_done(d: &PartDialog) -> bool {
 
 /// The lists of Bolted Connection's drop-downs that come from the tables.
 pub(super) fn combo(d: &PartDialog, ti: usize, label: &str) -> Option<Vec<String>> {
+    if is_bolted(d) && ti == 1 && label == "Material" {
+        return Some(super::bolted_calc::plate_materials());
+    }
     if !is_bolted(d) || ti != 0 {
         return None;
     }
@@ -362,11 +372,8 @@ pub(super) fn row_off(d: &PartDialog, ti: usize, label: &str) -> Option<&'static
     if !is_bolted(d) {
         return None;
     }
-    if ti > 0 {
-        return Some(CALC_TIP);
-    }
-    let _ = label;
-    None
+    let _ = ti;
+    (label == "Templates Library").then_some(TEMPLATES_TIP)
 }
 
 /// The family of the library named `name` (`ISO 4017`), if it fits `role`.
@@ -1259,6 +1266,9 @@ impl CadCraftApp {
         }
         self.bolt_follow_pattern();
         self.bolt_default_radius();
+        if let Some(d) = self.part_planned.as_mut() {
+            super::bolted_calc::follow(d);
+        }
         let Some(d) = self.part_planned.as_ref().filter(|d| is_bolted(d)) else {
             return;
         };
@@ -1382,6 +1392,9 @@ impl CadCraftApp {
                         component: part.component,
                         face: self.face_name_pub(part, p.entry),
                         local: part.place.inverse() * (a.at + a.dir * p.from),
+                        material: self
+                            .with_part(part.component, |p| p.material.clone())
+                            .flatten(),
                     }
                 })
                 .collect();
@@ -2399,7 +2412,7 @@ mod tests {
         for (i, c) in colours.iter().enumerate() {
             assert!(!colours[..i].contains(c), "{colours:?}");
         }
-        assert!(row_off(&d, 1, "Max. Axial Force").is_some());
+        assert!(row_off(&d, 1, "Max. Axial Force").is_none());
         assert!(!placement_done(&d));
     }
 
