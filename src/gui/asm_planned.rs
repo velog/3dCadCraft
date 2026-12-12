@@ -2268,6 +2268,23 @@ impl CadCraftApp {
                 self.draw_geom(painter, rect, g, shaft.gamma_multiply(0.6));
             }
         }
+        // Their arm centres and sliding directions as well.
+        let arm = d.sel_color(super::belt_window::ARM);
+        let slide = d.sel_color(super::belt_window::SLIDE);
+        use crate::design::belt_layout::Place;
+        for (i, r) in d.belt.rows.iter().enumerate() {
+            if i == d.belt.current {
+                continue;
+            }
+            let (pick, col) = match r.place {
+                Place::Rotation => (d.belt.arms.get(i), arm),
+                Place::ControlledSliding => (d.belt.slides.get(i), slide),
+                _ => continue,
+            };
+            if let Some(Some((_, g))) = pick {
+                self.draw_geom(painter, rect, g, col.gamma_multiply(0.6));
+            }
+        }
         if let (Some(p), Some(cur)) = (pointer, d.flow().current())
             && let Ok(g) = self.planned_geom_at(p, rect, cur.accepts)
         {

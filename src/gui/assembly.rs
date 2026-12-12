@@ -83,6 +83,10 @@ pub(super) struct AsmDrag {
 /// A picking mesh with the signature it was built for.
 type CachedMesh = (String, Arc<PickMesh>);
 
+/// Each belt or chain drive's seat coordinate systems: (belt occurrence, UCS
+/// ids of the Assembly Features part).
+pub(super) type DriveSeats = std::rc::Rc<Vec<(u32, Vec<String>)>>;
+
 /// The assembly environment's UI state.
 #[derive(Default)]
 pub(super) struct AsmUi {
@@ -166,6 +170,10 @@ pub(super) struct AsmUi {
     /// (`assembly::browser::key` + the linked files): rebuilt only when it
     /// changes, never walked per row.
     pub tree_rows: Option<(u64, std::rc::Rc<crate::assembly::browser::Rows>)>,
+    /// Each belt or chain drive's seat coordinate systems (belt occurrence,
+    /// UCS ids) and the key they were found for: listed under the belt in
+    /// the browser, found again only when the assembly changes (rule 20).
+    pub drive_seats: Option<(u64, DriveSeats)>,
     /// The (selection, hover) the scene was last built with.
     scene_state: (Vec<u32>, Option<u32>),
     /// The (hovered occurrence, hovered feature / face) the overlay was last built with.
@@ -2705,6 +2713,9 @@ impl CadCraftApp {
         }
         if self.asm.drag.is_some() && !response.dragged() {
             self.asm.drag = None;
+            // A belt follows the shafts or the tensioner the drag moved
+            // (never during the drag: rule 20); part of the drag's Undo step.
+            self.belt_drives_follow();
             self.history.break_coalescing();
             busy = false;
             // A drag's solves do not work out what stays free.

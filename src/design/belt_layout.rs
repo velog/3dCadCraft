@@ -500,6 +500,107 @@ pub fn length_at(path: &Path, centres: &[P2]) -> Result<f64, String> {
     Ok(belt::path(&ps)?.length())
 }
 
+/// The label a row's field is stored under (`design::ElementValue`s of the
+/// Design tab): `Pulley <k> <field>`, k from 1.
+pub fn value_key(k: usize, field: &str) -> String {
+    format!("Pulley {} {field}", k + 1)
+}
+
+/// The Lock Belt Length option's label.
+pub const LOCK: &str = "Lock Belt Length";
+
+/// The pulley list as values stored with a drive's parts (read back by
+/// [`rows_from_values`]).
+pub fn rows_to_values(rows: &[Row]) -> Vec<crate::design::ElementValue> {
+    use crate::design::ElementValue as V;
+    let num = |label: String, n: f64| V {
+        tab: 0,
+        label,
+        num: Some(n),
+        index: None,
+        check: None,
+    };
+    let mut out = vec![num("Pulleys".into(), rows.len() as f64)];
+    for (k, r) in rows.iter().enumerate() {
+        let key = |f: &str| value_key(k, f);
+        out.push(V {
+            index: Some(usize::from(r.kind == Kind::Flat)),
+            num: None,
+            ..num(key("Type"), 0.0)
+        });
+        out.push(V {
+            check: Some(r.outside),
+            num: None,
+            ..num(key("Outside"), 0.0)
+        });
+        out.push(V {
+            index: Some(r.place.index()),
+            num: None,
+            ..num(key("Placement"), 0.0)
+        });
+        for (f, x) in [
+            ("Size", r.size),
+            ("Bore", r.bore),
+            ("X", r.at[0]),
+            ("Y", r.at[1]),
+            ("Angle", r.angle),
+            ("Pivot X", r.pivot[0]),
+            ("Pivot Y", r.pivot[1]),
+        ] {
+            out.push(num(key(f), x));
+        }
+    }
+    out
+}
+
+/// The pulley list stored with a drive's parts (`Pulleys` and the
+/// `Pulley <k> …` values; `None`: a drive saved before the list).
+pub fn rows_from_values(values: &[crate::design::ElementValue]) -> Option<Vec<Row>> {
+    let get = |label: &str| values.iter().find(|x| x.tab == 0 && x.label == label);
+    let num = |label: &str| get(label).and_then(|x| x.num);
+    let idx = |label: &str| get(label).and_then(|x| x.index);
+    let chk = |label: &str| get(label).and_then(|x| x.check);
+    let n = num("Pulleys")? as usize;
+    let mut rows = Vec::with_capacity(n);
+    for k in 0..n {
+        let key = |f: &str| value_key(k, f);
+        let at = [num(&key("X")).unwrap_or(0.0), num(&key("Y")).unwrap_or(0.0)];
+        rows.push(Row {
+            kind: if idx(&key("Type")) == Some(1) {
+                Kind::Flat
+            } else {
+                Kind::Pulley
+            },
+            outside: chk(&key("Outside")).unwrap_or(false),
+            size: num(&key("Size")).unwrap_or(0.0),
+            bore: num(&key("Bore")).unwrap_or(0.0),
+            place: Place::ALL[idx(&key("Placement")).unwrap_or(0).min(4)],
+            at,
+            angle: num(&key("Angle")).unwrap_or(0.0),
+            pivot: [
+                num(&key("Pivot X")).unwrap_or(at[0]),
+                num(&key("Pivot Y")).unwrap_or(at[1] - 100.0),
+            ],
+        });
+    }
+    Some(rows)
+}
+
+/// Whether the values stored with a drive lock the belt's length.
+pub fn locked(values: &[crate::design::ElementValue]) -> bool {
+    values
+        .iter()
+        .find(|x| x.tab == 0 && x.label == LOCK)
+        .and_then(|x| x.check)
+        .unwrap_or(false)
+}
+
+/// Why the rows make no belt, by row: the path's fault (`belt::Fault`, rows
+/// in list order) — `None` when the belt runs round them.
+pub fn fault(kind: DriveKind, rows: &[Row]) -> Option<belt::Fault> {
+    belt::path_or_fault(&drive(kind, rows).pulleys()).err()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -637,5 +738,33 @@ mod tests {
         drive(vkind(), &rows)
             .path()
             .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    /// The list stored with the parts reads back as it was, Lock Belt
+    /// Length with it; a list the belt cannot run round names its rows.
+    #[test]
+    fn rows_round_trip_and_faults_name_rows() {
+        let mut rows = default_rows(300.0);
+        let (k, mut t) = new_idler(vkind(), &rows);
+        t.place = Place::Rotation;
+        t.pivot = [150.0, -80.0];
+        rows.insert(k, t);
+        let mut values = rows_to_values(&rows);
+        assert!(!locked(&values));
+        values.push(crate::design::ElementValue {
+            tab: 0,
+            label: LOCK.into(),
+            num: None,
+            index: None,
+            check: Some(true),
+        });
+        assert_eq!(rows_from_values(&values), Some(rows.clone()));
+        assert!(locked(&values));
+        assert!(fault(vkind(), &rows).is_none());
+        // The idler pushed into pulley 1.
+        rows[k].at = rows[0].at;
+        rows[k].at[0] += 1.0;
+        let f = fault(vkind(), &rows).unwrap_or_else(|| panic!("no fault"));
+        assert!(f.members.contains(&k) || f.members.contains(&0), "{f:?}");
     }
 }

@@ -21,6 +21,9 @@ use crate::design::belt_library::{self as lib, Entry};
 use crate::design::belt_model::DriveKind;
 use crate::design::chain;
 
+/// A pulley row being dragged to another place in the list (its index).
+struct RowDrag(usize);
+
 /// The section picture's size in the list and on the Belt row.
 const ICON: Vec2 = Vec2::new(36.0, 22.0);
 
@@ -259,7 +262,7 @@ impl PartDialog {
             .spacing([8.0, 6.0])
             .show(ui, |ui| {
                 for (ri, r) in rows.iter().enumerate().skip(split + 1) {
-                    if matches!(*r, Row::Sel(bw::SHAFT, ..)) {
+                    if matches!(*r, Row::Sel(k, ..) if bw::ROW_SELECTORS.contains(&k)) {
                         continue;
                     }
                     self.row(ui, (ti, ri), r, flow, ev);
@@ -426,14 +429,27 @@ impl PartDialog {
         );
         let ink = ui.visuals().text_color();
         let n = self.belt.rows.len();
+        // A row the belt cannot run round is red, with the reason (the
+        // path's fault names the rows in the list's order).
+        let fault = kind.and_then(|k| layout::fault(k, &self.belt.rows));
+        let red = super::theme::tokens().error;
         let mut act: Option<(usize, u8)> = None;
+        let mut dropped: Option<(usize, usize)> = None;
         for i in 0..n {
             let r = self.belt.rows[i];
             let sel = i == self.belt.current;
-            ui.horizontal(|ui| {
+            let bad = fault.as_ref().filter(|f| f.members.contains(&i));
+            let line = ui.horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
-                paint_member(ui.painter(), rect, which, &r, ink);
+                paint_member(ui.painter(), rect, which, &r, if bad.is_some() { red } else { ink });
                 let text = describe(which, i, &r, sizes.get(i).copied().unwrap_or(r.size));
+                let tip = match bad {
+                    Some(f) => format!("{text}\n{}", super::i18n::tr(&f.to_string())),
+                    None => format!(
+                        "{text}\n{}",
+                        super::i18n::tr("Drag the row to change the travel order")
+                    ),
+                };
                 // The row's buttons from the right edge, the description in
                 // what is left (cut with an ellipsis, whole on hover).
                 // The panel may be wider than what shows: keep to the visible
@@ -468,17 +484,70 @@ impl PartDialog {
                         act = Some((i, 1));
                     }
                     let w = ui.available_width().max(60.0);
+                    let label = if bad.is_some() {
+                        egui::RichText::new(&text).color(red)
+                    } else {
+                        egui::RichText::new(&text)
+                    };
                     let l = ui
                         .add_sized(
                             [w, 20.0],
-                            egui::Button::selectable(sel, egui::RichText::new(&text)).truncate(),
+                            egui::Button::selectable(sel, label).truncate(),
                         )
-                        .on_hover_text(&text);
+                        .interact(Sense::click_and_drag())
+                        .on_hover_text(&tip);
+                    // Drag a row to another place in the list (Inventor).
+                    if l.drag_started() {
+                        l.dnd_set_drag_payload(RowDrag(i));
+                    }
                     if l.clicked() {
                         act = Some((i, 0));
                     }
                 });
             });
+            // Dropped on this row: before it in its upper half, after it in
+            // its lower half; a line shows where while it is held.
+            let rr = line.response.rect;
+            let below = |ui: &egui::Ui| {
+                ui.input(|x| x.pointer.interact_pos())
+                    .is_some_and(|p| p.y > rr.center().y)
+            };
+            if let Some(d) = line.response.dnd_hover_payload::<RowDrag>()
+                && d.0 != i
+            {
+                let y = if below(ui) { rr.bottom() } else { rr.top() };
+                ui.painter().hline(
+                    rr.x_range(),
+                    y,
+                    Stroke::new(2.0, super::theme::tokens().accent),
+                );
+            }
+            if let Some(d) = line.response.dnd_release_payload::<RowDrag>() {
+                let to = i + usize::from(below(ui));
+                // Removing the row first shifts the places after it.
+                let to = if d.0 < to { to - 1 } else { to };
+                dropped = Some((d.0, to.min(n - 1)));
+            }
+        }
+        if let Some(f) = &fault {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(format!(
+                        "{} {}",
+                        super::i18n::tr("Warning:"),
+                        super::i18n::tr(&f.to_string())
+                    ))
+                    .color(red)
+                    .small(),
+                )
+                .wrap(),
+            );
+        }
+        if let Some((from, to)) = dropped
+            && from != to
+        {
+            self.belt.move_row(from, to);
+            return;
         }
         ui.horizontal(|ui| {
             if ui
@@ -688,6 +757,21 @@ impl PartDialog {
             ExprValue::new(&mut r.at[1]).suffix(" mm").cursor(start_y),
         );
         ui.end_row();
+        // The row's own selector for its arm centre / sliding direction:
+        // optional, a pick fills the numbers under it.
+        let sel_key = match place {
+            Place::Rotation => Some(bw::ARM),
+            Place::ControlledSliding => Some(bw::SLIDE),
+            _ => None,
+        };
+        if let Some(key) = sel_key
+            && let Some(row) = rows
+                .iter()
+                .enumerate()
+                .find(|(_, x)| matches!(**x, Row::Sel(k, ..) if k == key))
+        {
+            self.row(ui, (ti, row.0), row.1, flow, ev);
+        }
         if place == Place::ControlledSliding {
             super::explain::plabel_help(ui, "Slide Direction", g);
             ui.add(

@@ -12,10 +12,19 @@ use std::sync::{Arc, Mutex, OnceLock};
 use super::belt_window::{Which, sized, which_of};
 use super::part_planned::PartDialog;
 use super::valuefield::ExprValue;
+use crate::assembly::relation::{ASSEMBLY, Geom};
 use crate::design::belt_layout::Place;
 use crate::design::belt_model::{Drive, DriveKind};
 use crate::kernel::{Point3, Transform3, Vector3};
 use crate::part::PartDocument;
+
+/// What a row's new arm-centre or direction pick proposes.
+enum Proposal {
+    /// The arm's centre, drive coordinates.
+    Pivot([f64; 2]),
+    /// The sliding direction, degrees from X.
+    Angle(f64),
+}
 
 /// What a dimension of the picture edits: a number row of the panel, a
 /// pulley's size, or the distance from pulley 1 to pulley `i` (moving `i`
@@ -69,6 +78,8 @@ struct Auto {
     which: Option<Which>,
     title: &'static str,
     held: Vec<(&'static str, f64)>,
+    /// The length Lock Belt Length froze (it was automatic before).
+    locked: Option<f64>,
 }
 
 fn auto() -> &'static Mutex<Auto> {
@@ -466,6 +477,47 @@ pub(super) fn build_parts(drive: &Drive) -> Result<Vec<PartDocument>, String> {
     Ok(out)
 }
 
+/// The tensioner arm of member `i` of `drive` (part `member`, built)
+/// turning about `pivot` (drive coordinates): from the pivot to the member's
+/// centre, 8 mm thick, 2 mm under the member's lowest face, its end bored
+/// for the member's bore and its pivot for a Ø10 pin.
+pub(super) fn arm_for(
+    drive: &Drive,
+    member: &PartDocument,
+    i: usize,
+    pivot: [f64; 2],
+) -> Result<PartDocument, String> {
+    let m = drive.members.get(i).ok_or("no such pulley")?;
+    let length = (m.center[0] - pivot[0]).hypot(m.center[1] - pivot[1]);
+    let low = member
+        .body
+        .bounding_box()
+        .map_or(10.0, |(lo, _)| (-lo.z).max(0.0));
+    let end_bore = m.bore.max(0.0);
+    let pivot_bore = 10.0;
+    let hub = (end_bore.max(pivot_bore) + 14.0).max(26.0);
+    let (part, ..) =
+        crate::design::belt_model::arm_part(length, hub, 8.0, pivot_bore, end_bore, low + 2.0)?;
+    Ok(part)
+}
+
+/// A tensioner arm part's seats (`belt_model::arm_part`): its `Pivot` and
+/// `End` coordinate systems' ids and their height above its origin.
+pub(super) fn arm_ucs(part: &PartDocument) -> Option<(String, String, f64)> {
+    let mut ucs = part.features.iter().filter_map(|f| match f {
+        crate::part::Feature::Work(w) => match &w.def {
+            crate::part::work::WorkDef::Ucs(crate::part::work::UcsDef::Offsets { z, .. }) => {
+                Some((w.id.clone(), *z))
+            }
+            _ => None,
+        },
+        _ => None,
+    });
+    let (pivot, drop) = ucs.next()?;
+    let (end, _) = ucs.next()?;
+    Some((pivot, end, drop))
+}
+
 impl super::CadCraftApp {
     /// Where the drive stands: Edit keeps the drive's own plane; else the
     /// picked plane and pulley 1's shaft (the X axis towards the next row's
@@ -487,6 +539,51 @@ impl super::CadCraftApp {
         };
         let off = d.num(0, "Mid Plane Offset").unwrap_or(0.0);
         Ok(frame * Transform3::new(Vector3::new(0.0, 0.0, off), Vector3::zeros()))
+    }
+
+    /// The picked geometry `g` in assembly coordinates.
+    fn belt_geom(&self, g: &crate::assembly::GeomRef) -> Result<Geom, String> {
+        let a = self.assembly().ok_or("no assembly")?;
+        let l = self.asm_local_in(a, g)?;
+        Ok(if g.occurrence() == ASSEMBLY {
+            l
+        } else {
+            let o = a
+                .find(g.occurrence())
+                .ok_or("the component no longer exists")?;
+            l.moved(&o.transform)
+        })
+    }
+
+    /// An arm's centre from a pick, in the coordinates of `frame`: a point
+    /// where it stands, an axis (cylinder, circular edge) where it crosses
+    /// the drive's plane.
+    fn belt_point_at(
+        &self,
+        g: &crate::assembly::GeomRef,
+        frame: &Transform3,
+    ) -> Result<[f64; 2], String> {
+        match self.belt_geom(g)? {
+            Geom::Point { p } => {
+                let q = frame.inverse() * p;
+                Ok([q.x, q.y])
+            }
+            _ => self.belt_axis_at(g, frame),
+        }
+    }
+
+    /// A sliding direction from a pick (a straight edge or an axis) as an
+    /// angle from the drive's X axis, degrees.
+    fn belt_dir_at(&self, g: &crate::assembly::GeomRef, frame: &Transform3) -> Result<f64, String> {
+        let d = match self.belt_geom(g)? {
+            Geom::Axis { d, .. } | Geom::Cylinder { d, .. } => d,
+            _ => return Err("pick a straight edge or an axis for the sliding direction".into()),
+        };
+        let v = frame.inverse() * d;
+        if v.z.abs() > 0.02 {
+            return Err("the sliding direction is not in the belt's plane".into());
+        }
+        Ok(v.y.atan2(v.x).to_degrees())
     }
 
     /// Where the picked shaft `g` crosses the drive's plane, in the
@@ -521,34 +618,42 @@ impl super::CadCraftApp {
             return;
         };
         d.belt.ensure();
-        // The selector and the current row.
+        // The selectors and the current row: each per-row selector shows the
+        // current row's pick and gives a new pick to it.
+        use super::belt_window::{ARM, ROW_SELECTORS, SHAFT, SLIDE};
         let cur = d.belt.current;
+        let mut fresh: Vec<(&'static str, usize, crate::assembly::GeomRef)> = Vec::new();
         if d.belt.shown != Some(cur) {
-            match d.belt.shafts[cur].clone() {
-                Some((label, g)) => d.set_ref(super::belt_window::SHAFT, label, g),
-                None => {
-                    d.refs.remove(super::belt_window::SHAFT);
-                    d.picks.remove(super::belt_window::SHAFT);
+            for key in ROW_SELECTORS {
+                match d.belt.picks_of(key)[cur].clone() {
+                    Some((label, g)) => d.set_ref(key, label, g),
+                    None => {
+                        d.refs.remove(key);
+                        d.picks.remove(key);
+                    }
                 }
             }
             d.belt.shown = Some(cur);
         } else {
-            let now = d
-                .refs
-                .get(super::belt_window::SHAFT)
-                .and_then(|v| v.first())
-                .cloned();
-            let label = d
-                .picks
-                .get(super::belt_window::SHAFT)
-                .and_then(|v| v.first())
-                .cloned()
-                .unwrap_or_default();
-            let before = d.belt.shafts[cur].as_ref().map(|s| &s.1);
-            if now.as_ref() != before {
-                d.belt.shafts[cur] = now.map(|g| (label, g));
-                if d.belt.shafts[cur].is_some() {
-                    d.belt.rows[cur].place = crate::design::belt_layout::Place::Geometry;
+            for key in ROW_SELECTORS {
+                let now = d.refs.get(key).and_then(|v| v.first()).cloned();
+                let label = d
+                    .picks
+                    .get(key)
+                    .and_then(|v| v.first())
+                    .cloned()
+                    .unwrap_or_default();
+                let before = d.belt.picks_of(key)[cur].as_ref().map(|s| s.1.clone());
+                if now == before {
+                    continue;
+                }
+                d.belt.picks_of(key)[cur] = now.clone().map(|g| (label, g));
+                match (key, now) {
+                    (SHAFT, Some(_)) => {
+                        d.belt.rows[cur].place = crate::design::belt_layout::Place::Geometry;
+                    }
+                    (_, Some(g)) => fresh.push((key, cur, g)),
+                    _ => {}
                 }
             }
         }
@@ -619,9 +724,29 @@ impl super::CadCraftApp {
             .as_ref()
             .map(|f| format!("{:?}", f.to_homogeneous()))
             .unwrap_or_default();
+        // A new arm centre or sliding direction: the row's numbers from it.
+        let mut proposals: Vec<(usize, Result<Proposal, String>)> = Vec::new();
+        if let Ok(frame) = &frame {
+            for (key, i, g) in &fresh {
+                let p = match *key {
+                    ARM => self.belt_point_at(g, frame).map(Proposal::Pivot),
+                    SLIDE => self.belt_dir_at(g, frame).map(Proposal::Angle),
+                    _ => continue,
+                };
+                proposals.push((*i, p));
+            }
+        }
         let Some(d) = self.part_planned.as_mut() else {
             return;
         };
+        for (i, p) in proposals {
+            let round = |v: f64| (v * 100.0).round() / 100.0;
+            match p {
+                Ok(Proposal::Pivot(q)) => d.belt.rows[i].pivot = q.map(round),
+                Ok(Proposal::Angle(a)) => d.belt.rows[i].angle = round(a),
+                Err(e) => self.file_status = Some(Err(format!("{}: {e}", d.kind.title()))),
+            }
+        }
         for (i, q, bore) in moves {
             let r = &mut d.belt.rows[i];
             let shift = [q[0] - r.at[0], q[1] - r.at[1]];
@@ -640,8 +765,24 @@ impl super::CadCraftApp {
         let row = super::belt_window::length_row(which);
         let v = (value * 100.0).round() / 100.0;
         let cur = d.num(0, row);
-        let automatic =
+        let mut automatic =
             cur.is_none_or(|c| c <= 0.0 || st.held.iter().any(|(l, h)| *l == row && *h == c));
+        // Lock Belt Length: the length taken stays (the sliding pulley or
+        // tensioner keeps it as the others move); unlocked, a frozen length
+        // nobody typed over is automatic again.
+        let lock = which != Which::Chain && d.check(0, crate::design::belt_layout::LOCK);
+        if lock {
+            if automatic && let Some(c) = cur.filter(|c| *c > 0.0) {
+                st.locked = Some(c);
+            }
+            st.held.retain(|(l, _)| *l != row);
+            return;
+        }
+        if let Some(c) = st.locked.take()
+            && cur == Some(c)
+        {
+            automatic = true;
+        }
         st.held.retain(|(l, _)| *l != row);
         if automatic {
             if cur != Some(v) {
