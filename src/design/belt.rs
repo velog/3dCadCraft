@@ -172,17 +172,78 @@ fn ccw(a: P2, b: P2) -> f64 {
     if t < -1e-12 { t + 2.0 * PI } else { t.max(0.0) }
 }
 
+/// Why the belt cannot run round its pulleys, and which pulleys (indices
+/// of the list given, so a list running clockwise names the same rows).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fault {
+    /// What is wrong.
+    pub kind: FaultKind,
+    /// The pulleys concerned (0-based, in the caller's order).
+    pub members: Vec<usize>,
+}
+
+/// The kinds of [`Fault`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FaultKind {
+    /// Fewer than two pulleys.
+    TooFew,
+    /// A pulley without a positive diameter or a finite centre.
+    Size,
+    /// Two neighbours share a centre.
+    SameCentre,
+    /// Two neighbours overlap: no span between them.
+    Overlap,
+    /// A pulley on the belt's back does not press on it.
+    Misses,
+    /// The order makes no loop.
+    Order,
+}
+
+impl std::fmt::Display for Fault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let k = |i: usize| self.members.get(i).map_or(0, |m| m + 1);
+        match self.kind {
+            FaultKind::TooFew => write!(f, "a drive needs at least two pulleys"),
+            FaultKind::Size => write!(f, "every pulley needs a positive diameter"),
+            FaultKind::SameCentre => write!(f, "pulleys {} and {} share a centre", k(0), k(1)),
+            FaultKind::Overlap => write!(
+                f,
+                "pulleys {} and {} overlap: the belt has no span between them",
+                k(0),
+                k(1)
+            ),
+            FaultKind::Misses => write!(
+                f,
+                "pulley {} does not press on the belt's back: move it into the belt's span",
+                k(0)
+            ),
+            FaultKind::Order => write!(f, "the belt cannot run round the pulleys in this order"),
+        }
+    }
+}
+
 /// The belt's path round `pulleys` in travel order (at least two). The order
 /// may run either way round; the result keeps it.
 pub fn path(pulleys: &[Pulley]) -> Result<Path, String> {
+    path_or_fault(pulleys).map_err(|f| f.to_string())
+}
+
+/// [`path`] with the reason it fails as a [`Fault`] naming the pulleys in
+/// the order given (a red row in the list).
+pub fn path_or_fault(pulleys: &[Pulley]) -> Result<Path, Fault> {
+    let fault = |kind, members: Vec<usize>| Fault { kind, members };
     let n = pulleys.len();
     if n < 2 {
-        return Err("a drive needs at least two pulleys".into());
+        return Err(fault(FaultKind::TooFew, Vec::new()));
     }
-    for p in pulleys {
-        if !positive(p.radius) || !p.center[0].is_finite() || !p.center[1].is_finite() {
-            return Err("every pulley needs a positive diameter".into());
-        }
+    let bad: Vec<usize> = (0..n)
+        .filter(|&i| {
+            let p = &pulleys[i];
+            !positive(p.radius) || !p.center[0].is_finite() || !p.center[1].is_finite()
+        })
+        .collect();
+    if !bad.is_empty() {
+        return Err(fault(FaultKind::Size, bad));
     }
     // The spans are found for a loop running counter-clockwise; a list
     // running clockwise is reversed and the result turned back.
@@ -195,7 +256,15 @@ pub fn path(pulleys: &[Pulley]) -> Result<Path, String> {
         .sum();
     if area < 0.0 && n > 2 {
         let rev: Vec<Pulley> = pulleys.iter().rev().copied().collect();
-        let p = path(&rev)?;
+        // Pulley i of the reversed list is our n − 1 − i: a fault names ours.
+        let p = path_or_fault(&rev).map_err(|f| {
+            let mut members: Vec<usize> = f.members.iter().map(|m| n - 1 - m).collect();
+            members.sort_unstable();
+            Fault {
+                kind: f.kind,
+                members,
+            }
+        })?;
         // Pulley i of the reversed list is n − 1 − i; span i of it runs from
         // n − 1 − i to n − 2 − i, i.e. our span n − 2 − i backwards.
         let spans = (0..n)
@@ -221,21 +290,13 @@ pub fn path(pulleys: &[Pulley]) -> Result<Path, String> {
         let d = sub(pb.center, pa.center);
         let l = len(d);
         if l < 1e-9 {
-            return Err(format!(
-                "pulleys {} and {} share a centre",
-                i + 1,
-                (i + 1) % n + 1
-            ));
+            return Err(fault(FaultKind::SameCentre, vec![i, (i + 1) % n]));
         }
         let u = mul(d, 1.0 / l);
         let (a, b) = (pa.signed(), pb.signed());
         let al = (a - b) / l;
         if al.abs() >= 1.0 {
-            return Err(format!(
-                "pulleys {} and {} overlap: the belt has no span between them",
-                i + 1,
-                (i + 1) % n + 1
-            ));
+            return Err(fault(FaultKind::Overlap, vec![i, (i + 1) % n]));
         }
         let be = (1.0 - al * al).sqrt();
         let normal = add(mul(u, al), mul([u[1], -u[0]], be));
@@ -261,7 +322,7 @@ pub fn path(pulleys: &[Pulley]) -> Result<Path, String> {
         // have without it, else the belt does not touch it.
         let misses = p.back && n > 2 && {
             let rest: Vec<Pulley> = (1..n).map(|k| pulleys[(i + k) % n]).collect();
-            path(&rest).is_ok_and(|q| {
+            path_or_fault(&rest).is_ok_and(|q| {
                 let s = q.spans[n - 2];
                 let d = s.normal[0] * (p.center[0] - s.from[0])
                     + s.normal[1] * (p.center[1] - s.from[1]);
@@ -269,15 +330,12 @@ pub fn path(pulleys: &[Pulley]) -> Result<Path, String> {
             })
         };
         if p.back && (misses || sweeps[i].abs() > PI) {
-            return Err(format!(
-                "pulley {} does not press on the belt's back: move it into the belt's span",
-                i + 1
-            ));
+            return Err(fault(FaultKind::Misses, vec![i]));
         }
     }
     let turn: f64 = sweeps.iter().sum();
     if (turn - 2.0 * PI).abs() > 1e-6 {
-        return Err("the belt cannot run round the pulleys in this order".into());
+        return Err(fault(FaultKind::Order, (0..n).collect()));
     }
     Ok(Path {
         pulleys: pulleys.to_vec(),
@@ -1095,6 +1153,41 @@ mod tests {
             600.0 + PI * 100.0,
             1e-9
         ));
+    }
+
+    /// A fault names the pulleys in the order given, also when the list
+    /// runs clockwise and the path is worked out on it reversed.
+    #[test]
+    fn faults_name_the_rows_given() {
+        let a = Pulley::new([0.0, 0.0], 40.0);
+        let b = Pulley::new([0.0, 300.0], 30.0);
+        let c = Pulley::new([20.0, 300.0], 100.0);
+        for list in [vec![a, b, c], vec![a, c, b]] {
+            let f = path_or_fault(&list).expect_err("they overlap");
+            assert_eq!(f.kind, FaultKind::Overlap);
+            let want: Vec<usize> = (0..3).filter(|&i| list[i] != a).collect();
+            assert_eq!(f.members, want, "{f}");
+            assert_eq!(
+                f.to_string(),
+                "pulleys 2 and 3 overlap: the belt has no span between them"
+            );
+        }
+        // A back-side idler far from the belt, in a clockwise list of four.
+        let mut d = Pulley::new([150.0, -400.0], 20.0);
+        d.back = true;
+        let list = [
+            Pulley::new([0.0, 0.0], 40.0),
+            Pulley::new([0.0, 300.0], 40.0),
+            Pulley::new([300.0, 300.0], 40.0),
+            d,
+        ];
+        let f = path_or_fault(&list).expect_err("it misses");
+        assert_eq!(
+            (f.kind, f.members.clone()),
+            (FaultKind::Misses, vec![3]),
+            "{f}"
+        );
+        assert!(f.to_string().starts_with("pulley 4 "), "{f}");
     }
 
     #[test]

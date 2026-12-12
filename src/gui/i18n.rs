@@ -1951,9 +1951,24 @@ const TABLE: &[(&str, &str)] = &[
         "Колко ролката избутва клона от правата му линия.",
     ),
     (
-        "When on, the belt keeps its length and only a typed length changes it (Inventor); when off, the nearest standard length is taken as the pulleys change.",
-        "Включено: ремъкът пази дължината си и само въведена дължина я променя (Inventor); изключено: взема се най-близката стандартна дължина при промяна на шайбите.",
+        "When on, the belt keeps its length: the sliding pulley or tensioner moves to keep it as the other pulleys move, in this window and in the assembly when a shaft moves; only a typed length changes it (Inventor). When off, the nearest standard length is taken as the pulleys change, and a tensioner turned by hand in the assembly gives the belt the length it now needs.",
+        "Включено: ремъкът пази дължината си: плъзгащата се шайба или обтегачът се местят, за да я запазят, когато другите шайби се преместят, в този прозорец и в сглобката при преместен вал; само въведена дължина я променя (Inventor). Изключено: взема се най-близката стандартна дължина при промяна на шайбите, а обтегач, завъртян на ръка в сглобката, дава на ремъка дължината, която вече му трябва.",
     ),
+    (
+        "Off while designing; on once the belt is bought.",
+        "Изключено, докато проектирате; включено, щом ремъкът е купен.",
+    ),
+    (
+        "Drag the row to change the travel order",
+        "Плъзнете реда, за да смените реда на обхождане",
+    ),
+    ("Seats", "Опори"),
+    (
+        "The coordinate systems the drive's pulleys and tensioner arms stand on",
+        "Координатните системи, на които стоят шайбите и рамената на обтегачите на предавката",
+    ),
+    ("Arm Center", "Център на рамото"),
+    ("Slide Along", "Плъзгане по"),
     (
         "Solid makes a band round the pulleys (no teeth), Sketch only the pitch line.",
         "Solid прави лента около шайбите (без зъби), Sketch само делителната линия.",

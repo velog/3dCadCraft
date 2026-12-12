@@ -506,6 +506,8 @@ impl CadCraftApp {
                 let (_, head, _) = header.body(|ui| {
                     if !opts.hide_work && query.is_empty() {
                         this.origin_folder(ui, id, &mut cmds);
+                        // A belt or chain: the seats of its drive.
+                        this.drive_seats_folder(ui, id);
                     }
                     // The part's variants, the one this component places checked
                     // (Inventor: the component's Model States).

@@ -11,6 +11,7 @@ use std::f64::consts::PI;
 
 use super::belt::{Path, SyncProfile, VSection};
 use super::chain::ChainSize;
+use crate::part::work::{UcsDef, WorkDef, WorkFeature};
 use crate::part::{
     AxisRef, ExtentDirection, ExtrudeFeature, OriginPlane, PartDocument, ProfileRef,
     RevolveFeature, SketchOptions, SketchPlacement,
@@ -381,6 +382,77 @@ pub fn band(path: &Path, inner: f64, outer: f64, width: f64) -> Result<PartDocum
     ];
     extrude_region(&mut part, k, Point2::new(m[0], m[1]), width)?;
     Ok(part)
+}
+
+/// A tensioner arm (spec 6.2-design-calculators §3.8, Rotation Driven): a
+/// flat link `length` long between its pivot (the origin) and the pulley it
+/// carries (on +X), `hub` wide at both ends, `thickness` thick, with a
+/// `pivot_bore` and an `end_bore` hole. The body lies under z = 0 and two
+/// coordinate systems `below` mm above it — `Pivot` over the origin and
+/// `End` over the pulley's centre — seat it on its joint and the pulley on
+/// it in the drive's plane, so the arm clears the pulley. One sketch and one
+/// Extrude. Returns the part and the two coordinate systems' ids.
+pub fn arm_part(
+    length: f64,
+    hub: f64,
+    thickness: f64,
+    pivot_bore: f64,
+    end_bore: f64,
+    below: f64,
+) -> Result<(PartDocument, String, String), String> {
+    let r = hub / 2.0;
+    if length <= hub || thickness <= 0.0 || pivot_bore >= hub - 2.0 || end_bore >= hub - 2.0 {
+        return Err(format!(
+            "a tensioner arm {length:.1} mm long and {hub:.1} mm wide cannot be made"
+        ));
+    }
+    let mut part = new_part();
+    let k = part
+        .create_sketch(SketchPlacement::on_origin_plane(OriginPlane::XY), &opts())
+        .map_err(|e| e.to_string())?;
+    let sk = &mut part.sketches[k].sketch;
+    let c0 = sk.add_point(Point2::new(0.0, 0.0));
+    let c1 = sk.add_point(Point2::new(length, 0.0));
+    let a = sk.add_point(Point2::new(0.0, r));
+    let b = sk.add_point(Point2::new(0.0, -r));
+    let c = sk.add_point(Point2::new(length, -r));
+    let d = sk.add_point(Point2::new(length, r));
+    sk.add_line_between(b, c).map_err(err)?;
+    sk.add_arc(c1, c, d).map_err(err)?;
+    sk.add_line_between(d, a).map_err(err)?;
+    sk.add_arc(c0, a, b).map_err(err)?;
+    for (at, bore) in [(0.0, pivot_bore), (length, end_bore)] {
+        if bore > 0.0 {
+            sk.add_circle(Point2::new(at, 0.0), bore / 2.0)
+                .map_err(err)?;
+        }
+    }
+    let regions = part.sketches[k].sketch.regions();
+    let seed = Point2::new(length / 2.0, 0.0);
+    let reg = regions
+        .iter()
+        .find(|x| x.contains(seed))
+        .ok_or("the arm's outline is not closed")?;
+    let mut e = ExtrudeFeature::new(vec![ProfileRef::of(reg, seed)], thickness);
+    e.direction = ExtentDirection::Flipped;
+    part.add_extrude(k, e).map_err(|e| e.to_string())?;
+    let mut ids = Vec::new();
+    for x in [0.0, length] {
+        let def = WorkDef::Ucs(UcsDef::Offsets {
+            x,
+            y: 0.0,
+            z: below,
+            rx: 0.0,
+            ry: 0.0,
+            rz: 0.0,
+        });
+        let mut w = WorkFeature::new(def);
+        w.visible = false;
+        ids.push(part.add_work(w).map_err(|e| e.to_string())?);
+    }
+    let end = ids.pop().unwrap_or_default();
+    let pivot = ids.pop().unwrap_or_default();
+    Ok((part, pivot, end))
 }
 
 /// What runs round the drive.

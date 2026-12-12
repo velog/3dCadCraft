@@ -7,11 +7,13 @@
 //! drive is generated without any pick (the assembly's XY plane, pulley 1 at
 //! the origin); picked shafts place their pulleys and propose values.
 
+use eframe::egui;
+
 use super::part_planned::{Page, Row};
 use crate::assembly::GeomRef;
 use crate::command::flow::PickKind;
 use crate::design::belt::{self, Path, SyncLoad, VBeltLoad};
-use crate::design::belt_layout::{self as layout, Kind, Place};
+use crate::design::belt_layout::{self as layout, Place};
 use crate::design::belt_model::{Drive, DriveKind};
 use crate::design::chain::{self, ChainLoad, LinkRule};
 
@@ -38,12 +40,41 @@ const BELT_AS: &[&str] = &["Solid", "Sketch"];
 
 /// The selector of the current pulley's shaft (one pick, the row's).
 pub(super) const SHAFT: &str = "shaft";
+/// The current row's arm centre (Rotation Driven).
+pub(super) const ARM: &str = "arm_center";
+/// The current row's sliding direction (Controlled Sliding).
+pub(super) const SLIDE: &str = "slide_dir";
+/// The per-row selectors: the Shaft selector and the others shown for one
+/// placement each.
+pub(super) const ROW_SELECTORS: [&str; 3] = [SHAFT, ARM, SLIDE];
+
+/// An arm's centre: an axis, a cylinder, a circular edge or a point.
+const PIVOT: &[PickKind] = &[
+    PickKind::Face,
+    PickKind::Edge,
+    PickKind::Axis,
+    PickKind::Point,
+];
+/// A direction: a straight edge or an axis.
+const LINE: &[PickKind] = &[PickKind::StraightEdge, PickKind::Axis];
 
 const SHAFT_ROW: Row = Sel(
     SHAFT,
     "Shaft",
     "select the current pulley's shaft (a cylindrical face, circular edge or axis)",
     CYLINDER,
+);
+const ARM_ROW: Row = Sel(
+    ARM,
+    "Arm Center",
+    "select the tensioner arm's centre (an axis, a cylinder, a circular edge or a point)",
+    PIVOT,
+);
+const SLIDE_ROW: Row = Sel(
+    SLIDE,
+    "Slide Along",
+    "select the direction the pulley slides along (a straight edge or an axis)",
+    LINE,
 );
 
 const V_DESIGN: &[Row] = &[
@@ -59,6 +90,8 @@ const V_DESIGN: &[Row] = &[
     Num("Datum Length", 0.0, " mm"),
     Head("Pulleys"),
     SHAFT_ROW,
+    ARM_ROW,
+    SLIDE_ROW,
     Head("More"),
     Check("Lock Belt Length", false),
     Combo("Create Belt as", BELT_AS, 0),
@@ -77,6 +110,8 @@ const SYNC_DESIGN: &[Row] = &[
     Num("Belt Teeth", 0.0, ""),
     Head("Pulleys"),
     SHAFT_ROW,
+    ARM_ROW,
+    SLIDE_ROW,
     Head("More"),
     Check("Lock Belt Length", false),
     Combo("Create Belt as", BELT_AS, 0),
@@ -96,6 +131,8 @@ const CHAIN_DESIGN: &[Row] = &[
     Num("Number of Chain Links", 0.0, ""),
     Head("Sprockets"),
     SHAFT_ROW,
+    ARM_ROW,
+    SLIDE_ROW,
     Head("More"),
     Combo("Insert Chain as", BELT_AS, 0),
 ];
@@ -183,7 +220,6 @@ pub(super) const CHAIN_PAGES: &[Page] = &[
 /// Rows shown but without logic yet (rule 15: disabled, the spec row in
 /// the tooltip).
 pub(super) const ROWS_LATER: &[&str] = &[
-    "Lock Belt Length",
     "Create Belt as",
     "Insert Chain as",
     "Required Service Life (h)",
@@ -490,6 +526,10 @@ pub(super) struct BeltPanel {
     pub rows: Vec<layout::Row>,
     /// Each row's picked shaft (its label and geometry).
     pub shafts: Vec<Option<(String, GeomRef)>>,
+    /// Each row's picked arm centre (Rotation Driven).
+    pub arms: Vec<Option<(String, GeomRef)>>,
+    /// Each row's picked sliding direction (Controlled Sliding).
+    pub slides: Vec<Option<(String, GeomRef)>>,
     /// The row the details and the Shaft selector show.
     pub current: usize,
     /// The row the Shaft selector last showed (`None`: none yet).
@@ -514,6 +554,8 @@ impl BeltPanel {
         }
         let n = self.rows.len();
         self.shafts.resize(n, None);
+        self.arms.resize(n, None);
+        self.slides.resize(n, None);
         self.proposed.resize(n, String::new());
         self.current = self.current.min(n - 1);
     }
@@ -524,6 +566,8 @@ impl BeltPanel {
         let at = at.min(self.rows.len());
         self.rows.insert(at, row);
         self.shafts.insert(at, None);
+        self.arms.insert(at, None);
+        self.slides.insert(at, None);
         self.proposed.insert(at, String::new());
         self.current = at;
         self.shown = None;
@@ -537,6 +581,8 @@ impl BeltPanel {
         }
         self.rows.remove(i);
         self.shafts.remove(i);
+        self.arms.remove(i);
+        self.slides.remove(i);
         self.proposed.remove(i);
         if self.current >= self.rows.len() || self.current > i {
             self.current = self.current.saturating_sub(1);
@@ -547,20 +593,58 @@ impl BeltPanel {
     /// Moves row `i` one place up (`up`) or down; the current row goes with
     /// it.
     pub fn shift(&mut self, i: usize, up: bool) {
-        self.ensure();
         let j = if up { i.checked_sub(1) } else { Some(i + 1) };
-        let Some(j) = j.filter(|&j| j < self.rows.len()) else {
-            return;
-        };
-        self.rows.swap(i, j);
-        self.shafts.swap(i, j);
-        self.proposed.swap(i, j);
-        if self.current == i {
-            self.current = j;
-        } else if self.current == j {
-            self.current = i;
+        if let Some(j) = j {
+            self.move_row(i, j);
         }
+    }
+
+    /// Moves row `from` to place `to` (a row dragged in the list); its picks
+    /// and the current row go with it.
+    pub fn move_row(&mut self, from: usize, to: usize) {
+        self.ensure();
+        let n = self.rows.len();
+        if from >= n || to >= n || from == to {
+            return;
+        }
+        fn mv<T>(v: &mut Vec<T>, from: usize, to: usize) {
+            let x = v.remove(from);
+            v.insert(to, x);
+        }
+        mv(&mut self.rows, from, to);
+        mv(&mut self.shafts, from, to);
+        mv(&mut self.arms, from, to);
+        mv(&mut self.slides, from, to);
+        mv(&mut self.proposed, from, to);
+        let c = self.current;
+        self.current = if c == from {
+            to
+        } else if from < c && c <= to {
+            c - 1
+        } else if to <= c && c < from {
+            c + 1
+        } else {
+            c
+        };
         self.shown = None;
+    }
+
+    /// The picks of one of the per-row selectors (`ROW_SELECTORS`).
+    pub fn picks_of(&mut self, key: &str) -> &mut Vec<Option<(String, GeomRef)>> {
+        match key {
+            ARM => &mut self.arms,
+            SLIDE => &mut self.slides,
+            _ => &mut self.shafts,
+        }
+    }
+
+    /// Row `i`'s picked arm centre when it turns on an arm.
+    pub fn arm_pick(&self, i: usize) -> Option<&GeomRef> {
+        let r = self.rows.get(i)?;
+        if r.place != Place::Rotation {
+            return None;
+        }
+        self.arms.get(i)?.as_ref().map(|s| &s.1)
     }
 
     /// Row `i`'s seat at OK: its shaft when it stands on one.
@@ -573,53 +657,20 @@ impl BeltPanel {
     }
 }
 
-/// The labels the list is stored under (`design::ElementValue`s of tab 0):
-/// `Pulley <k> <field>`.
-fn key(k: usize, field: &str) -> String {
-    format!("Pulley {} {field}", k + 1)
-}
-
 /// The list as values stored with the parts (Edit opens on them).
 pub(super) fn encode(p: &BeltPanel) -> Vec<crate::design::ElementValue> {
-    use crate::design::ElementValue as V;
-    let num = |label: String, n: f64| V {
-        tab: 0,
-        label,
-        num: Some(n),
-        index: None,
-        check: None,
-    };
-    let mut out = vec![num("Pulleys".into(), p.rows.len() as f64)];
+    let mut out = layout::rows_to_values(&p.rows);
     if let Some(s) = p.standard {
-        out.push(num("Belt Standard".into(), s as f64));
-    }
-    for (k, r) in p.rows.iter().enumerate() {
-        out.push(V {
-            index: Some(usize::from(r.kind == Kind::Flat)),
-            num: None,
-            ..num(key(k, "Type"), 0.0)
-        });
-        out.push(V {
-            check: Some(r.outside),
-            num: None,
-            ..num(key(k, "Outside"), 0.0)
-        });
-        out.push(V {
-            index: Some(r.place.index()),
-            num: None,
-            ..num(key(k, "Placement"), 0.0)
-        });
-        for (f, x) in [
-            ("Size", r.size),
-            ("Bore", r.bore),
-            ("X", r.at[0]),
-            ("Y", r.at[1]),
-            ("Angle", r.angle),
-            ("Pivot X", r.pivot[0]),
-            ("Pivot Y", r.pivot[1]),
-        ] {
-            out.push(num(key(k, f), x));
-        }
+        out.insert(
+            1,
+            crate::design::ElementValue {
+                tab: 0,
+                label: "Belt Standard".into(),
+                num: Some(s as f64),
+                index: None,
+                check: None,
+            },
+        );
     }
     out
 }
@@ -639,12 +690,6 @@ pub(super) fn decode(
             .find(|x| x.tab == 0 && x.label == label)
             .and_then(|x| x.num)
     };
-    let idx = |label: &str| {
-        values
-            .iter()
-            .find(|x| x.tab == 0 && x.label == label)
-            .and_then(|x| x.index)
-    };
     let chk = |label: &str| {
         values
             .iter()
@@ -655,30 +700,8 @@ pub(super) fn decode(
         standard: num("Belt Standard").map(|s| s as usize),
         ..Default::default()
     };
-    if let Some(n) = num("Pulleys") {
-        for k in 0..(n as usize) {
-            let at = [
-                num(&key(k, "X")).unwrap_or(0.0),
-                num(&key(k, "Y")).unwrap_or(0.0),
-            ];
-            p.rows.push(layout::Row {
-                kind: if idx(&key(k, "Type")) == Some(1) {
-                    Kind::Flat
-                } else {
-                    Kind::Pulley
-                },
-                outside: chk(&key(k, "Outside")).unwrap_or(false),
-                size: num(&key(k, "Size")).unwrap_or(0.0),
-                bore: num(&key(k, "Bore")).unwrap_or(0.0),
-                place: Place::ALL[idx(&key(k, "Placement")).unwrap_or(0).min(4)],
-                at,
-                angle: num(&key(k, "Angle")).unwrap_or(0.0),
-                pivot: [
-                    num(&key(k, "Pivot X")).unwrap_or(at[0]),
-                    num(&key(k, "Pivot Y")).unwrap_or(at[1] - 100.0),
-                ],
-            });
-        }
+    if let Some(rows) = layout::rows_from_values(values) {
+        p.rows = rows;
     } else if values.iter().any(|x| x.tab == 0) {
         // A drive saved before the list (two pulleys and an idler).
         let (l1, l2) = match which {
@@ -737,12 +760,17 @@ pub(super) fn decode(
 /// Whether the Shaft selector is hidden: the current row does not stand on
 /// geometry.
 pub(super) fn sel_hidden(d: &super::part_planned::PartDialog, key: &str) -> bool {
-    key == SHAFT
-        && which_of(d).is_some()
+    let want = match key {
+        SHAFT => Place::Geometry,
+        ARM => Place::Rotation,
+        SLIDE => Place::ControlledSliding,
+        _ => return false,
+    };
+    which_of(d).is_some()
         && d.belt
             .rows
             .get(d.belt.current)
-            .is_none_or(|r| r.place != Place::Geometry)
+            .is_none_or(|r| r.place != want)
 }
 
 /// Row `i`'s name in the list and the results: `Pulley 2`, `Idler 3`
@@ -1098,6 +1126,25 @@ pub(super) fn results(which: Which, v: &dyn Values) -> Result<(Vec<Line>, Vec<St
     Ok((out, warn))
 }
 
+/// The generator's command name of a drive's command id.
+fn drive_title(command: &str) -> &'static str {
+    match which_of_command(command) {
+        Which::Sync => "Synchronous Belts",
+        Which::Chain => "Roller Chains",
+        Which::VBelt => "V-Belts",
+    }
+}
+
+/// Which drive a generator's command id makes.
+pub(super) fn which_of_command(command: &str) -> Which {
+    use crate::design::explain_belts as eb;
+    match command {
+        c if c == eb::SYNC_BELTS => Which::Sync,
+        c if c == eb::CHAINS => Which::Chain,
+        _ => Which::VBelt,
+    }
+}
+
 /// Which drive panel `d` is (None: another command).
 pub(super) fn which_of(d: &super::part_planned::PartDialog) -> Option<Which> {
     use super::asm_planned::AsmPlanned as A;
@@ -1204,19 +1251,29 @@ impl super::CadCraftApp {
             let command = generator(which);
             let build = drive.clone();
             let n = drive.members.len();
-            // The belt remembers where its pulleys stood and how long it is,
-            // so a moved shaft can be checked against it (`belt_drive::drifts`).
-            let mut extra = std::collections::BTreeMap::new();
-            extra.insert("n".to_owned(), n as f64);
-            extra.insert("length".to_owned(), path.length());
+            // The belt remembers where its pulleys stood, how long it is and
+            // its section, so a moved shaft can be followed
+            // (`belt_drive::drifts` / `follow`).
+            let mut extra = crate::assembly::belt_drive::belt_extra(&drive, path.length());
             extra.insert("value".to_owned(), value);
-            // In the members' order (the path may run the list the other way).
-            for (i, p) in drive.pulleys().iter().enumerate() {
-                extra.insert(format!("x{i}"), p.center[0]);
-                extra.insert(format!("y{i}"), p.center[1]);
-                extra.insert(format!("r{i}"), p.radius);
-                extra.insert(format!("b{i}"), f64::from(u8::from(p.back)));
-            }
+            // Tensioner arms: every Rotation Driven row turns on an arm about
+            // its centre (on the picked shaft when one was picked).
+            let arm_rows: Vec<(usize, [f64; 2])> = panel
+                .rows
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.place == Place::Rotation)
+                .map(|(i, r)| (i, r.pivot))
+                .collect();
+            let arm_seats: Vec<crate::assembly::belt_drive::Seat> = arm_rows
+                .iter()
+                .map(|(i, _)| {
+                    let s = panel.arm_pick(*i).cloned();
+                    let plane = s.as_ref().and(d.ref_of("plane").cloned());
+                    (s, plane)
+                })
+                .collect();
+            let arms_spec = arm_rows.clone();
             self.generator_job(
                 title,
                 d,
@@ -1236,9 +1293,38 @@ impl super::CadCraftApp {
                             },
                         });
                     }
+                    for (k, (i, pivot)) in arms_spec.iter().enumerate() {
+                        let mut arm = super::belt_picture::arm_for(&build, &out[*i], *i, *pivot)?;
+                        let mut ex = std::collections::BTreeMap::new();
+                        ex.insert(crate::assembly::belt_drive::ARM.to_owned(), *i as f64);
+                        arm.element = Some(crate::design::Element {
+                            command: command.into(),
+                            index: n + 1 + k,
+                            values: Vec::new(),
+                            extra: ex,
+                        });
+                        out.push(super::background::regenerated(arm)?);
+                    }
                     Ok(out)
                 },
                 move |app, d, mut parts| {
+                    // The arms after the belt, in the rows' order.
+                    let arm_parts = parts.split_off((n + 1).min(parts.len()));
+                    let mut arms = vec![None; n];
+                    for ((k, (i, pivot)), part) in arm_rows.iter().enumerate().zip(arm_parts) {
+                        let (pivot_ucs, end_ucs, drop) = super::belt_picture::arm_ucs(&part)
+                            .ok_or("the tensioner arm has no seats")?;
+                        if let Some(slot) = arms.get_mut(*i) {
+                            *slot = Some(crate::assembly::belt_drive::Arm {
+                                part,
+                                pivot_ucs,
+                                end_ucs,
+                                drop,
+                                pivot: *pivot,
+                                seat: arm_seats.get(k).cloned().unwrap_or((None, None)),
+                            });
+                        }
+                    }
                     let belt = parts.pop();
                     let asm_id = app.part_id;
                     let mut trial = app.project.clone();
@@ -1251,11 +1337,11 @@ impl super::CadCraftApp {
                     let placed = match &edit {
                         // Edit: the old drive gives way to the new one in its
                         // plane, on its seats.
-                        Some(old) => crate::assembly::belt_drive::replace(
-                            &mut trial, asm_id, old, &drive, parts, belt, names, &seats,
+                        Some(old) => crate::assembly::belt_drive::replace_with(
+                            &mut trial, asm_id, old, &drive, parts, belt, names, &seats, arms,
                         )?,
-                        None => crate::assembly::belt_drive::place_on(
-                            &mut trial, asm_id, &frame, &drive, parts, belt, names, &seats,
+                        None => crate::assembly::belt_drive::place_with(
+                            &mut trial, asm_id, &frame, &drive, parts, belt, names, &seats, arms,
                         )?,
                     };
                     app.history.break_coalescing();
@@ -1291,35 +1377,54 @@ impl super::CadCraftApp {
         false
     }
 
-    /// After a solve: a belt whose pulleys moved together goes with them;
-    /// one whose pulleys moved apart stays and the length it would need is
-    /// said (Edit rebuilds it), so a moved shaft never leaves a belt
-    /// silently detached (spec 6.2-design-calculators §4a).
+    /// After a solve (and at the end of a drag): a belt whose pulleys moved
+    /// together goes with them; one whose pulleys moved apart is made again
+    /// round them — the sliding pulley or tensioner moving first to keep
+    /// its length — and a length no belt has, or one Lock Belt Length
+    /// cannot keep, is said (spec 6.2-design-calculators §4a). No Undo step
+    /// of its own: it belongs to the change that moved the shafts.
     pub(super) fn belt_drives_follow(&mut self) {
+        use crate::assembly::belt_drive as bd;
+        // One follow at a time: the solve after it finds nothing new.
+        if self.building() {
+            return;
+        }
         let Some(a) = self.assembly() else {
             return;
         };
-        let drifts = crate::assembly::belt_drive::drifts(&self.project, a);
+        let drifts = bd::drifts(&self.project, a);
         if drifts.is_empty() {
             return;
         }
-        let mut said = None;
+        let asm_id = self.part_id;
+        let mut said: Option<Result<String, String>> = None;
+        // Bands to make again: on a worker (a sketch and an Extrude each).
+        let mut rebuilds: Vec<(bd::Drift, crate::design::Element)> = Vec::new();
         for dr in drifts {
-            if let Some(t) = dr.place {
-                if let Some(o) = self.assembly_mut().and_then(|a| a.find_mut(dr.belt)) {
-                    o.transform = t;
+            let title = drive_title(&dr.command);
+            if let Some(rb) = &dr.rebuild {
+                match self.project.document(rb.doc).map(|x| &x.data) {
+                    Some(crate::document::DocumentData::Part(p)) if p.element.is_some() => {
+                        if let Some(e) = p.element.clone() {
+                            rebuilds.push((dr, e));
+                        }
+                    }
+                    _ => {}
                 }
-                self.scene_dirty = true;
                 continue;
             }
-            let title = match dr.command.as_str() {
-                c if c == crate::design::explain_belts::SYNC_BELTS => "Synchronous Belts",
-                c if c == crate::design::explain_belts::CHAINS => "Roller Chains",
-                _ => "V-Belts",
-            };
-            said.get_or_insert(match dr.change {
+            if dr.place.is_some() {
+                // Moved as one: placed with them at once.
+                let mut trial = self.project.clone();
+                if bd::follow_with(&mut trial, asm_id, &dr, None).is_ok() {
+                    self.project = trial;
+                    self.scene_dirty = true;
+                }
+                continue;
+            }
+            let text = match dr.change {
                 Ok(c) if c.abs() > 0.5 => format!(
-                    "Warning: {}: its pulleys moved; the belt would have to be {:.1} mm {} (Edit {title} to rebuild it)",
+                    "Warning: {}: its pulleys moved; the belt would have to be {:.1} mm {} and Lock Belt Length keeps it (Edit {title} to rebuild it)",
                     dr.name,
                     c.abs(),
                     if c > 0.0 { "longer" } else { "shorter" }
@@ -1329,11 +1434,140 @@ impl super::CadCraftApp {
                     "Warning: {}: its pulleys moved and {e} (Edit {title} to rebuild it)",
                     dr.name
                 ),
-            });
+            };
+            said.get_or_insert(Err(text));
         }
         if let Some(w) = said {
-            self.file_status = Some(Err(w));
+            self.file_status = Some(w);
         }
+        if rebuilds.is_empty() {
+            return;
+        }
+        let jobs: Vec<(bd::Rebuild, crate::design::Element)> = rebuilds
+            .iter()
+            .filter_map(|(d, e)| Some((d.rebuild.clone()?, e.clone())))
+            .collect();
+        // No Undo step of its own: the parts join the change that moved
+        // the shafts (the job's result is dropped if another came since).
+        self.parts_job(
+            "Belt",
+            move || jobs.iter().map(|(rb, e)| bd::band_for(e, rb)).collect(),
+            move |app, bands| {
+                let bands = match bands {
+                    Ok(b) => b,
+                    Err(e) => {
+                        app.file_status = Some(Err(format!(
+                            "Warning: a belt's pulleys moved and {e} (Edit the drive to rebuild it)"
+                        )));
+                        return;
+                    }
+                };
+                app.belts_followed(asm_id, rebuilds, bands);
+            },
+        );
+    }
+
+    /// The bands made on the worker go in: each drive's moving member
+    /// moves to keep the length, its band is replaced (on a copy, so a
+    /// failure changes nothing), then one solve moves the pulleys.
+    fn belts_followed(
+        &mut self,
+        asm_id: crate::document::DocumentId,
+        rebuilds: Vec<(crate::assembly::belt_drive::Drift, crate::design::Element)>,
+        bands: Vec<crate::part::PartDocument>,
+    ) {
+        use crate::assembly::belt_drive as bd;
+        if self.part_id != asm_id {
+            return;
+        }
+        let mut said: Option<Result<String, String>> = None;
+        let mut moved_seats = false;
+        for ((dr, _), band) in rebuilds.into_iter().zip(bands) {
+            let Some(rb) = dr.rebuild.clone() else {
+                continue;
+            };
+            let mut trial = self.project.clone();
+            if let Err(e) = bd::follow_with(&mut trial, asm_id, &dr, Some(band)) {
+                said = Some(Err(format!(
+                    "Warning: {}: its pulleys moved and {e} (Edit {} to rebuild it)",
+                    dr.name,
+                    drive_title(&dr.command)
+                )));
+                continue;
+            }
+            self.project = trial;
+            self.scene_dirty = true;
+            moved_seats |= rb.moved.is_some();
+            let text = match (&rb.note, &rb.moved) {
+                (Some(n), _) => Err(format!("Warning: {}: its pulleys moved; {n}", dr.name)),
+                (None, Some(m)) => Ok(format!(
+                    "{}: follows its pulleys; {} moved to keep {:.1} mm",
+                    dr.name,
+                    member_name(which_of_command(&dr.command), false, m.member),
+                    rb.length
+                )),
+                (None, None) => Ok(format!(
+                    "{}: follows its pulleys ({:.1} mm)",
+                    dr.name, rb.length
+                )),
+            };
+            // A warning wins over a plain message.
+            if said.as_ref().is_none_or(|s| s.is_ok()) {
+                said = Some(text);
+            }
+        }
+        if moved_seats {
+            // The moved pulleys follow their seats.
+            self.asm_solve_once(None);
+        }
+        if let Some(w) = said {
+            self.file_status = Some(w);
+        }
+    }
+
+    /// Each belt or chain drive's seat coordinate systems in the active
+    /// assembly, found again only when the assembly changes (rule 20).
+    pub(super) fn drive_seat_map(&mut self) -> super::assembly::DriveSeats {
+        let Some(a) = self.assembly() else {
+            return Default::default();
+        };
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            crate::assembly::browser::key(a, None).hash(&mut h);
+            a.motion.links.len().hash(&mut h);
+            self.part_id.hash(&mut h);
+            h.finish()
+        };
+        if let Some((k, v)) = &self.asm.drive_seats
+            && *k == key
+        {
+            return v.clone();
+        }
+        let v = std::rc::Rc::new(crate::assembly::belt_drive::drive_seats(&self.project, a));
+        self.asm.drive_seats = Some((key, v.clone()));
+        v
+    }
+
+    /// Under a drive's belt in the browser: the folder of the coordinate
+    /// systems its pulleys and tensioner arms stand on (hidden seats, kept
+    /// out of the assembly's own work features).
+    pub(super) fn drive_seats_folder(&mut self, ui: &mut egui::Ui, occ: u32) {
+        let map = self.drive_seat_map();
+        let Some((_, ids)) = map.iter().find(|(b, _)| *b == occ) else {
+            return;
+        };
+        let ids = ids.clone();
+        egui::CollapsingHeader::new(super::i18n::tr("Seats"))
+            .id_salt(("belt_seats", occ))
+            .default_open(false)
+            .show(ui, |ui| {
+                self.asm_work_rows(ui, &|id| ids.iter().any(|x| x == id));
+            })
+            .header_response
+            .on_hover_text(super::i18n::tr(
+                "The coordinate systems the drive's pulleys and tensioner arms stand on",
+            ));
     }
 
     /// Edit of a drive: the panel keeps the drive's plane and shows each

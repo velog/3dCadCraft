@@ -480,6 +480,17 @@ impl CadCraftApp {
     /// an open relationship (like a component's work features); the menu
     /// has Redefine Feature and Visibility.
     pub(super) fn asm_works_tree(&mut self, ui: &mut eframe::egui::Ui) {
+        // A belt or chain drive's seats are listed under its belt.
+        let seats = self.drive_seat_map();
+        self.asm_work_rows(ui, &|id| {
+            !seats.iter().any(|(_, ids)| ids.iter().any(|x| x == id))
+        });
+    }
+
+    /// The rows of the assembly's work features whose ids `show` takes (a
+    /// click picks one for an open relationship; menu Redefine Feature and
+    /// Visibility).
+    pub(super) fn asm_work_rows(&mut self, ui: &mut eframe::egui::Ui, show: &dyn Fn(&str) -> bool) {
         use super::work::WorkKind;
         let works = self.asm_works();
         let Some(occ) = self.asm_tools_occurrence() else {
@@ -488,7 +499,7 @@ impl CadCraftApp {
         let mut redefine: Option<String> = None;
         let mut toggle: Option<String> = None;
         let mut pick: Option<crate::assembly::relation::GeomRef> = None;
-        for (id, name, kind, visible) in &works {
+        for (id, name, kind, visible) in works.iter().filter(|w| show(&w.0)) {
             let icon = match kind {
                 WorkKind::Plane => super::icons::Icon::WorkPlane,
                 WorkKind::Axis => super::icons::Icon::WorkAxis,
