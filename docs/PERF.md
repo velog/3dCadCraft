@@ -79,7 +79,7 @@ Target times for interactive work:
 | Loft with a Direction 60° condition | 120 ms | 27 ms (2026-10-20) |
 | Closed Loop of 6 circles (ring) | 250 ms | 62 ms (2026-10-20) |
 | Coil: spring Ø2, 5 turns (exact `sweep_helix`) | 1000 ms | 630 ms on a loaded machine (2026-10-20) |
-| Coil: spring Ø2, 5 turns, closed ends (`sweep_path`) | 1000 ms | 790 ms on a loaded machine (2026-10-20) |
+| Coil: spring Ø2, 5 turns, closed ends (smooth loft through 49 stations) | 1000 ms | 790 ms on a loaded machine (2026-10-20, `sweep_path` on truck); 92 s on solidcore, 0.17 s with the loft alone (2026-12-12) |
 | Coil: Cut thread, 6 turns in Ø20 (faceted zone in slabs, one thread per slab; it was 12 s in one zone; the budget is the same as for the M8 modeled thread) | 12000 ms | ~5 s alone, 6.5–12 s on a loaded machine (2026-10-20) |
 | Rib: a network of 3 ribs in an open box | 1500 ms | 340 ms (2026-10-20) |
 | Rib: a rib with 2 bosses in an open box | 1500 ms | 850 ms (2026-10-20) |
@@ -117,6 +117,24 @@ numbers run `cargo test --no-default-features --test perf -- --test-threads=1 --
 
 ## Log
 
+- 2026-12-12 — **Overruns of the 2026-12-11 perf run, bisected** (release without LTO, `tests/` probes of each case at
+  main commits with different solidcore pins; another session compiling, so ±15 %).
+  - *Coil, closed ends*: 92 s, of which `sk::sweep_path` along the centre's 361 points 92 s, then refused: on
+    solidcore a path of points is a mitred polyline (722 faces), never the smooth wall `smooth_only` wants, so the
+    smooth loft through 49 stations (87 ms) built the coil every time. 36–45 s at pins `5cc433f` / `8d3797f`, 167 s at
+    `77e44ca`. The sweep is gone (`kernel::exact::coil`): **0.17 s**, same body and names.
+  - *Shaft: 12 sections*: one full-turn revolve of an 85-segment meridian. 230–270 ms at pins `5cc433f` / `8d3797f`
+    (already over its 100 ms), 1.5 s from kernel update 4 (`77e44ca`), 1.2 s at `0825da8`. Of the 1.13 s in
+    `smlib_sweeps::revolve`, 1.08 s is solidcore's `Stitch::finish_joins` inside `stitch_and_orient` of the full-turn
+    rotational sweep: `edgeuse::p3::cover_joined_faces` (#18166, new in update 4) proves each joined profile circle's
+    distance to its other face, 48 of the 83 circles at ~22 ms each. A fix belongs in solidcore (the faces of a
+    revolution share their profile curves exactly), not in our code.
+  - *Face Draft 3° of a box's sides and vertical rounds*: 142 / 318 ms (symmetric) at pin `5cc433f`, 1.47 / 3.27 s
+    at `8d3797f` and later (1.42 / 2.85 s at `0825da8`): the offset's `keeps_old_edge` / certified reach of the drafted
+    cylinders (solidcore #3005, #16443; `vendor/README.md`, the 2026-11-23 note). The matrix's *fillet r5 then draft 5°*
+    is the same operation.
+  - *Library ISO 4017 M3 x 6 Full* (56–61 ms) and *EN 1092-1 DN600* (240–260 ms before update 4, 165–175 ms now) are
+    not regressions: both were over their budgets at every pin measured.
 - 2026-11-19 — **Holes through a Box took the general Boolean** (ROADMAP K13). The fast path for Cuts straight through
   a prism (spec 0.19 §3.2) needs the target's section, and a Box feature (`exact::box_named`) had none: every pattern
   of holes through a Box went through SMLib's general Boolean (*1024 holes* 9.6–10.3 s, the 2 500-hole plate of
