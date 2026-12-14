@@ -480,10 +480,13 @@ impl CadCraftApp {
     /// an open relationship (like a component's work features); the menu
     /// has Redefine Feature and Visibility.
     pub(super) fn asm_works_tree(&mut self, ui: &mut eframe::egui::Ui) {
-        // A belt or chain drive's seats are listed under its belt.
+        // A belt or chain drive's seats are listed under its belt, every
+        // other generator run's under its node (Design Accelerator).
         let seats = self.drive_seat_map();
+        let runs = self.run_seats();
         self.asm_work_rows(ui, &|id| {
             !seats.iter().any(|(_, ids)| ids.iter().any(|x| x == id))
+                && !runs.iter().any(|(_, ids)| ids.iter().any(|x| x == id))
         });
     }
 

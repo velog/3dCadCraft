@@ -1558,16 +1558,126 @@ fn gear_kind(t: &mut Target, feature: bool) -> Result<(), String> {
     )
 }
 
+/// V-Belts with pulley 1 = Existing (the target's shaft stands for it),
+/// pulley 2 a Component on a coordinate system and pulley 3 Virtual: no
+/// part for the existing or the virtual one, the link from the shaft's own
+/// axis Mate (made where it stands) to pulley 2 at d1 / d2; turning the
+/// shaft turns pulley 2. The run recorded and deleted whole, the shaft kept.
+fn existing_pulley(t: &mut Target) -> Result<(), String> {
+    use cadcraft3d::assembly::generated;
+    let before = t.project.clone();
+    let linked0 = (*t.linked).clone();
+    let s = belt::v_section("SPZ").ok_or("no SPZ")?;
+    let d1 = (t.d + 50.0).max(80.0);
+    let member = |center: [Real; 2], size: Real| Member {
+        center,
+        size,
+        flat: false,
+        back: false,
+        bore: 20.0,
+    };
+    let drive = Drive {
+        kind: DriveKind::VBelt {
+            section: s,
+            belts: 1,
+        },
+        members: vec![
+            member([0.0, 0.0], d1),
+            member([260.0, 0.0], 160.0),
+            member([130.0, 220.0], 100.0),
+        ],
+    };
+    drive.path()?;
+    let part2 = built(drive.member_part(1)?);
+    let band = built(drive.belt_part()?);
+    let (f, _) = frame(t)?;
+    let target = generated::cut_target(&t.project, &t.linked, asm_of(&t.project, t.asm), &t.axis)?;
+    let v0 = volume(&target.part);
+    let n0 = asm_of(&t.project, t.asm).occurrences.len();
+    let members = vec![
+        belt_drive::MemberPart::Existing(t.axis.clone()),
+        belt_drive::MemberPart::Part(Box::new(part2)),
+        belt_drive::MemberPart::Virtual,
+    ];
+    let linked = t.linked.clone();
+    let p = elements::with_linked(linked.clone(), || {
+        belt_drive::place_members(
+            &mut t.project,
+            t.asm,
+            &f,
+            &drive,
+            members,
+            Some(band),
+            ("Pulley", "Belt"),
+            &[],
+            Vec::new(),
+        )
+    })?;
+    if p.pulleys.len() != 1 || p.existing.len() != 1 || p.links.len() != 1 {
+        return Err(format!(
+            "{} pulleys placed, {} existing, {} links; 1, 1, 1 expected",
+            p.pulleys.len(),
+            p.existing.len(),
+            p.links.len()
+        ));
+    }
+    if p.existing[0].1 != t.top {
+        return Err("the existing pulley is not the target".into());
+    }
+    // The pulley, the belt and the tools part of the seats: nothing for
+    // the existing or the virtual member.
+    let n1 = asm_of(&t.project, t.asm).occurrences.len();
+    if n1 > n0 + 3 {
+        return Err(format!("{} occurrences added, at most 3 expected", n1 - n0));
+    }
+    let o2 = p.pulleys[0];
+    first_solve(t, o2, 1)?;
+    let m1 = p.existing[0].2;
+    let top = t.top;
+    asm_mut(&mut t.project, t.asm)
+        .find_mut(top)
+        .ok_or("gone")?
+        .grounded = false;
+    let p2 = asm_of(&t.project, t.asm).find(o2).ok_or("gone")?.transform;
+    let q = t.project.clone();
+    let a = asm_mut(&mut t.project, t.asm);
+    elements::with_linked(linked, || elements::turn_and_follow(&q, a, m1, 0.2))?;
+    let p2b = asm_of(&t.project, t.asm).find(o2).ok_or("gone")?.transform;
+    let turned = elements::turned_about(&p2, &p2b, &(f * Vector3::z())).abs();
+    let want = 0.2 * drive.ratio(1).abs() / drive.ratio(0).abs();
+    if (turned - want).abs() > 1e-4 {
+        return Err(format!(
+            "pulley 2 turned {turned:.5} rad, {want:.5} expected"
+        ));
+    }
+    asm_mut(&mut t.project, t.asm)
+        .find_mut(top)
+        .ok_or("gone")?
+        .grounded = true;
+    record_and_delete(
+        t,
+        &before,
+        &linked0,
+        "design.v_belts",
+        &[top],
+        target.component,
+        v0,
+        2,
+    )
+}
+
 /// Every insertion kind on every shaft target (along Z, inclined, a linked
 /// file, inside a subassembly): Parallel Key's shaft groove, Spur Gears as
-/// Feature and as Existing, each a run recorded and deleted whole.
+/// Feature and as Existing, V-Belts with an Existing and a Virtual pulley,
+/// each a run recorded and deleted whole.
 #[test]
 fn feature_and_existing_kinds_on_every_shaft() {
     type Case = fn(&mut Target) -> Result<(), String>;
-    let cases: [(&str, Case); 3] = [
+    let cases: [(&str, Case); 4] = [
         ("Parallel Key, Shaft Groove Create New", key_groove),
         ("Spur Gears, Gear 1 = Feature", |t| gear_kind(t, true)),
         ("Spur Gears, Gear 1 = Existing", |t| gear_kind(t, false)),
+        ("V-Belts, Pulley 1 = Existing, 3 = Virtual", existing_pulley),
     ];
     let mut failed = Vec::new();
     for (name, f) in cases {

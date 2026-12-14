@@ -1173,6 +1173,9 @@ impl super::CadCraftApp {
         let occs: Vec<u32> = d.element_edit.iter().map(|e| e.0).collect();
         self.seat_picks(&mut d, &occs);
         self.belt_edit_picks(&mut d);
+        // What no relationship tells (an Existing gear's or pulley's part, a
+        // Feature's cylinder) comes from the run's kept picks.
+        self.run_picks_for(&mut d, occ);
         if kind == AsmPlanned::SpurGear {
             super::gear_window::picks_seen(&mut d);
         } else {

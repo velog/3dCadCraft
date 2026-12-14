@@ -93,6 +93,16 @@ pub const INPUTS: &[Entry] = &[
     ),
     e(
         ANY,
+        "Source",
+        "",
+        "",
+        "What stands for the pulley in the assembly; Component makes a new part, Existing takes a part already there (pick its cylindrical face or circular edge: it stays where it is and is linked and checked), Virtual is calculation only (no part, no BOM row; the belt still runs round it).",
+        "Component; Existing for a pulley or sprocket already modelled on its shaft; Virtual for a pulley outside the model (a motor's own pulley).",
+        "—",
+        "An existing pulley stands where it is; it cannot slide or turn on an arm.",
+    ),
+    e(
+        ANY,
         "Pulley Type",
         "",
         "",

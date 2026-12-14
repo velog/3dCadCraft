@@ -30,6 +30,50 @@ pub struct Placed {
     /// The tensioner arms: (member index, arm's occurrence, its joint or
     /// axis Mate at the pivot).
     pub arms: Vec<(usize, u32, u32)>,
+    /// Existing parts standing for members: (member index, their top
+    /// occurrence, the Mate their turn is read by).
+    pub existing: Vec<(usize, u32, u32)>,
+}
+
+/// What stands for one member of a drive at OK (`belt_layout::Source`).
+#[derive(Clone, Debug)]
+pub enum MemberPart {
+    /// A new part, placed and seated.
+    Part(Box<PartDocument>),
+    /// A part already in the assembly: the pick (its cylindrical face or
+    /// circular edge) gives its axis; nothing is made for it, its turn is
+    /// linked like a placed pulley's.
+    Existing(GeomRef),
+    /// Calculation only: nothing in the assembly.
+    Virtual,
+}
+
+impl From<Option<PartDocument>> for MemberPart {
+    fn from(p: Option<PartDocument>) -> Self {
+        match p {
+            Some(p) => MemberPart::Part(Box::new(p)),
+            None => MemberPart::Virtual,
+        }
+    }
+}
+
+/// The ratios of the Rotation links of a drive whose members `linked` have
+/// a turn in the assembly: the first such member drives, every other turns
+/// `ratio(i) / ratio(driver)` times it (`None`: fewer than two).
+pub fn link_ratios(drive: &Drive, linked: &[bool]) -> Option<(usize, Vec<(usize, f64)>)> {
+    let first = linked.iter().position(|x| *x)?;
+    let base = drive.ratio(first);
+    if base.abs() < 1e-12 {
+        return None;
+    }
+    let rest: Vec<(usize, f64)> = linked
+        .iter()
+        .enumerate()
+        .skip(first + 1)
+        .filter(|(_, x)| **x)
+        .map(|(i, _)| (i, drive.ratio(i) / base))
+        .collect();
+    (!rest.is_empty()).then_some((first, rest))
 }
 
 /// A tensioner arm for a Rotation Driven member (spec 6.2-design-calculators
@@ -191,6 +235,28 @@ pub fn place_with(
     belt: Option<PartDocument>,
     names: (&str, &str),
     seats: &[Seat],
+    arms: Vec<Option<Arm>>,
+) -> Result<Placed, String> {
+    let members = parts.into_iter().map(MemberPart::from).collect();
+    place_members(
+        project, asm_id, frame, drive, members, belt, names, seats, arms,
+    )
+}
+
+/// [`place_with`] with each member's source: a new part, an existing part
+/// of the assembly (linked where it stands, nothing made) or nothing
+/// (Virtual). The links run from the first member that turns in the
+/// assembly ([`link_ratios`]).
+#[allow(clippy::too_many_arguments)]
+pub fn place_members(
+    project: &mut Project,
+    asm_id: DocumentId,
+    frame: &Transform3,
+    drive: &Drive,
+    parts: Vec<MemberPart>,
+    belt: Option<PartDocument>,
+    names: (&str, &str),
+    seats: &[Seat],
     mut arms: Vec<Option<Arm>>,
 ) -> Result<Placed, String> {
     if parts.len() != drive.members.len() {
@@ -203,12 +269,24 @@ pub fn place_with(
         belt: None,
         links: Vec::new(),
         arms: Vec::new(),
+        existing: Vec::new(),
     };
     let mut mate_of = vec![None; parts.len()];
     for (i, part) in parts.into_iter().enumerate() {
-        let Some(part) = part else { continue };
         let c = drive.members[i].center;
         let at = frame * Transform3::new(Vector3::new(c[0], c[1], 0.0), Vector3::zeros());
+        let part = match part {
+            MemberPart::Virtual => continue,
+            MemberPart::Existing(pick) => {
+                // The part stands where it is: its own axis Mate (or one
+                // made to a coordinate system on its axis) carries its turn.
+                let (m, _) = elements::existing_axis(project, asm_id, &pick, &at)?;
+                out.existing.push((i, pick.occurrence(), m));
+                mate_of[i] = Some(m);
+                continue;
+            }
+            MemberPart::Part(p) => *p,
+        };
         let arm_seat = match arms[i].take() {
             Some(arm) => Some(place_arm(
                 project,
@@ -249,11 +327,14 @@ pub fn place_with(
         let doc = project.add_document(name.clone(), DocumentData::Part(part));
         out.belt = Some(asm_mut(project, asm_id)?.place(DocRef::local(doc), &name, *frame, true));
     }
-    if let Some(m0) = mate_of[0] {
-        for (i, m) in mate_of.iter().enumerate().skip(1) {
-            let Some(m) = *m else { continue };
+    let turns: Vec<bool> = mate_of.iter().map(Option::is_some).collect();
+    if let Some((d, rest)) = link_ratios(drive, &turns)
+        && let Some(m0) = mate_of[d]
+    {
+        for (i, ratio) in rest {
+            let Some(m) = mate_of[i] else { continue };
             let q = project.clone();
-            let id = rotation_link(&q, asm_mut(project, asm_id)?, m0, m, drive.ratio(i))?;
+            let id = rotation_link(&q, asm_mut(project, asm_id)?, m0, m, ratio)?;
             out.links.push(id);
         }
     }
@@ -356,6 +437,9 @@ pub struct OldDrive {
     pub seats: Vec<Seat>,
     /// The tensioner arms: (member index, occurrence, document).
     pub arms: Vec<(usize, u32, DocumentId)>,
+    /// Existing parts the drive links (Source Existing): (occurrence, the
+    /// Mate their turn is read by). They stay when the drive is replaced.
+    pub existing: Vec<(u32, u32)>,
 }
 
 fn element_of<'a>(
@@ -441,6 +525,7 @@ pub fn old_drive(
     );
     let mut pulleys = Vec::new();
     let mut arms = Vec::new();
+    let mut existing = Vec::new();
     let mut seats = vec![(None, None); members.max(1)];
     for o in &asm.occurrences {
         let Some(om) = elements::axis_mate(asm, o.id) else {
@@ -450,6 +535,8 @@ pub fn old_drive(
             continue;
         }
         let Some((doc, e)) = element_of(project, asm, o.id) else {
+            // A part of the assembly standing for a member (Existing).
+            existing.push((o.id, om));
             continue;
         };
         if e.command != command {
@@ -519,6 +606,7 @@ pub fn old_drive(
         frame,
         seats,
         arms,
+        existing,
     })
 }
 
@@ -551,6 +639,27 @@ pub fn replace_with(
     old: &OldDrive,
     drive: &Drive,
     parts: Vec<Option<PartDocument>>,
+    belt: Option<PartDocument>,
+    names: (&str, &str),
+    seats: &[Seat],
+    arms: Vec<Option<Arm>>,
+) -> Result<Placed, String> {
+    let members = parts.into_iter().map(MemberPart::from).collect();
+    replace_members(
+        project, asm_id, old, drive, members, belt, names, seats, arms,
+    )
+}
+
+/// [`replace_with`] with each member's source ([`place_members`]). Existing
+/// parts the old drive used stay; only the links to them go and are made
+/// again.
+#[allow(clippy::too_many_arguments)]
+pub fn replace_members(
+    project: &mut Project,
+    asm_id: DocumentId,
+    old: &OldDrive,
+    drive: &Drive,
+    parts: Vec<MemberPart>,
     belt: Option<PartDocument>,
     names: (&str, &str),
     seats: &[Seat],
@@ -590,7 +699,16 @@ pub fn replace_with(
         // A document another assembly still places stays.
         let _ = project.remove_document(*doc);
     }
-    let placed = place_with(
+    // Links left between existing parts (their Mates stay) go: the new
+    // drive links them again.
+    {
+        let asm = asm_mut(project, asm_id)?;
+        let mates: Vec<u32> = old.existing.iter().map(|e| e.1).collect();
+        asm.motion
+            .links
+            .retain(|l| !(mates.contains(&l.driver) && mates.contains(&l.driven)));
+    }
+    let placed = place_members(
         project, asm_id, &old.frame, drive, parts, belt, names, seats, arms,
     )?;
     // The old pulleys' coordinate systems go with them.
@@ -1158,6 +1276,41 @@ pub fn follow_with(
 
 #[cfg(test)]
 mod tests {
+
+    /// The links run from the first member that turns in the assembly; the
+    /// others turn by their ratio to it (a virtual driver hands the drive
+    /// on).
+    #[test]
+    fn links_start_at_the_first_member_that_turns() {
+        use crate::design::belt_model::{DriveKind, Member};
+        let m = |c: [f64; 2], size: f64| Member {
+            center: c,
+            size,
+            flat: false,
+            back: false,
+            bore: 10.0,
+        };
+        let drive = Drive {
+            kind: DriveKind::VBelt {
+                section: crate::design::belt::v_section("SPZ").unwrap_or_else(|| panic!("SPZ")),
+                belts: 1,
+            },
+            members: vec![
+                m([0.0, 0.0], 100.0),
+                m([300.0, 0.0], 200.0),
+                m([150.0, 200.0], 50.0),
+            ],
+        };
+        let (d, rest) = link_ratios(&drive, &[true, true, true]).unwrap_or_else(|| panic!("links"));
+        assert_eq!(d, 0);
+        assert_eq!(rest.len(), 2);
+        assert!((rest[0].1 - drive.ratio(1)).abs() < 1e-12);
+        let (d, rest) =
+            link_ratios(&drive, &[false, true, true]).unwrap_or_else(|| panic!("links"));
+        assert_eq!((d, rest.len()), (1, 1));
+        assert!((rest[0].1 - drive.ratio(2) / drive.ratio(1)).abs() < 1e-12);
+        assert!(link_ratios(&drive, &[false, true, false]).is_none());
+    }
     use super::*;
     use crate::design::belt::v_section;
     use crate::design::belt_model::{DriveKind, Member};

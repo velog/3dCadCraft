@@ -2189,6 +2189,42 @@ const TABLE: &[(&str, &str)] = &[
         "The coordinate systems the drive's pulleys and tensioner arms stand on",
         "Координатните системи, на които стоят шайбите и рамената на обтегачите на предавката",
     ),
+    (
+        "The coordinate systems the generated components stand on",
+        "Координатните системи, на които стоят генерираните компоненти",
+    ),
+    ("Source", "Източник"),
+    ("Gear 1", "Колело 1"),
+    ("Gear 2", "Колело 2"),
+    ("Model", "Модел"),
+    ("Gear Type", "Вид колело"),
+    ("Component", "Компонент"),
+    ("Existing", "Съществуващ"),
+    ("Virtual", "Виртуален"),
+    (
+        "Only a pulley the drive makes gets a bore",
+        "Отвор получава само шайба, която предавката създава",
+    ),
+    (
+        "An existing pulley stands where it is, on its own axis",
+        "Съществуващата шайба остава където е, на собствената си ос",
+    ),
+    (
+        "Pick the existing pulley's cylindrical face or circular edge",
+        "Изберете цилиндричната повърхнина или кръговия ръб на съществуващата шайба",
+    ),
+    (
+        "What stands for the pulley in the assembly; Component makes a new part, Existing takes a part already there (pick its cylindrical face or circular edge: it stays where it is and is linked and checked), Virtual is calculation only (no part, no BOM row; the belt still runs round it).",
+        "Какво представя шайбата в сглобката; Component създава нов детайл, Existing взема детайл, който вече е там (изберете цилиндричната му повърхнина или кръгов ръб: остава където е, свързва се и се проверява), Virtual е само изчисление (без детайл и ред в спецификацията; ремъкът пак минава около нея).",
+    ),
+    (
+        "Component; Existing for a pulley or sprocket already modelled on its shaft; Virtual for a pulley outside the model (a motor's own pulley).",
+        "Component; Existing за шайба или верижно колело, вече моделирани на вала си; Virtual за шайба извън модела (собствената шайба на двигател).",
+    ),
+    (
+        "An existing pulley stands where it is; it cannot slide or turn on an arm.",
+        "Съществуващата шайба остава където е; не може да се плъзга или да се върти на рамо.",
+    ),
     ("Arm Center", "Център на рамото"),
     ("Slide Along", "Плъзгане по"),
     (

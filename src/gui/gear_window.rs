@@ -216,11 +216,142 @@ impl PartDialog {
                 gear(&mut c[1], "gear2", g2, rows.len());
             });
         } else {
-            gear(ui, "gear1", g1, g2);
-            ui.separator();
-            gear(ui, "gear2", g2, rows.len());
+            // Narrower: one table, a row per property and a column per gear
+            // (the stacked sections made the first page taller than a
+            // 1400 × 900 screen).
+            self.spur_gear_table(ui, ti, rows, (g1, g2), flow, ev);
         }
     }
+
+    /// Gear 1 and Gear 2 as one table: the property's name, then each
+    /// gear's value; a row only one gear has (Gear 2 Type, the rack's
+    /// sizes) leaves the other cell empty.
+    fn spur_gear_table(
+        &mut self,
+        ui: &mut egui::Ui,
+        ti: usize,
+        rows: &'static [Row],
+        (g1, g2): (usize, usize),
+        flow: &Flow,
+        ev: &mut RowEvents,
+    ) {
+        let pairs = gear_pairs(rows, g1, g2);
+        let shown = |d: &PartDialog, r: Option<(usize, &Row)>| {
+            r.is_some_and(|(_, r)| match *r {
+                Row::Sel(key, ..) => !d.sel_hidden(key),
+                Row::Check(l, _) | Row::Num(l, ..) | Row::Combo(l, ..) => !row_hidden(d, ti, l),
+                _ => true,
+            })
+        };
+        let g = super::explain::generator_of(self);
+        let lw = super::panels::label_width(ui.ctx()).min(120.0);
+        let col = ((ui.available_width() - lw - 24.0) / 2.0).max(110.0);
+        let ctx = ui.ctx().clone();
+        egui::Grid::new(("spur_gears", "pairs"))
+            .num_columns(3)
+            .min_col_width(lw.min(col))
+            .spacing([8.0, 6.0])
+            .show(ui, |ui| {
+                ui.label("");
+                ui.label(egui::RichText::new(super::i18n::tr("Gear 1")).strong());
+                ui.label(egui::RichText::new(super::i18n::tr("Gear 2")).strong());
+                ui.end_row();
+                for (name, a, b) in pairs {
+                    let (sa, sb) = (shown(self, a), shown(self, b));
+                    if !sa && !sb {
+                        continue;
+                    }
+                    // The name, with the help of the first gear's field.
+                    let full = a.or(b).map_or("", |(_, r)| row_label(r));
+                    let help = g.and_then(|g| Some((g, crate::design::explain::input(g, full)?)));
+                    ui.horizontal(|ui| {
+                        ui.set_max_width(lw);
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(super::i18n::tr(name))
+                                    .color(ui.visuals().weak_text_color()),
+                            )
+                            .wrap(),
+                        );
+                        if let Some((g, e)) = help {
+                            super::explain::help_button(ui, g, e);
+                        }
+                    });
+                    for (on, r) in [(sa, a), (sb, b)] {
+                        // A column, so a plane selector's XY / XZ / YZ go
+                        // under its Select (side by side they ran out of the
+                        // window).
+                        ui.vertical(|ui| {
+                            ui.set_max_width(col);
+                            if let (true, Some((ri, r))) = (on, r) {
+                                super::panels::set_labels_off(&ctx, true);
+                                self.row(ui, (ti, ri), r, flow, ev);
+                                super::panels::set_labels_off(&ctx, false);
+                            }
+                        });
+                    }
+                    ui.end_row();
+                }
+            });
+    }
+}
+
+/// The label a row is stored by (its field's name).
+fn row_label(r: &Row) -> &'static str {
+    match *r {
+        Row::Sel(_, l, ..)
+        | Row::Check(l, _)
+        | Row::Num(l, ..)
+        | Row::Combo(l, ..)
+        | Row::Head(l) => l,
+        _ => "",
+    }
+}
+
+/// A row of the Gear 1 / Gear 2 table: its name, gear 1's row, gear 2's.
+type GearPairRow = (
+    &'static str,
+    Option<(usize, &'static Row)>,
+    Option<(usize, &'static Row)>,
+);
+
+/// The rows of Gear 1 (`g1..g2`) and Gear 2 (`g2..`) paired by property:
+/// "Number of Teeth 1" with "Number of Teeth 2", the model choices
+/// ("Gear 1" / "Gear 2") as Model; a row of one gear alone stands by itself.
+fn gear_pairs(rows: &'static [Row], g1: usize, g2: usize) -> Vec<GearPairRow> {
+    let key = |l: &'static str| -> &'static str {
+        match l {
+            "Gear 1" | "Gear 2" => "Model",
+            "Gear 2 Type" => "Gear Type",
+            _ => l
+                .strip_suffix(" 1")
+                .or_else(|| l.strip_suffix(" 2"))
+                .unwrap_or(l),
+        }
+    };
+    let take = |from: usize, to: usize| {
+        rows.iter()
+            .enumerate()
+            .take(to)
+            .skip(from)
+            .filter(|(_, r)| !matches!(r, Row::Head(_)))
+            .collect::<Vec<_>>()
+    };
+    let (one, two) = (take(g1, g2), take(g2, rows.len()));
+    let mut out: Vec<GearPairRow> = Vec::new();
+    for (i, r) in &two {
+        let k = key(row_label(r));
+        let a = one.iter().find(|(_, x)| key(row_label(x)) == k).copied();
+        out.push((k, a, Some((*i, *r))));
+    }
+    // Rows of gear 1 alone, before the first pair.
+    for (i, r) in one.iter().rev() {
+        let k = key(row_label(r));
+        if !out.iter().any(|(x, ..)| *x == k) {
+            out.insert(0, (k, Some((*i, *r)), None));
+        }
+    }
+    out
 }
 
 /// Where OK puts the gears: each modelled gear's place, its bore, the rack's

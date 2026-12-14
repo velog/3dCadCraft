@@ -73,6 +73,9 @@ fn formula_ui(ui: &mut egui::Ui, f: &Formula) {
 /// when `generator` explains `label`: hover shows the entry, a click puts it
 /// in the Explanations pane.
 pub(super) fn plabel_help(ui: &mut egui::Ui, label: &str, generator: Option<&str>) {
+    if super::panels::labels_off(ui.ctx()) {
+        return;
+    }
     let Some((g, e)) = generator.and_then(|g| Some((g, explain::input(g, label)?))) else {
         super::panels::plabel(ui, label);
         return;
