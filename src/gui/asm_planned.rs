@@ -166,6 +166,17 @@ pub enum AsmPlanned {
     ConeJoint,
     PowerScrew,
     LimitsFits,
+    // Design › Mechanical Calculators, Inspect › Tolerance Analysis (spec
+    // 6.2-mechanical-calculators, 3.5a-tolerance-analysis)
+    ToleranceCalc,
+    ToleranceAnalysis,
+    SeparatedHub,
+    SlottedHub,
+    DrumBrake,
+    DiscBrake,
+    ConeBrake,
+    BandBrake,
+    BearingCalc,
 }
 
 impl AsmPlanned {
@@ -185,11 +196,20 @@ impl AsmPlanned {
                 | AsmPlanned::ConeJoint
                 | AsmPlanned::PowerScrew
                 | AsmPlanned::LimitsFits
+                | AsmPlanned::ToleranceCalc
+                | AsmPlanned::ToleranceAnalysis
+                | AsmPlanned::SeparatedHub
+                | AsmPlanned::SlottedHub
+                | AsmPlanned::DrumBrake
+                | AsmPlanned::DiscBrake
+                | AsmPlanned::ConeBrake
+                | AsmPlanned::BandBrake
+                | AsmPlanned::BearingCalc
         )
     }
 
     #[cfg(test)]
-    pub const ALL: [AsmPlanned; 60] = {
+    pub const ALL: [AsmPlanned; 69] = {
         use AsmPlanned::*;
         [
             PlaceFromLibrary,
@@ -252,6 +272,15 @@ impl AsmPlanned {
             ConeJoint,
             PowerScrew,
             LimitsFits,
+            ToleranceCalc,
+            ToleranceAnalysis,
+            SeparatedHub,
+            SlottedHub,
+            DrumBrake,
+            DiscBrake,
+            ConeBrake,
+            BandBrake,
+            BearingCalc,
         ]
     };
 
@@ -285,6 +314,15 @@ impl AsmPlanned {
             ConeJoint => "Cone Joint",
             PowerScrew => "Power Screw",
             LimitsFits => "Limits and Fits",
+            ToleranceCalc => "Tolerance Calculator",
+            ToleranceAnalysis => "Tolerance Analysis",
+            SeparatedHub => "Separated Hub Calculator",
+            SlottedHub => "Slotted Hub Calculator",
+            DrumBrake => "Drum Brake Calculator",
+            DiscBrake => "Disc Brake Calculator",
+            ConeBrake => "Cone Brake Calculator",
+            BandBrake => "Band Brake Calculator",
+            BearingCalc => "Bearing Calculator",
             InsertFrame => "Insert Frame",
             FrameChange => "Change",
             EndCap => "Insert End Cap",
@@ -352,6 +390,15 @@ impl AsmPlanned {
             ConeJoint => Icon::ConeJoint,
             PowerScrew => Icon::PowerScrew,
             LimitsFits => Icon::LimitsFits,
+            ToleranceCalc => Icon::ToleranceCalc,
+            ToleranceAnalysis => Icon::ToleranceAnalysis,
+            SeparatedHub => Icon::SeparatedHub,
+            SlottedHub => Icon::SlottedHub,
+            DrumBrake => Icon::DrumBrake,
+            DiscBrake => Icon::DiscBrake,
+            ConeBrake => Icon::ConeBrake,
+            BandBrake => Icon::BandBrake,
+            BearingCalc => Icon::BearingCalc,
             InsertFrame => Icon::InsertFrame,
             FrameChange => Icon::FrameChange,
             EndCap => Icon::EndCap,
@@ -400,7 +447,7 @@ impl AsmPlanned {
             Pattern | Mirror => "3.7",
             Copy | Replace => "3.8",
             Simplify | DerivedSubstitutes => "3.11",
-            Interference => "3.5",
+            Interference | ToleranceAnalysis => "3.5",
             CreateAssemblyFamily => "5.7",
             InsertFrame | FrameChange | EndCap | Miter | CornerJoint | TrimExtend | Notch
             | LengthenShorten | RemoveEndTreatments | Reuse | ChangeReuse | FrameMemberInfo
@@ -464,6 +511,33 @@ impl AsmPlanned {
             }
             LimitsFits => {
                 "The limits of a hole and a shaft tolerance (ISO 286), the fit's clearance or interference."
+            }
+            ToleranceCalc => {
+                "A chain of dimensions: the closing dimension's limits worst case and statistically, or the members' limits a required closing dimension needs."
+            }
+            ToleranceAnalysis => {
+                "A stack of parallel faces across the assembly's components: the gap's limits worst case and statistically, each member's share."
+            }
+            SeparatedHub => {
+                "A hub in two halves clamped on a shaft by bolts: the torque friction carries, the bore pressure, design of the hub length or the shaft."
+            }
+            SlottedHub => {
+                "A slotted hub closed on a shaft by bolts across the slot: the torque friction carries, the bore pressure, design of the hub length or the shaft."
+            }
+            DrumBrake => {
+                "Two shoes on a drum: braking torque, lever force, pressure, energy and stop time."
+            }
+            DiscBrake => {
+                "Pads on a disc: braking torque, pad force, pressure, energy and stop time."
+            }
+            ConeBrake => {
+                "A cone in its cup: braking torque, axial force, pressure, energy and stop time."
+            }
+            BandBrake => {
+                "A band round a drum: braking torque, lever force, tensions, pressure, energy and stop time."
+            }
+            BearingCalc => {
+                "A rolling bearing's equivalent load, rating life and static safety, without placing it."
             }
             InsertFrame => "Frame members along sketch lines or edges of a skeleton.",
             FrameChange => {
@@ -1179,6 +1253,15 @@ impl AsmPlanned {
             ConeJoint => super::calc_window::CONE_PAGES,
             PowerScrew => super::calc_window::SCREW_PAGES,
             LimitsFits => super::calc_window::FITS_PAGES,
+            ToleranceCalc => super::mech_calc::TOLERANCE_PAGES,
+            ToleranceAnalysis => super::mech_calc::STACK_PAGES,
+            SeparatedHub => super::mech_calc::SPLIT_PAGES,
+            SlottedHub => super::mech_calc::SLOTTED_PAGES,
+            DrumBrake => super::mech_calc::DRUM_PAGES,
+            DiscBrake => super::mech_calc::DISC_PAGES,
+            ConeBrake => super::mech_calc::CONE_PAGES,
+            BandBrake => super::mech_calc::BAND_PAGES,
+            BearingCalc => super::mech_calc::BEARING_PAGES,
             InsertFrame => &[Page(
                 "Insert",
                 &[
@@ -2247,11 +2330,10 @@ impl CadCraftApp {
         rect: egui::Rect,
         pointer: Option<egui::Pos2>,
     ) {
-        let Some(d) = self
-            .part_planned
-            .as_ref()
-            .filter(|d| matches!(d.kind, Planned::Asm(a) if a.is_generator()))
-        else {
+        let Some(d) = self.part_planned.as_ref().filter(|d| {
+            matches!(d.kind, Planned::Asm(a) if a.is_generator())
+                || super::calc_window::which_of(d).is_some()
+        }) else {
             return;
         };
         for def in selector_defs(d.kind) {

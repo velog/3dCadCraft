@@ -36,6 +36,7 @@ use super::explain_beam as beam;
 use super::explain_belts as belts;
 use super::explain_bolts as bolts;
 use super::explain_calcs as calcs;
+use super::explain_mech as mech;
 use super::explain_springs as springs;
 
 /// What a field is.
@@ -91,6 +92,7 @@ pub fn input(generator: &str, id: &str) -> Option<&'static Entry> {
         .or_else(|| beam::find(beam::INPUTS, generator, id))
         .or_else(|| bolts::find(bolts::INPUTS, generator, id))
         .or_else(|| calcs::find(calcs::INPUTS, generator, id))
+        .or_else(|| mech::input(generator, id))
 }
 
 /// The entry of result `id` of `generator`.
@@ -104,6 +106,7 @@ pub fn result(generator: &str, id: &str) -> Option<&'static Entry> {
         .or_else(|| beam::find(beam::RESULTS, generator, id))
         .or_else(|| bolts::find(bolts::RESULTS, generator, id))
         .or_else(|| calcs::find(calcs::RESULTS, generator, id))
+        .or_else(|| mech::result(generator, id))
 }
 
 /// The formula of result `id` of `generator`.
@@ -131,6 +134,7 @@ pub fn formula(generator: &str, id: &str) -> Option<&'static Formula> {
                 .find(|f| f.id == id && f.generator == generator)
         })
         .or_else(|| calcs::formula(generator, id))
+        .or_else(|| mech::formula(generator, id))
 }
 
 /// Every formula of `generator`, in the order of its results.
@@ -154,6 +158,7 @@ pub fn formulas(generator: &str) -> impl Iterator<Item = &'static Formula> + '_ 
                 .filter(move |f| f.generator == generator),
         )
         .chain(calcs::formulas_of(generator))
+        .chain(mech::formulas_of(generator))
 }
 
 /// The calculation's assumptions and limits as a whole.
@@ -202,6 +207,7 @@ pub fn method(generator: &str) -> &'static str {
         beam::BEAM => beam::METHOD,
         super::record::BOLTED => bolts::METHOD,
         g if calcs::is_calc(g) => calcs::method(g),
+        g if mech::is_mech(g) => mech::method(g),
         _ => "",
     }
 }

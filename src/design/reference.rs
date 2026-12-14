@@ -17,6 +17,7 @@ use serde::Deserialize;
 
 use super::explain::{BEARING, GEARS, KEY, SHAFT, SPRING};
 use super::explain_calcs::{BUTT, CONE, FITS, PRESS, SCREW};
+use super::explain_mech::{ANY_BRAKE, SPLIT_HUB, TOLERANCE};
 
 /// One calculator's reference file.
 #[derive(Clone, Debug, Deserialize)]
@@ -132,6 +133,18 @@ const FILES: &[(&str, &str)] = &[
     (
         FITS,
         include_str!("../../tests/data/calc_reference/limits_fits.json"),
+    ),
+    (
+        TOLERANCE,
+        include_str!("../../tests/data/calc_reference/tolerance.json"),
+    ),
+    (
+        SPLIT_HUB,
+        include_str!("../../tests/data/calc_reference/separated_hub.json"),
+    ),
+    (
+        ANY_BRAKE,
+        include_str!("../../tests/data/calc_reference/brakes.json"),
     ),
 ];
 
@@ -683,6 +696,138 @@ pub fn evaluate(calculator: &str, c: &Case) -> Out {
             let f = super::limits_fits::fit(i("size")?, h, s)?;
             put("min_um", f.min_clearance * 1000.0);
             put("max_um", f.max_clearance * 1000.0);
+        }
+        (TOLERANCE, "chain" | "resultant") => {
+            use super::tolerance::{Closing, Member, Method, Role, Sense, Share};
+            let mut ms = Vec::new();
+            for k in 1.. {
+                let Some(&n) = c.inputs.get(&format!("n{k}")) else {
+                    break;
+                };
+                let g = |s: &str| c.inputs.get(&format!("{s}{k}")).copied().unwrap_or(0.0);
+                let sense = if g("s") < 0.0 {
+                    Sense::Decreasing
+                } else {
+                    Sense::Increasing
+                };
+                ms.push(Member::new(&format!("A{k}"), n, g("u"), g("l"), sense));
+            }
+            if c.calc == "chain" {
+                let st = super::tolerance::analyse(&ms)?;
+                put("nominal", st.nominal);
+                put("tolerance", st.tolerance);
+                put("rss", st.rss_tolerance);
+            } else {
+                let last = ms.len().checked_sub(1).ok_or("no members")?;
+                ms[last].role = Role::Resultant;
+                let closing = Closing {
+                    nominal: i("cn")?,
+                    upper: i("cu")?,
+                    lower: i("cl")?,
+                };
+                let d = super::tolerance::design(&ms, closing, Method::WorstCase, Share::Equal)?;
+                let m = &d.members[last];
+                put(&format!("t{}", last + 1), m.tolerance());
+                put(&format!("u{}", last + 1), m.upper);
+                put(&format!("l{}", last + 1), m.lower);
+            }
+        }
+        (SPLIT_HUB, "hub") => {
+            let h = super::clamp_hub::ClampHub {
+                bolts: i("bolts")?,
+                bolt_d: i("bolt_d")?,
+                pitch: i("pitch")?,
+                bolt_yield: i("yield")?,
+                preload: i("preload")?,
+                friction: i("friction")?,
+                d: i("d")?,
+                length: i("length")?,
+                dh: i("dh")?,
+                ..Default::default()
+            };
+            let r = h.calculate()?;
+            put("clamping", r.clamping);
+            put("torque_nm", r.torque_capacity / 1000.0);
+            put("pressure", r.pressure);
+        }
+        (ANY_BRAKE, "band" | "disc" | "drum" | "cone") => {
+            use super::brake::{BandScheme, Brake, Kind, Solve};
+            const LB: f64 = 4.448_221_615;
+            const IN: f64 = 25.4;
+            match c.calc.as_str() {
+                "band" => {
+                    let d = i("diameter")?;
+                    let b = Brake {
+                        kind: Kind::Band,
+                        solve: Solve::Force,
+                        scheme: BandScheme::ALL
+                            .get(i("scheme")? as usize)
+                            .copied()
+                            .unwrap_or_default(),
+                        friction: i("friction")?,
+                        angle: i("angle")?,
+                        band_a: i("a")?,
+                        band_b1: i("b1")?,
+                        band_b2: o("b2", 0.0),
+                        diameter: d,
+                        torque: i("rim_force")? * d / 2.0,
+                        ..Default::default()
+                    };
+                    put("force_lb", b.calculate()?.force / LB);
+                }
+                "disc" => {
+                    let power = i("power_ftlb_min")? * 1.355_817_948 / 60.0;
+                    let w = i("rpm")? * std::f64::consts::PI / 30.0;
+                    let (ro, ri) = (i("outside")?, i("inside")?);
+                    let b = Brake {
+                        kind: Kind::Disc,
+                        solve: Solve::Force,
+                        friction: i("friction")?,
+                        surfaces: i("surfaces")?,
+                        diameter: ro,
+                        inside: ri,
+                        torque: power / w * 1000.0,
+                        ..Default::default()
+                    };
+                    let r = b.calculate()?;
+                    let ring = std::f64::consts::PI / 4.0 * (ro * ro - ri * ri);
+                    put("force_lb", r.force / LB);
+                    put("pressure_psi", r.force / ring / (LB / (IN * IN)));
+                }
+                "drum" => {
+                    let b = Brake {
+                        kind: Kind::Drum,
+                        solve: Solve::Torque,
+                        two_shoes: o("two_shoes", 1.0) > 0.5,
+                        lever: i("lever")?,
+                        shoe_arm: i("shoe_arm")?,
+                        friction_arm: i("friction_arm")?,
+                        friction: i("friction")?,
+                        force: i("force")?,
+                        diameter: i("diameter")?,
+                        ..Default::default()
+                    };
+                    let r = b.calculate()?;
+                    put("rim_force", r.torque / (b.diameter / 2.0));
+                }
+                _ => {
+                    let a = i("angle")?.to_radians();
+                    let f = i("friction")?;
+                    put("friction_force", f * i("force")? / (a.sin() + f * a.cos()));
+                    let b = Brake {
+                        kind: Kind::Cone,
+                        solve: Solve::Torque,
+                        friction: f,
+                        force: i("force")?,
+                        cone_angle: i("angle")?,
+                        diameter: i("diameter")?,
+                        width: o("width", 0.0).max(1e-9),
+                        ..Default::default()
+                    };
+                    let r = b.calculate()?;
+                    put("friction_force", r.torque / r.radius);
+                }
+            }
         }
         _ => {
             return Err(format!(

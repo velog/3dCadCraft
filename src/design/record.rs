@@ -222,6 +222,15 @@ pub fn kind_title(kind: &str) -> String {
         super::explain_calcs::CONE => "Cone Joints".into(),
         super::explain_calcs::SCREW => "Power Screws".into(),
         super::explain_calcs::FITS => "Limits and Fits".into(),
+        super::explain_mech::TOLERANCE => "Tolerance Chains".into(),
+        super::explain_mech::STACK => "Tolerance Analyses".into(),
+        super::explain_mech::SPLIT_HUB => "Separated Hubs".into(),
+        super::explain_mech::SLOTTED_HUB => "Slotted Hubs".into(),
+        super::explain_mech::DRUM => "Drum Brakes".into(),
+        super::explain_mech::DISC => "Disc Brakes".into(),
+        super::explain_mech::CONE_BRAKE => "Cone Brakes".into(),
+        super::explain_mech::BAND => "Band Brakes".into(),
+        super::explain_mech::BEARING_CALC => "Bearing Calculations".into(),
         other => other.rsplit('.').next().unwrap_or(other).replace('_', " "),
     }
 }

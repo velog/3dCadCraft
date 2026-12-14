@@ -957,6 +957,15 @@ fn tab_panels(tab: Tab, st: &State) -> Vec<PanelDef> {
                             "design.cone_joint",
                             "design.power_screw",
                             "design.limits_fits",
+                            "design.tolerance_calc",
+                            "design.separated_hub",
+                            "design.slotted_hub",
+                            "design.drum_brake",
+                            "design.disc_brake",
+                            "design.cone_brake",
+                            "design.band_brake",
+                            "design.bearing_calc",
+                            "design.handbook",
                         ]),
                     ),
                 ],
@@ -1267,6 +1276,10 @@ fn tab_panels(tab: Tab, st: &State) -> Vec<PanelDef> {
                 vec![c("inspect.measure").large(), c("inspect.physical")],
             ),
             panel("Interference", vec![c("inspect.interference").large()]),
+            panel(
+                "Tolerance Analysis",
+                vec![c("inspect.tolerance_analysis").large()],
+            ),
             panel(
                 "Analysis",
                 vec![

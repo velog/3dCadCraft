@@ -1,0 +1,10 @@
+{
+  "calculator": "design.separated_hub",
+  "cases": [
+    { "id": "statics-4xM10", "source": "Statics of the clamped hub (spec 6.2-mechanical-calculators §3.2): 4 × M10 8.8 at 60 % of yield, μ 0.15, Ø40 × 60",
+      "calc": "hub", "inputs": { "bolts": 4.0, "bolt_d": 10.0, "pitch": 1.5, "yield": 640.0, "preload": 60.0, "friction": 0.15, "d": 40.0, "length": 60.0, "dh": 90.0 },
+      "expected": [ { "output": "clamping", "value": 80320.08, "unit": "N", "tolerance": 1e-3, "why": "4 · 0.6 · 640 · π/4 (10 − 1.2269·1.5)²" },
+                    { "output": "torque_nm", "value": 757.0, "unit": "N·m", "tolerance": 1e-3, "why": "μ π W d / 2" },
+                    { "output": "pressure", "value": 33.47, "unit": "MPa", "tolerance": 1e-3, "why": "W / (d L)" } ] }
+  ]
+}

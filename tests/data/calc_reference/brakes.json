@@ -1,0 +1,18 @@
+{
+  "calculator": "design.brake",
+  "cases": [
+    { "id": "mh1924-band-fig1", "source": "Machinery's Handbook (1924) p. 566, band brake example (tight end on the lever): a = 24 in, b = 4 in, P = 100 lb at the drum, f = 0.2, 240° of contact",
+      "calc": "band", "inputs": { "scheme": 1, "a": 609.6, "b1": 101.6, "rim_force": 444.8221615, "friction": 0.2, "angle": 240.0, "diameter": 508.0 },
+      "expected": [ { "output": "force_lb", "value": 29.4, "unit": "lb", "tolerance": 0.005, "why": "the handbook rounds to 0.1 lb" } ] },
+    { "id": "mh1924-disc", "source": "Machinery's Handbook (1924) pp. 569–570, disc brake example: 288 650 ft·lb a minute at 250 rpm, f = 0.07, two surfaces, discs 14 / 6 in",
+      "calc": "disc", "inputs": { "power_ftlb_min": 288650.0, "rpm": 250.0, "friction": 0.07, "surfaces": 2.0, "outside": 355.6, "inside": 152.4 },
+      "expected": [ { "output": "force_lb", "value": 3000.0, "unit": "lb", "tolerance": 0.01, "why": "the handbook gives W = 3000 lb, rounded" },
+                    { "output": "pressure_psi", "value": 24.0, "unit": "psi", "tolerance": 0.02, "why": "the handbook rounds to about 24 lb per sq. in." } ] },
+    { "id": "kb1909-block", "source": "Kimball and Barr (1909) §161 eq. 1: one block, the friction's line through the pivot, P (a + b) = R b, F = f R",
+      "calc": "drum", "inputs": { "lever": 500.0, "shoe_arm": 200.0, "friction_arm": 0.0, "friction": 0.3, "force": 100.0, "diameter": 400.0, "two_shoes": 0 },
+      "expected": [ { "output": "rim_force", "value": 75.0, "unit": "N", "tolerance": 1e-9, "why": "closed form F = f P (a + b) / b" } ] },
+    { "id": "kb1909-cone", "source": "Kimball and Barr (1909) §164 eq. 6: friction f F / (sin α + f cos α)",
+      "calc": "cone", "inputs": { "force": 1000.0, "friction": 0.25, "angle": 12.5, "diameter": 200.0, "width": 0.0 },
+      "expected": [ { "output": "friction_force", "value": 542.872, "unit": "N", "tolerance": 1e-5, "why": "closed form, 0.25·1000/(sin 12.5° + 0.25 cos 12.5°)" } ] }
+  ]
+}
