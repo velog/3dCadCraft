@@ -7,7 +7,7 @@
 //! else on a hidden Fixed work plane square to the pin at the entry.
 //!
 //! What a pin passes through is read along its axis from the parts'
-//! triangles ([`bolted::crossings`], [`bolted::intervals`]): a part the axis
+//! triangles ([`super::bolted::crossings`], [`super::bolted::intervals`]): a part the axis
 //! meets no material of (a pin put into an existing hole) is not cut. A
 //! part's hole runs from its first entry; Through All when the pin leaves
 //! the part's last stretch of material, else blind (a pin ending inside the
