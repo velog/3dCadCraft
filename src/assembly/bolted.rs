@@ -1454,10 +1454,10 @@ mod tests {
         let m8 = hole_sizes(&st, ISO_METRIC, "M8", FastenerFit::Normal).unwrap();
         assert_eq!(
             (m8.major, m8.pitch, m8.clearance, m8.tap_drill),
-            (8.0, 1.25, 9.0, 6.75)
+            (8.0, 1.25, 9.0, 6.8)
         );
         let m12 = hole_sizes(&st, ISO_METRIC, "M12", FastenerFit::Close).unwrap();
-        assert_eq!((m12.clearance, m12.tap_drill), (13.0, 10.25));
+        assert_eq!((m12.clearance, m12.tap_drill), (13.0, 10.2));
         let m6 = hole_sizes(&st, ISO_METRIC, "M6", FastenerFit::Loose).unwrap();
         assert_eq!(m6.clearance, 7.0);
     }
@@ -2407,7 +2407,7 @@ mod tests {
         let holes = hole_ops(&axis, BoltKind::Blind, &h, depth);
         assert_eq!(holes.len(), 2);
         assert_eq!(holes[1].1, HoleUse::Tapped);
-        assert!((holes[1].0.diameter - 6.75).abs() < 1e-9);
+        assert!((holes[1].0.diameter - 6.8).abs() < 1e-9);
         let m = Making {
             drills: Vec::new(),
             instances: vec![Instance::new(axis, holes, &[vec![top]], &[vec![blk]])],
@@ -2462,7 +2462,7 @@ mod tests {
         .unwrap();
         let removed = block.exact_bodies.0[0].measure().unwrap().0
             - cut.exact_bodies.0[0].measure().unwrap().0;
-        let want = std::f64::consts::PI * 3.375 * 3.375 * 12.4;
+        let want = std::f64::consts::PI * 3.4 * 3.4 * 12.4;
         assert!((removed - want).abs() < want * 3e-3, "{removed} vs {want}");
     }
 }

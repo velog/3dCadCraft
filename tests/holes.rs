@@ -317,7 +317,7 @@ fn tapped_m8_cosmetic() {
     assert!((part.cosmetic_threads[0].length - 15.0).abs() < 1e-9);
     assert_eq!(
         part.holes()[0].spec.note_line(),
-        "M8x1.25 - 6H ↧ 15 / Ø6.75 ↧ 15"
+        "M8x1.25 - 6H ↧ 15 / Ø6.8 ↧ 15"
     );
 }
 
@@ -648,7 +648,7 @@ fn holes_group_across_features() {
     let g = part.hole_groups();
     assert_eq!(g.len(), 2);
     assert_eq!(g[0].label(), "4x Ø6.6 THRU");
-    assert_eq!(g[1].label(), "M8x1.25 - 6H ↧ 12\nØ6.75 ↧ 12");
+    assert_eq!(g[1].label(), "M8x1.25 - 6H ↧ 12\nØ6.8 ↧ 12");
     assert_eq!(g[0].keys.len(), 4);
     // A drawing's note counts every identical hole of the plane, from both
     // Hole features (not only its own feature's holes).
