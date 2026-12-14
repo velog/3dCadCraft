@@ -2193,7 +2193,6 @@ const TABLE: &[(&str, &str)] = &[
         "The coordinate systems the generated components stand on",
         "Координатните системи, на които стоят генерираните компоненти",
     ),
-    ("Source", "Източник"),
     ("Gear 1", "Колело 1"),
     ("Gear 2", "Колело 2"),
     ("Model", "Модел"),
