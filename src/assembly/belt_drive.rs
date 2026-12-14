@@ -210,7 +210,14 @@ pub fn place_with(
         let c = drive.members[i].center;
         let at = frame * Transform3::new(Vector3::new(c[0], c[1], 0.0), Vector3::zeros());
         let arm_seat = match arms[i].take() {
-            Some(arm) => Some(place_arm(project, asm_id, frame, c, arm, &mut out, i)?),
+            Some(arm) => Some(place_arm(
+                project,
+                asm_id,
+                frame,
+                (&drive.pulleys(), i),
+                arm,
+                &mut out,
+            )?),
             None => None,
         };
         let base = if drive.members[i].flat {
@@ -253,18 +260,19 @@ pub fn place_with(
     Ok(out)
 }
 
-/// Places `arm` for the member at `c` (drive coordinates): the arm's part
-/// with its X axis from the pivot to the member, turning about the pivot;
-/// returns the member's seat on the arm's `End`.
+/// Places `arm` for pulley `member` of `pulleys` (drive coordinates): the
+/// arm's part with its X axis from the pivot to the member, turning about the
+/// pivot; returns the member's seat on the arm's `End`. A Rotational joint
+/// gets turn limits that keep the idler on the belt ([`set_arm_limits`]).
 fn place_arm(
     project: &mut Project,
     asm_id: DocumentId,
     frame: &Transform3,
-    c: [f64; 2],
+    (pulleys, member): (&[crate::design::belt::Pulley], usize),
     arm: Arm,
     out: &mut Placed,
-    member: usize,
 ) -> Result<Seat, String> {
+    let c = pulleys.get(member).ok_or("no such pulley")?.center;
     let p = arm.pivot;
     let turn = (c[1] - p[1]).atan2(c[0] - p[0]);
     let hinge = frame * Transform3::new(Vector3::new(p[0], p[1], 0.0), Vector3::z() * turn);
@@ -288,11 +296,48 @@ fn place_arm(
             let mut j = Constraint::new(ConstraintKind::Rotational, xy, ucs(&arm.pivot_ucs, "XY"));
             // The arm's origin keeps the seat's z (both stand up the same way).
             j.aligned = true;
-            asm_mut(project, asm_id)?.add_constraint(j)
+            let joint = asm_mut(project, asm_id)?.add_constraint(j);
+            set_arm_limits(project, asm_id, joint, pulleys, member, p)?;
+            joint
         }
     };
     out.arms.push((member, occ, joint));
     Ok((Some(ucs(&arm.end_ucs, "Z")), Some(ucs(&arm.end_ucs, "XY"))))
+}
+
+/// Turn limits on a tensioner arm's Rotational joint `joint`: from where the
+/// arm stands, as far either way as pulley `member` of `pulleys` (drive
+/// coordinates, the arm turning about `pivot`) still carries the belt
+/// (`belt::arm_range`), so a drag cannot swing the idler off the belt. A
+/// joint of another kind (the arm on a picked shaft's axis Mate) is left
+/// alone.
+pub fn set_arm_limits(
+    project: &mut Project,
+    asm_id: DocumentId,
+    joint: u32,
+    pulleys: &[crate::design::belt::Pulley],
+    member: usize,
+    pivot: [f64; 2],
+) -> Result<(), String> {
+    use crate::design::belt;
+    let (lo, hi) = belt::arm_range(pulleys, member, pivot, belt::ARM_MIN_WRAP)?;
+    let now = {
+        let Some(DocumentData::Assembly(a)) = project.document(asm_id).map(|x| &x.data) else {
+            return Err("no assembly is open".into());
+        };
+        let Some(c) = a
+            .constraint(joint)
+            .filter(|c| c.kind == ConstraintKind::Rotational)
+        else {
+            return Ok(());
+        };
+        elements::value(project, a, c).ok_or("the arm's turn cannot be read")?
+    };
+    if let Some(c) = asm_mut(project, asm_id)?.constraint_mut(joint) {
+        c.min = Some(now + lo);
+        c.max = Some(now + hi);
+    }
+    Ok(())
 }
 
 /// A drive already in an assembly, found from one of its pulleys (Edit,
@@ -1067,6 +1112,39 @@ pub fn follow_with(
             }
         }
     }
+    // The arm turned with the other pulleys moved: its limits from where
+    // it now stands, round the pulleys where they now stand.
+    if let Some(Moved {
+        member,
+        arm: Some((arm, pivot)),
+        ..
+    }) = &rb.moved
+        && let Some(e) = &part.element
+    {
+        let pulleys: Vec<crate::design::belt::Pulley> = rb
+            .centres
+            .iter()
+            .enumerate()
+            .map(|(i, c)| crate::design::belt::Pulley {
+                center: *c,
+                radius: e.extra.get(&format!("r{i}")).copied().unwrap_or(0.0),
+                back: e.extra.get(&format!("b{i}")).is_some_and(|b| *b > 0.5),
+            })
+            .collect();
+        let joint = match project.document(asm_id).map(|x| &x.data) {
+            Some(DocumentData::Assembly(a)) => a
+                .constraints
+                .iter()
+                .find(|c| c.kind == ConstraintKind::Rotational && c.b.occurrence() == *arm)
+                .map(|c| c.id),
+            _ => None,
+        };
+        if let Some(j) = joint {
+            // Best effort: an idler that no longer carries the belt keeps
+            // the limits it had.
+            let _ = set_arm_limits(project, asm_id, j, &pulleys, *member, *pivot);
+        }
+    }
     let keep = match project.document(rb.doc).map(|x| &x.data) {
         Some(DocumentData::Part(p)) => (p.material.clone(), p.appearance.clone(), p.looks.clone()),
         _ => return Err("the belt's part is gone".into()),
@@ -1714,6 +1792,63 @@ mod tests {
         assert!(drifts(&p, &asm_of(&p, a)).is_empty());
         assert!((belt_length(&p, &placed) - rb.length).abs() < 1e-9);
         let _ = drive;
+    }
+
+    /// The tensioner's Rotational joint carries turn limits from the arm's
+    /// geometry: the arm stands between them, a turn past one is held at it
+    /// by the solve, and there the idler still carries the belt.
+    #[test]
+    fn a_tensioner_arm_stops_at_its_limits() {
+        let (rows, k) = tensioner_rows();
+        let (mut p, a, placed, drive) = placed_rows(&rows, false);
+        let (_, arm, joint) = placed.arms[0];
+        let asm = asm_of(&p, a);
+        let c = asm.constraint(joint).unwrap().clone();
+        let (lo, hi) = (c.min.unwrap(), c.max.unwrap());
+        let v0 = elements::value(&p, &asm, &c).unwrap();
+        assert!(lo < v0 - 0.05 && v0 + 0.05 < hi, "{lo} {v0} {hi}");
+        // The limits are the belt's: the same as the drive's own range.
+        let pivot = rows[k].pivot;
+        let (rlo, rhi) = crate::design::belt::arm_range(
+            &drive.pulleys(),
+            k,
+            pivot,
+            crate::design::belt::ARM_MIN_WRAP,
+        )
+        .unwrap();
+        assert!((lo - v0 - rlo).abs() < 1e-6 && (hi - v0 - rhi).abs() < 1e-6);
+        // A turn of the arm by t moves the joint's value by t (both count
+        // counter-clockwise about the belt's plane).
+        let frame = asm.find(placed.belt.unwrap()).unwrap().transform;
+        let piv = origin_of(&p, a, arm);
+        let turn_by = |p: &mut Project, t: f64| {
+            let mut asm = asm_of(p, a);
+            let about = Transform3::new(piv.coords, Vector3::zeros());
+            let turn = about
+                * Transform3::new(Vector3::zeros(), frame * Vector3::z() * t)
+                * about.inverse();
+            let o = asm.find_mut(arm).unwrap();
+            o.transform = turn * o.transform;
+            p.document_mut(a).unwrap().data = DocumentData::Assembly(asm);
+        };
+        let mut q = p.clone();
+        turn_by(&mut q, 0.05);
+        let v = elements::value(&q, &asm_of(&q, a), &c).unwrap();
+        assert!((v - v0 - 0.05).abs() < 1e-6, "{v} {v0}");
+        // Past the upper limit: held there.
+        turn_by(&mut p, hi - v0 + 0.3);
+        solve_in(&mut p, a);
+        let asm = asm_of(&p, a);
+        let v = elements::value(&p, &asm, asm.constraint(joint).unwrap()).unwrap();
+        assert!((v - hi).abs() < 1e-4, "{v} vs {hi}");
+        let idler = origin_of(&p, a, placed.pulleys[k]);
+        let local = frame.inverse() * idler;
+        let mut ps = drive.pulleys();
+        ps[k].center = [local.x, local.y];
+        let wrap = crate::design::belt::path(&ps)
+            .map(|q| q.wrap(k))
+            .unwrap_or(0.0);
+        assert!(wrap >= 0.9 * crate::design::belt::ARM_MIN_WRAP, "{wrap}");
     }
 
     /// Lock Belt Length: the tensioner turned by hand goes back to keep the

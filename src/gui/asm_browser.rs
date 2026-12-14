@@ -467,6 +467,16 @@ impl CadCraftApp {
                         )
                         .on_hover_text(format!("A relationship is sick: {}", e.1));
                     }
+                    // A generated gear whose pair no longer meshes (its
+                    // shafts moved): checked after each solve.
+                    if let Some(why) = this.gear_mesh_fault(id) {
+                        ui.label(
+                            RichText::new("!")
+                                .strong()
+                                .color(super::theme::tokens().warning),
+                        )
+                        .on_hover_text(format!("The gears no longer mesh: {why}"));
+                    }
                     if find == Some(id) {
                         r.scroll_to_me(Some(egui::Align::Center));
                     }

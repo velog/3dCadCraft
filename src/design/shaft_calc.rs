@@ -316,6 +316,30 @@ pub fn diameter_eq17(fs: f64, b: f64, mr: f64, tm: f64, sf: f64, sy: f64) -> f64
     (32.0 * fs / PI * b * ((mr / sf).powi(2) + 0.75 * (tm / sy).powi(2)).sqrt()).cbrt()
 }
 
+/// Ideal diameter at one place: the solid diameter whose eq. 17 factor of
+/// safety equals `fs` under the reversed moment `mr` and steady torque `tm`.
+/// The corrected fatigue limit depends on the diameter (size factor, eq. 21 /
+/// 22), so eq. 17 is solved again with the limit of the last diameter until
+/// it settles. `ke` is the notch factor at that place (eq. 25 or Table V).
+pub fn ideal_diameter(m: &Material, f: &FatigueFactors, ke: f64, mr: f64, tm: f64, fs: f64) -> f64 {
+    if mr.abs() < 1e-12 && tm.abs() < 1e-12 {
+        return 0.0;
+    }
+    let mut d = 25.0;
+    for _ in 0..40 {
+        let sf = corrected_limit(m, f, d, ke);
+        if sf <= 0.0 {
+            return f64::NAN;
+        }
+        let next = diameter_eq17(fs, 1.0, mr.abs(), tm.abs(), sf, m.yield_strength);
+        if (next - d).abs() < 1e-9 * next.max(1.0) {
+            return next;
+        }
+        d = next;
+    }
+    d
+}
+
 /// Specimen fatigue limit with a mean torque `tm` and mean moment `mm` on a
 /// shaft of diameter `d`, eq. 28.
 pub fn limit_with_mean(sf0: f64, tm: f64, mm: f64, d: f64, sy: f64, su: f64) -> f64 {
@@ -435,6 +459,9 @@ pub struct ShaftResults {
     pub reduced_stress: Vec<f64>,
     /// Fatigue factor of safety by eq. 17.
     pub safety: Vec<f64>,
+    /// Ideal diameter: the solid diameter that just meets the required factor
+    /// of safety by eq. 17 at each node (`ideal_diameter`).
+    pub ideal: Vec<f64>,
     /// Support reactions (Y, X, Z) in the order of the supports.
     pub reactions: Vec<[f64; 3]>,
     /// Mass, kg.
@@ -831,6 +858,8 @@ pub fn calculate(shaft: &ShaftDesign, loads: &ShaftLoads) -> Result<ShaftResults
         r.reduced_stress.push(red);
         r.safety
             .push(safety_eq17(dd, b, m, t.abs(), sf, mat.yield_strength));
+        r.ideal
+            .push(ideal_diameter(mat, ff, ke, m, t.abs(), ff.safety.max(1e-6)));
     }
     let axial_at = |z: f64| if Some(z) == fixed { -fsum } else { 0.0 };
     r.reactions = loads
@@ -939,6 +968,67 @@ mod tests {
             safety_eq17(d, 1.0, 500e3, 800e3, 150.0, 600.0),
             2.0,
             1e-9
+        ));
+    }
+
+    /// The ideal diameter meets the required factor of safety by eq. 17 with
+    /// the size factor of that very diameter; along a beam with a central
+    /// force it is largest under the force and zero at the free ends.
+    #[test]
+    fn ideal_diameter_meets_the_required_safety() {
+        let m = Material::sae_1045();
+        let f = FatigueFactors::default();
+        for (mr, tm) in [(500e3, 800e3), (2e6, 0.0), (0.0, 1e6), (50e3, 10e3)] {
+            let d = ideal_diameter(&m, &f, 1.0, mr, tm, 2.5);
+            let sf = corrected_limit(&m, &f, d, 1.0);
+            assert!(close(
+                safety_eq17(d, 1.0, mr, tm, sf, m.yield_strength),
+                2.5,
+                1e-6
+            ));
+        }
+        assert_eq!(ideal_diameter(&m, &f, 1.0, 0.0, 0.0, 2.0), 0.0);
+        // A lower notch factor (a notch) asks for more material.
+        assert!(
+            ideal_diameter(&m, &f, 0.6, 1e6, 0.0, 2.0) > ideal_diameter(&m, &f, 1.0, 1e6, 0.0, 2.0)
+        );
+        let s = plain(40.0, 1000.0);
+        let loads = ShaftLoads {
+            supports: vec![
+                Support {
+                    z: 0.0,
+                    kind: SupportKind::Fixed,
+                },
+                Support {
+                    z: 1000.0,
+                    kind: SupportKind::Free,
+                },
+            ],
+            loads: vec![Load::Radial {
+                z: 500.0,
+                force: 10_000.0,
+                angle: 0.0,
+            }],
+            use_density: false,
+            ..ShaftLoads::default()
+        };
+        let r = calculate(&s, &loads).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(r.ideal.len(), r.z.len());
+        let i =
+            r.z.iter()
+                .position(|&z| (z - 500.0).abs() < 1e-9)
+                .unwrap_or_else(|| panic!("node"));
+        let top = r.ideal.iter().fold(0.0f64, |a, &b| a.max(b));
+        assert!(close(r.ideal[i], top, 1e-9));
+        assert!(r.ideal[0] < 1e-9 && r.ideal[r.z.len() - 1] < 1e-9);
+        // Where the actual shaft is just safe enough the ideal is its size:
+        // FS(d) / FS_required = (d / d_ideal)^3 up to the size factor's drift.
+        let ratio = r.safety[i] / loads.fatigue.safety;
+        let cube = (40.0 / r.ideal[i]).powi(3);
+        assert!(close(
+            ratio,
+            cube * size_factor(40.0) / size_factor(r.ideal[i]),
+            1e-6
         ));
     }
 

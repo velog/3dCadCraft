@@ -1296,6 +1296,11 @@ struct CadCraftApp {
     /// The assembly browser's view and filters (an application setting:
     /// kept outside `AsmUi`, which opening a file resets).
     asm_browser: asm_browser::AsmBrowserOpts,
+    /// The generated gear pairs' mesh after the last solve (`gear_key.rs`).
+    gear_mesh: gear_key::MeshWatch,
+    /// A belt's warning in the status bar (`belt_window.rs`): Undo / Redo
+    /// take it away with the state that caused it.
+    drive_warning: Option<String>,
     /// Application Options › Display: the floating toolbar of a drawing's
     /// view sketch.
     sketch_toolbar: bool,
@@ -1755,6 +1760,8 @@ impl CadCraftApp {
             constrain_current_offset: false,
             doc_opts: Default::default(),
             asm_browser: Default::default(),
+            gear_mesh: Default::default(),
+            drive_warning: None,
             sketch_toolbar: true,
             in_place_opts: Default::default(),
             thumbnail_source: Default::default(),
@@ -1996,10 +2003,23 @@ impl CadCraftApp {
         self.solve();
     }
 
+    /// Undo / Redo: a belt's warning goes with the state that caused it.
+    fn drop_drive_warning(&mut self) {
+        if let Some(w) = self.drive_warning.take()
+            && self
+                .file_status
+                .as_ref()
+                .is_some_and(|s| s.as_ref().unwrap_or_else(|e| e) == &w)
+        {
+            self.file_status = None;
+        }
+    }
+
     fn undo(&mut self) {
         if self.refuse_while_building("Undo") {
             return;
         }
+        self.drop_drive_warning();
         let label = self.history.undo_label().map(str::to_owned);
         if let Some(p) = self.history.undo(self.project.clone()) {
             self.diag.undo_redo("undo", label);
@@ -2012,6 +2032,7 @@ impl CadCraftApp {
         if self.refuse_while_building("Redo") {
             return;
         }
+        self.drop_drive_warning();
         let label = self.history.redo_label().map(str::to_owned);
         if let Some(p) = self.history.redo(self.project.clone()) {
             self.diag.undo_redo("redo", label);
@@ -9834,6 +9855,10 @@ impl eframe::App for CadCraftApp {
             self.motion_window(&ctx);
             self.reps_windows(&ctx);
             self.reps_tick();
+            // Never during a drag: its solves are not done yet.
+            if !self.asm.dragging() {
+                self.gear_mesh_tick();
+            }
             self.interference_poll(&ctx);
             self.interference_window(&ctx);
             self.pattern_preview_poll();
