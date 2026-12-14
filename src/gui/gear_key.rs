@@ -2249,3 +2249,149 @@ fn spring_extra(
 /// A built gear part, its place, which gear it is (0 / 1) and, for a
 /// Feature, the occurrence and document whose part it replaces.
 type GearBuilt = (PartDocument, Transform3, usize, Option<(u32, DocumentId)>);
+
+/// The gear mesh check (gap report 6.2 §2.1, "moving the shafts"): after the
+/// gears' shafts moved, every generated gear pair of the active assembly is
+/// checked against what its generator asks of the axes (centre distance,
+/// shaft angle; `elements::mesh_fault`). Inventor re-checks only at Edit; we
+/// warn in the status bar and mark both gears in the browser. Worked out
+/// again only when the gears' places, the pairs or the history change (rule
+/// 20): reading the key is a walk over the motion links.
+#[derive(Clone, Debug, Default)]
+pub(super) struct MeshWatch {
+    /// What the faults were worked out for.
+    key: u64,
+    /// Each faulty gear's occurrence and why (both gears of a pair).
+    pub faults: Vec<(u32, String)>,
+    /// The status-bar warning last given (cleared with the fault).
+    said: Option<String>,
+}
+
+/// What generator element `e` (a spur, bevel or worm gear) asks of its pair's
+/// axes; `None` for anything else.
+fn mesh_need(e: &crate::design::Element) -> Option<elements::MeshNeed> {
+    use crate::design::explain::{BEVEL, GEARS, WORM};
+    let with = |kind: AsmPlanned| {
+        let mut d = PartDialog::new(kind);
+        d.set_values(&e.values);
+        d
+    };
+    match e.command.as_str() {
+        GEARS => {
+            let d = with(AsmPlanned::SpurGear);
+            if super::gear_window::is_rack(&d) {
+                return None;
+            }
+            let g = pair_of(&d).geometry().ok()?;
+            Some(elements::MeshNeed::Parallel {
+                distance: g.center_distance,
+            })
+        }
+        BEVEL => Some(elements::MeshNeed::Meeting {
+            angle: super::gear_more::bevel_of(&with(AsmPlanned::BevelGear)).shaft_angle,
+        }),
+        WORM => {
+            let g = super::gear_more::worm_of(&with(AsmPlanned::WormGear))
+                .geometry()
+                .ok()?;
+            Some(elements::MeshNeed::Crossed {
+                distance: g.center_distance,
+                angle: std::f64::consts::FRAC_PI_2,
+            })
+        }
+        _ => None,
+    }
+}
+
+impl super::CadCraftApp {
+    /// Once a frame in an assembly: the gear pairs' mesh, worked out again
+    /// only when their key changed ([`MeshWatch`]); a new fault is said in the
+    /// status bar, a mended one takes its warning away.
+    pub(super) fn gear_mesh_tick(&mut self) {
+        use std::hash::{Hash, Hasher};
+        let Some(a) = self.assembly() else {
+            if !self.gear_mesh.faults.is_empty() {
+                self.gear_mesh.faults.clear();
+                self.gear_mesh.key = 0;
+            }
+            return;
+        };
+        let is_gear = |o: u32| {
+            a.find(o).is_some_and(|x| {
+                x.component.library.is_none()
+                    && matches!(
+                        self.project.document(x.component.base().document).map(|d| &d.data),
+                        Some(DocumentData::Part(p)) if p.element.as_ref().is_some_and(|e| {
+                            matches!(
+                                e.command.as_str(),
+                                crate::design::explain::GEARS
+                                    | crate::design::explain::BEVEL
+                                    | crate::design::explain::WORM
+                            )
+                        })
+                    )
+            })
+        };
+        let pairs = elements::mesh_pairs(a, is_gear);
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.part_id.hash(&mut h);
+        self.history.generation().hash(&mut h);
+        pairs.hash(&mut h);
+        for p in &pairs {
+            for o in p.occs {
+                if let Some(x) = a.find(o) {
+                    for v in x.transform.to_homogeneous().iter() {
+                        v.to_bits().hash(&mut h);
+                    }
+                }
+            }
+        }
+        let key = h.finish() | 1;
+        if key == self.gear_mesh.key {
+            return;
+        }
+        let mut faults = Vec::new();
+        for p in &pairs {
+            let Some(need) = self.element_of(p.occs[0]).and_then(|(_, e)| mesh_need(&e)) else {
+                continue;
+            };
+            if let Ok(Some(why)) = elements::mesh_fault(&self.project, a, p, need) {
+                for o in p.occs {
+                    faults.push((o, why.clone()));
+                }
+            }
+        }
+        let first = faults.first().map(|(o, why)| {
+            let name = a.find(*o).map_or(String::new(), |x| x.name.clone());
+            format!("Warning: the gears at {name} no longer mesh: {why} (Edit the gears to fix it)")
+        });
+        self.gear_mesh.key = key;
+        self.gear_mesh.faults = faults;
+        match first {
+            Some(text) if self.gear_mesh.said.as_ref() != Some(&text) => {
+                self.file_status = Some(Err(text.clone()));
+                self.gear_mesh.said = Some(text);
+            }
+            Some(_) => {}
+            None => {
+                if let Some(old) = self.gear_mesh.said.take()
+                    && self
+                        .file_status
+                        .as_ref()
+                        .is_some_and(|s| s.as_ref().err() == Some(&old))
+                {
+                    self.file_status = None;
+                }
+            }
+        }
+    }
+
+    /// Why occurrence `occ` (a gear) no longer meshes, for its browser row.
+    pub(super) fn gear_mesh_fault(&self, occ: u32) -> Option<&str> {
+        self.gear_mesh
+            .faults
+            .iter()
+            .find(|(o, _)| *o == occ)
+            .map(|(_, why)| why.as_str())
+    }
+}

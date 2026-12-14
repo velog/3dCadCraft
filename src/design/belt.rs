@@ -496,6 +496,74 @@ pub fn turn_to_length(pulleys: &[Pulley], i: usize, pivot: P2, target: f64) -> R
     )
 }
 
+/// The smallest arc of contact a tensioner keeps on its arm's limits
+/// ([`arm_range`]): 1°.
+pub const ARM_MIN_WRAP: f64 = PI / 180.0;
+
+/// The turns (radians, counter-clockwise, from where it stands) between which
+/// pulley `i` may swing about `pivot` on its arm and still carry the belt:
+/// the belt runs round every pulley in the list's order, the arc of contact
+/// on pulley `i` stays at least `min_wrap`, and the pulley does not run into
+/// another one (their pitch circles stay apart). Stepped out by 1° each way
+/// up to half a turn, then bisected at the first place that fails. The
+/// limits of a tensioner arm's Rotational joint (spec
+/// 6.2-design-calculators §3.8): the idler cannot leave the belt.
+pub fn arm_range(
+    pulleys: &[Pulley],
+    i: usize,
+    pivot: P2,
+    min_wrap: f64,
+) -> Result<(f64, f64), String> {
+    if i >= pulleys.len() {
+        return Err("no such pulley".into());
+    }
+    let r0 = sub(pulleys[i].center, pivot);
+    let arm = len(r0);
+    if arm < 1e-9 {
+        return Err(format!(
+            "pulley {} stands on its arm's centre: the arm has no length",
+            i + 1
+        ));
+    }
+    let a0 = r0[1].atan2(r0[0]);
+    let ok = |t: f64| {
+        let mut p = pulleys.to_vec();
+        p[i].center = add(pivot, [arm * (a0 + t).cos(), arm * (a0 + t).sin()]);
+        let apart = (0..p.len())
+            .filter(|&j| j != i)
+            .all(|j| len(sub(p[j].center, p[i].center)) > p[j].radius.abs() + p[i].radius.abs());
+        apart && path(&p).is_ok_and(|q| q.wrap(i) >= min_wrap)
+    };
+    if !ok(0.0) {
+        return Err(format!(
+            "pulley {} does not carry the belt where it stands",
+            i + 1
+        ));
+    }
+    let step = PI / 180.0;
+    let edge = |sign: f64| {
+        let mut lo = 0.0;
+        while lo + step <= PI + 1e-12 {
+            let hi = lo + step;
+            if !ok(sign * hi) {
+                let (mut a, mut b) = (lo, hi);
+                for _ in 0..40 {
+                    let m = 0.5 * (a + b);
+                    if ok(sign * m) {
+                        a = m;
+                    } else {
+                        b = m;
+                    }
+                }
+                return sign * a;
+            }
+            lo = hi;
+        }
+        sign * lo
+    };
+    Ok((edge(-1.0), edge(1.0)))
+}
+
 // ---------------------------------------------------------------- V-belts
 
 /// A V-belt section with its groove (ISO 4184 belts, ISO 4183 grooves).
@@ -1119,6 +1187,40 @@ mod tests {
 
     fn close(a: f64, b: f64, tol: f64) -> bool {
         (a - b).abs() <= tol
+    }
+
+    /// A back-side idler on an arm above the top span: it may swing only
+    /// while it still presses into the belt; the limits are symmetric here
+    /// and just past either the belt no longer touches it.
+    #[test]
+    fn tensioner_arm_limits_keep_the_idler_on_the_belt() {
+        let mut idler = Pulley::new([150.0, 60.0], 20.0);
+        idler.back = true;
+        let ps = [
+            Pulley::new([0.0, 0.0], 50.0),
+            idler,
+            Pulley::new([300.0, 0.0], 50.0),
+        ];
+        let ps = [ps[0], ps[2], ps[1]];
+        let pivot = [150.0, 120.0];
+        let (lo, hi) = arm_range(&ps, 2, pivot, ARM_MIN_WRAP).unwrap();
+        assert!(lo < -0.05 && hi > 0.05 && lo > -PI && hi < PI, "{lo} {hi}");
+        assert!((lo + hi).abs() < 1e-6, "{lo} {hi}");
+        let wrap_at = |t: f64| {
+            let mut p = ps.to_vec();
+            let a0 = -PI / 2.0;
+            p[2].center = [
+                pivot[0] + 60.0 * (a0 + t).cos(),
+                pivot[1] + 60.0 * (a0 + t).sin(),
+            ];
+            path(&p).map(|q| q.wrap(2)).unwrap_or(0.0)
+        };
+        assert!(wrap_at(0.9 * hi) >= ARM_MIN_WRAP && wrap_at(0.9 * lo) >= ARM_MIN_WRAP);
+        assert!(wrap_at(1.05 * hi) < ARM_MIN_WRAP && wrap_at(1.05 * lo) < ARM_MIN_WRAP);
+        // An idler that carries no belt where it stands has no range.
+        let mut far = ps;
+        far[2].center = [150.0, 200.0];
+        assert!(arm_range(&far, 2, [150.0, 260.0], ARM_MIN_WRAP).is_err());
     }
 
     #[test]

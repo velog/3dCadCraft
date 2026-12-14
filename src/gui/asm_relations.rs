@@ -463,6 +463,10 @@ impl CadCraftApp {
             });
         if v != before {
             let value = if angle { v.to_radians() } else { v };
+            // A joint's limits hold a typed value as they hold a drag (a belt
+            // tensioner's arm went off the belt at a typed angle).
+            let value = c.min.map_or(value, |m| value.max(m));
+            let value = c.max.map_or(value, |m| value.min(m));
             self.set_relation_value(id, value, expr);
         }
     }

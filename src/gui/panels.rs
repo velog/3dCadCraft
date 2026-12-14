@@ -6294,6 +6294,45 @@ pub(super) fn seed_label_width(ctx: &egui::Context, w: f32) {
     });
 }
 
+/// A label cell's text: one line when it fits in `w`, else wrapped onto more
+/// lines (Properties cannot widen, and a cut label lost the words that told
+/// the generators' long rows apart; owner 2026-12-12).
+pub(super) fn label_fitting(ui: &egui::Ui, text: RichText, w: f32) -> egui::Label {
+    let l = egui::Label::new(text.clone());
+    if label_wraps(ui, text, w) {
+        l.wrap()
+    } else {
+        l.truncate()
+    }
+}
+
+fn label_galley(ui: &egui::Ui, text: RichText, w: f32) -> egui::Vec2 {
+    let mode = if w.is_finite() {
+        egui::TextWrapMode::Wrap
+    } else {
+        egui::TextWrapMode::Extend
+    };
+    egui::WidgetText::from(text)
+        .into_galley(ui, Some(mode), w, egui::TextStyle::Body)
+        .size()
+}
+
+/// Whether `text` needs more than one line in `w`.
+pub(super) fn label_wraps(ui: &egui::Ui, text: RichText, w: f32) -> bool {
+    label_galley(ui, text, f32::INFINITY).x > w
+}
+
+/// The height of a label cell of width `w`: one row, or the wrapped text's
+/// height (a cell asked for 18 px is centred in the grid's row, and a taller
+/// label ran over the rows above and below it).
+pub(super) fn label_cell_height(ui: &egui::Ui, text: RichText, w: f32) -> f32 {
+    if label_wraps(ui, text.clone(), w) {
+        label_galley(ui, text, w).y.max(18.0)
+    } else {
+        18.0
+    }
+}
+
 /// The width when the user changed it (to save it).
 pub(super) fn dragged_label_width(ctx: &egui::Context) -> Option<f32> {
     ctx.data(|d| d.get_temp::<f32>(label_width_id()))
@@ -6344,23 +6383,22 @@ pub(super) fn plabel(ui: &mut egui::Ui, text: &str) {
     let w = label_width(ui.ctx());
     // The panel's warning concerns this row (spec 0.21 P9): a red marker.
     let warning = super::panel_warning::row(ui.ctx(), text);
-    let r = ui.allocate_ui_with_layout(
-        egui::vec2(w, 18.0),
-        egui::Layout::left_to_right(egui::Align::Center),
-        |ui| {
-            ui.set_min_width(w);
-            ui.set_max_width(w);
-            if let Some(t) = &warning {
-                super::panel_warning::marker(ui, t);
-                ui.add(
-                    egui::Label::new(RichText::new(text).color(super::theme::tokens().error))
-                        .truncate(),
-                );
-            } else {
-                ui.add(egui::Label::new(RichText::new(text).color(color)).truncate());
-            }
-        },
-    );
+    let marker = if warning.is_some() { 14.0 } else { 0.0 };
+    let label = |ui: &egui::Ui, t: RichText| label_fitting(ui, t, w - marker);
+    let height = label_cell_height(ui, RichText::new(text), w - marker);
+    let layout = egui::Layout::left_to_right(egui::Align::Center);
+    let r = ui.allocate_ui_with_layout(egui::vec2(w, height), layout, |ui| {
+        ui.set_min_width(w);
+        ui.set_max_width(w);
+        if let Some(t) = &warning {
+            super::panel_warning::marker(ui, t);
+            let l = label(ui, RichText::new(text).color(super::theme::tokens().error));
+            ui.add(l);
+        } else {
+            let l = label(ui, RichText::new(text).color(color));
+            ui.add(l);
+        }
+    });
     let rect = r.response.rect;
     let handle = egui::Rect::from_min_max(
         egui::pos2(rect.right() + 1.0, rect.top()),
