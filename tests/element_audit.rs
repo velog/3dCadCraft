@@ -1348,3 +1348,198 @@ impl Target {
         self.top
     }
 }
+
+// ---- insertion kinds and generator runs (spec 6.2-design-calculators §4e) ----
+
+/// The part the target's pick lies on, as the target's project and linked
+/// files hold it now (a linked part through its pending edit).
+fn target_part(t: &Target, r: DocRef) -> PartDocument {
+    cadcraft3d::assembly::generated::part_copy(&t.project, &t.linked, r).expect("the part")
+}
+
+/// Records what turned `before` into the target's project as a run, checks
+/// what it lists, deletes it and checks the target's part is back to
+/// `volume0` with everything the run made gone.
+fn record_and_delete(
+    t: &mut Target,
+    before: &Project,
+    linked0: &Linked,
+    command: &str,
+    existing: &[u32],
+    component: DocRef,
+    volume0: Real,
+    made: usize,
+) -> Result<(), String> {
+    use cadcraft3d::assembly::generated;
+    let set = generated::record(before, &t.project, linked0, t.asm, command, existing);
+    if set.occurrences.len() != made {
+        return Err(format!("{} occurrences recorded, {made} made", set.occurrences.len()));
+    }
+    if set.existing != vec![t.top] {
+        return Err(format!("existing {:?}, the target {} expected", set.existing, t.top));
+    }
+    let id = generated::add(&mut t.project, t.asm, set, "Run").ok_or("not added")?;
+    let lk = generated::delete(&mut t.project, &t.linked, t.asm, id)?;
+    t.linked = Rc::new(lk);
+    let a = asm_of(&t.project, t.asm);
+    let before_asm = asm_of(before, t.asm);
+    if a.occurrences.len() != before_asm.occurrences.len() + usize::from(
+        a.features.is_some() && before_asm.features.is_none(),
+    ) {
+        return Err("Delete left occurrences of the run".into());
+    }
+    if a.constraints.len() != before_asm.constraints.len() || !a.motion.links.is_empty() {
+        return Err("Delete left relationships or links of the run".into());
+    }
+    let v = volume(&target_part(t, component));
+    if (v - volume0).abs() > 1e-6 * volume0 {
+        return Err(format!("the part is {v} after Delete, {volume0} before"));
+    }
+    Ok(())
+}
+
+/// Parallel Key with Shaft Groove Create New: the groove cut into the picked
+/// shaft's part wherever it is (inclined, a linked file, inside a
+/// subassembly), its floor where the key sits; the run recorded and deleted
+/// whole.
+fn key_groove(t: &mut Target) -> Result<(), String> {
+    use cadcraft3d::assembly::generated;
+    let before = t.project.clone();
+    let linked0 = (*t.linked).clone();
+    let k = key::size_for(t.d)?;
+    let l = 25.0;
+    let (f, _) = frame(t)?;
+    let x_ref = GeomRef::Origin {
+        occurrence: t.axis.occurrence(),
+        sub: t.axis.sub().to_vec(),
+        item: OriginItem::XAxis,
+    };
+    let place = elements::align_x(&f, world(t, &x_ref)?.direction());
+    let target = generated::cut_target(&t.project, &t.linked, asm_of(&t.project, t.asm), &t.axis)?;
+    let v0 = volume(&target.part);
+    let mut part = target.part.clone();
+    let local = target.world.inverse() * place;
+    gear_model::cut_shaft_keyway(&mut part, &local, t.d / 2.0, k.b, k.t1, l, key::Ends::Square)?;
+    // The strip of the section beyond the floor at r − t1, times the length.
+    let r = t.d / 2.0;
+    let prim = |y: Real| (y * (r * r - y * y).sqrt() + r * r * (y / r).asin()) / 2.0;
+    let want = (prim(k.b / 2.0) - prim(-k.b / 2.0) - k.b * (r - k.t1)) * l;
+    let got = v0 - volume(&part);
+    if (got - want).abs() > 3e-3 * want {
+        return Err(format!("the groove removed {got:.3} mm³, {want:.3} expected"));
+    }
+    let mut lk = (*t.linked).clone();
+    generated::put_part(&mut t.project, &mut lk, target.component, part)?;
+    t.linked = Rc::new(lk);
+    let key_part = built(gear_model::key_part(&k, l, key::Ends::Square)?);
+    let floor = Transform3::new(Vector3::new(t.d / 2.0 - k.t1, 0.0, 0.0), Vector3::zeros());
+    let (_, occ) = add_part(t, key_part, "Key", place * floor);
+    let q = t.project.clone();
+    let linked = t.linked.clone();
+    let (axis, start) = (t.axis.clone(), t.start.clone());
+    let a = asm_mut(&mut t.project, t.asm);
+    elements::with_linked(linked, || elements::hold_key(&q, a, occ, &axis, start))?
+        .ok_or("the key is not held")?;
+    first_solve(t, occ, 0)?;
+    record_and_delete(t, &before, &linked0, "design.key", &[], target.component, v0, 1)
+}
+
+/// Spur Gears with Gear 1 = Feature (teeth cut into the picked shaft, a
+/// pinion shaft) or Existing (the shaft stands as gear 1): the link from the
+/// shaft's own axis Mate (made where it stands) to gear 2 on a coordinate
+/// system; turning the shaft turns gear 2 by z1 / z2. The run recorded and
+/// deleted whole, the shaft kept.
+fn gear_kind(t: &mut Target, feature: bool) -> Result<(), String> {
+    use cadcraft3d::assembly::generated;
+    let before = t.project.clone();
+    let linked0 = (*t.linked).clone();
+    let z1 = (t.d.floor() as u32).saturating_sub(2).max(12);
+    let pair = GearPair {
+        module: 1.0,
+        teeth: [z1, 30],
+        face: [12.0, 12.0],
+        ..GearPair::default()
+    };
+    let g = pair.geometry()?;
+    let (f, _) = frame(t)?;
+    let target = generated::cut_target(&t.project, &t.linked, asm_of(&t.project, t.asm), &t.axis)?;
+    let v0 = volume(&target.part);
+    if feature {
+        let mut part = target.part.clone();
+        let local = target.world.inverse() * f;
+        gear_model::cut_gear_teeth(&mut part, &local, &pair, &g, 0, t.d / 2.0)?;
+        if volume(&part) >= v0 - 1.0 {
+            return Err("no teeth were cut".into());
+        }
+        let mut lk = (*t.linked).clone();
+        generated::put_part(&mut t.project, &mut lk, target.component, part)?;
+        t.linked = Rc::new(lk);
+    }
+    let linked = t.linked.clone();
+    let axis = t.axis.clone();
+    let (m1, made) = elements::with_linked(linked.clone(), || {
+        elements::existing_axis(&mut t.project, t.asm, &axis, &f)
+    })?;
+    if !made {
+        return Err("the target had no Mate of its axis: one should be made".into());
+    }
+    let place2 = f * Transform3::new(Vector3::new(g.center_distance, 0.0, 0.0), Vector3::zeros());
+    let place2 = elements::mesh_turn(&f, &place2, pair.teeth);
+    let gear2 = built(gear_model::gear_part(&pair, &g, 1, 10.0)?);
+    let (_, o2) = add_part(t, gear2, "Spur Gear 2", place2);
+    let (ua, us) = elements::ucs_seat(&mut t.project, t.asm, &place2)?;
+    let q = t.project.clone();
+    let a = asm_mut(&mut t.project, t.asm);
+    let s2 = elements::with_linked(linked.clone(), || elements::seat(&q, a, o2, ua, us))?;
+    let q = t.project.clone();
+    let a = asm_mut(&mut t.project, t.asm);
+    elements::with_linked(linked.clone(), || elements::gear_link(&q, a, m1, s2.axis, pair.teeth))?;
+    first_solve(t, o2, 1)?;
+    // The shaft, free to turn on its new Mate, drives gear 2.
+    let top = t.top;
+    asm_mut(&mut t.project, t.asm)
+        .find_mut(top)
+        .ok_or("gone")?
+        .grounded = false;
+    let p2 = asm_of(&t.project, t.asm).find(o2).ok_or("gone")?.transform;
+    let q = t.project.clone();
+    let a = asm_mut(&mut t.project, t.asm);
+    elements::with_linked(linked, || elements::turn_and_follow(&q, a, m1, 0.2))?;
+    let p2b = asm_of(&t.project, t.asm).find(o2).ok_or("gone")?.transform;
+    let turned = elements::turned_about(&p2, &p2b, &(f * Vector3::z())).abs();
+    let want = 0.2 * Real::from(z1) / 30.0;
+    if (turned - want).abs() > 1e-4 {
+        return Err(format!("gear 2 turned {turned:.5} rad, {want:.5} expected"));
+    }
+    asm_mut(&mut t.project, t.asm)
+        .find_mut(top)
+        .ok_or("gone")?
+        .grounded = true;
+    let command = "design.spur_gear";
+    let existing = if feature { Vec::new() } else { vec![t.top] };
+    record_and_delete(t, &before, &linked0, command, &existing, target.component, v0, 1)
+}
+
+/// Every insertion kind on every shaft target (along Z, inclined, a linked
+/// file, inside a subassembly): Parallel Key's shaft groove, Spur Gears as
+/// Feature and as Existing, each a run recorded and deleted whole.
+#[test]
+fn feature_and_existing_kinds_on_every_shaft() {
+    let cases: [(&str, fn(&mut Target) -> Result<(), String>); 3] = [
+        ("Parallel Key, Shaft Groove Create New", key_groove),
+        ("Spur Gears, Gear 1 = Feature", |t| gear_kind(t, true)),
+        ("Spur Gears, Gear 1 = Existing", |t| gear_kind(t, false)),
+    ];
+    let mut failed = Vec::new();
+    for (name, f) in cases {
+        for t in targets().iter().filter(|t| t.kind == Kind::Shaft) {
+            let mut t = t.clone();
+            let r = f(&mut t);
+            println!("| {name} | {} | {} |", t.name, r.as_ref().map_or_else(|e| format!("FAIL: {e}"), |_| "pass".into()));
+            if let Err(e) = r {
+                failed.push(format!("{name} on {}: {e}", t.name));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}

@@ -866,6 +866,77 @@ pub fn axis_mate(asm: &AssemblyDocument, occ: u32) -> Option<u32> {
         .map(|c| c.id)
 }
 
+/// The axis Mate an existing part turns by, for a motion link (Spur Gears'
+/// Feature and Existing kinds: the part was there before the generator ran).
+/// `pick` is its round face or edge on the element's axis, `at` the element's
+/// frame (assembly coordinates, Z its axis). In this order: the part's own
+/// seat (a Mate of its Z axis, as generated parts have), a Mate of the
+/// user's that holds a round of the same occurrence and path coaxial with
+/// `at` (turned so the part is its first selection, as the seats are), else
+/// a new Mate of `pick` with the Z axis of a coordinate system at `at` — the
+/// part's turn stays free. Returns the Mate's id and whether it was made
+/// here.
+pub fn existing_axis(
+    project: &mut Project,
+    asm_id: DocumentId,
+    pick: &GeomRef,
+    at: &Transform3,
+) -> Result<(u32, bool), String> {
+    use crate::kernel::{Point3, Vector3};
+    let asm = match project.document(asm_id).map(|d| &d.data) {
+        Some(DocumentData::Assembly(a)) => a,
+        _ => return Err("not an assembly".into()),
+    };
+    let occ = pick.occurrence();
+    if pick.sub().is_empty()
+        && let Some(m) = axis_mate(asm, occ)
+    {
+        return Ok((m, false));
+    }
+    let (o, z) = (at * Point3::origin(), at * Vector3::z());
+    let coaxial = |g: &Geom| {
+        g.line().is_some_and(|(p, d)| {
+            let d = d.normalize();
+            let v = o - p;
+            d.cross(&z).norm() < 1e-6 && (v - d * d.dot(&v)).norm() < 1e-4
+        })
+    };
+    let mine = |r: &GeomRef| r.occurrence() == occ && r.sub() == pick.sub();
+    let found = asm.constraints.iter().find_map(|c| {
+        if c.kind != ConstraintKind::Mate {
+            return None;
+        }
+        let (ga, gb) = (world(project, asm, &c.a).ok()?, world(project, asm, &c.b).ok()?);
+        if !(ga.is_axis_like() && gb.is_axis_like()) {
+            return None;
+        }
+        if mine(&c.a) && coaxial(&ga) {
+            Some((c.id, false))
+        } else if mine(&c.b) && coaxial(&gb) {
+            Some((c.id, true))
+        } else {
+            None
+        }
+    });
+    if let Some((id, swap)) = found {
+        if swap
+            && let Some(DocumentData::Assembly(a)) =
+                project.document_mut(asm_id).map(|d| &mut d.data)
+            && let Some(c) = a.constraint_mut(id)
+        {
+            std::mem::swap(&mut c.a, &mut c.b);
+        }
+        return Ok((id, false));
+    }
+    let (ax, _) = ucs_seat(project, asm_id, at)?;
+    let q = project.clone();
+    let Some(DocumentData::Assembly(a)) = project.document_mut(asm_id).map(|d| &mut d.data) else {
+        return Err("not an assembly".into());
+    };
+    let id = hold(&q, a, pick.clone(), ax)?;
+    Ok((id, true))
+}
+
 /// Holds `key` in the frame of the part `shaft` names (any reference to it:
 /// its occurrence and, inside a subassembly, the path down to it — the
 /// shaft's own origin, never the subassembly's) as it stands: the key's XZ

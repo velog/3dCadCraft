@@ -25,6 +25,7 @@ pub mod flexible;
 pub mod frame;
 pub mod frame_analysis;
 pub mod frame_sub;
+pub mod generated;
 pub mod import;
 pub mod interference;
 pub mod joint;

@@ -183,11 +183,7 @@ pub(super) fn row_later(d: &PartDialog, label: &str) -> Option<&'static str> {
             "Modulus of Elasticity (MPa)",
             "Poisson's Ratio",
         ],
-        Planned::Asm(AsmPlanned::Key) => &[
-            "Flip Key",
-            "Type of Strength Calculation",
-            "Allowed Pressure Hub (MPa)",
-        ],
+        Planned::Asm(AsmPlanned::Key) => &["Type of Strength Calculation"],
         Planned::Asm(AsmPlanned::Bearing) => {
             &["Method of Calculation", "Operating Temperature (°C)"]
         }
@@ -583,7 +579,18 @@ fn key_lines(d: &PartDialog) -> Lines {
                 "p = F / ((h − t1)·lt) = {:.0} / (({} − {})·{lt:.1}) = {:.1} MPa (per key share)",
                 c.force, k.h, k.t1, c.pressure
             );
-            if let Some(min) = key::shortest_length(&k, dia, ends, keys, t, tp) {
+            let hub = n("Allowed Pressure Hub (MPa)", 100.0);
+            let hs = c.hub_safety(hub);
+            let r = l.row(
+                "Hub pressure",
+                format!("{:.1} MPa against {hub} MPa, safety {hs:.2}", c.pressure),
+            );
+            r.status = st(hs);
+            r.formula = format!(
+                "the same p on the hub's groove wall: safety = pH,all / p = {hub} / {:.1} = {hs:.2}",
+                c.pressure
+            );
+            if let Some(min) = key::shortest_length(&k, dia, ends, keys, t, tp.min(hub)) {
                 l.row(
                     "Shortest standard length",
                     format!("{min} mm (for the pressure)"),
@@ -784,9 +791,6 @@ impl super::CadCraftApp {
 
     fn gear_make(&mut self, d: &PartDialog) -> Result<(), String> {
         let layout = self.gear_layout(d)?;
-        if layout.items.is_empty() && layout.features.is_empty() {
-            return Err("both gears are set to No Model".into());
-        }
         let mut todo: Vec<Recipe> = Vec::new();
         let mut rest = Vec::new();
         for (k, place, bore, rack) in layout.items.clone() {
@@ -806,21 +810,19 @@ impl super::CadCraftApp {
             }));
             rest.push((place, k, None));
         }
-        // Feature: the teeth cut into a copy of the picked part.
+        // Feature: the teeth cut into a copy of the picked part (of this
+        // file, inside a subassembly or in a linked file).
         for f in layout.features.clone() {
-            let Some(DocumentData::Part(part)) = self.project.document(f.doc).map(|x| &x.data)
-            else {
-                return Err("the picked part no longer exists".into());
-            };
-            let mut part = part.clone();
+            let mut part = (*f.part).clone();
             let (pair, g) = (layout.pair, layout.geometry.clone());
             let n = f.k + 1;
+            let (local, k, radius) = (f.local, f.k, f.radius);
             todo.push(Box::new(move || {
-                gear_parts::cut_gear_teeth(&mut part, &f.local, &pair, &g, f.k, f.radius)
+                gear_parts::cut_gear_teeth(&mut part, &local, &pair, &g, k, radius)
                     .map_err(|e| format!("gear {n} as a feature: {e} (Flip {n} turns its side)"))?;
                 Ok(part)
             }));
-            rest.push((f.local, f.k, Some((f.occurrence, f.doc))));
+            rest.push((f.local, f.k, Some(f)));
         }
         self.generator_job(
             "Spur Gears",
@@ -864,15 +866,18 @@ impl super::CadCraftApp {
         } else {
             None
         };
+        let mut lk = (*self.linked()).clone();
+        let mut made_mates = 0;
         for (i, (part, place, k, feature)) in parts.into_iter().enumerate() {
-            if let Some((occ, doc)) = feature {
-                // The teeth cut into the picked part: its own seat (a Mate of
-                // its axis, when it has one) drives the pair's link.
-                if let Some(x) = trial.document_mut(doc) {
-                    x.data = DocumentData::Part(part);
-                }
-                let a = asm_copy(&trial, asm_id)?;
-                mates[k.min(1)] = elements::axis_mate(&a, occ);
+            if let Some(f) = feature {
+                // The teeth cut into the picked part; the Mate its turn is
+                // read by drives the pair's link.
+                crate::assembly::generated::put_part(&mut trial, &mut lk, f.component, part)?;
+                let (m, made) = elements::with_linked(std::rc::Rc::new(lk.clone()), || {
+                    elements::existing_axis(&mut trial, asm_id, &f.pick, &f.place)
+                })?;
+                mates[k.min(1)] = Some(m);
+                made_mates += usize::from(made);
                 cut += 1;
                 continue;
             }
@@ -896,6 +901,16 @@ impl super::CadCraftApp {
             }
             occs.push(occ);
         }
+        // Existing: the picked part is the gear; nothing is made for it.
+        let mut stand = 0;
+        for f in &layout.existing {
+            let (m, made) = elements::with_linked(std::rc::Rc::new(lk.clone()), || {
+                elements::existing_axis(&mut trial, asm_id, &f.pick, &f.place)
+            })?;
+            mates[f.k.min(1)] = Some(m);
+            made_mates += usize::from(made);
+            stand += 1;
+        }
         if let [Some(m1), Some(m2)] = mates
             && !rack
         {
@@ -913,6 +928,8 @@ impl super::CadCraftApp {
         self.checkpoint("Spur Gears");
         self.project = trial;
         self.history.break_coalescing();
+        self.asm.libs.forget_linked();
+        self.note_linked_bases();
         self.asm_solve(None);
         self.asm.sel = occs.clone();
         self.asm.sub.clear();
@@ -930,11 +947,20 @@ impl super::CadCraftApp {
                 g.center_distance
             )
         };
-        if occs.len() + cut == 2 && !rack {
+        if occs.len() + cut + stand == 2 && !rack {
             text.push_str(&format!(", ratio {} : {}", pair.teeth[0], pair.teeth[1]));
         }
         if cut > 0 {
             text.push_str(&format!(", {cut} cut as a feature"));
+        }
+        if stand > 0 {
+            text.push_str(&format!(", {stand} existing"));
+        }
+        if made_mates > 0 {
+            text.push_str(" (an existing part's axis was held on a coordinate system to turn by the link)");
+        }
+        if occs.len() + cut + stand == 0 {
+            text = "Spur Gears: calculation only (No Model: nothing placed, no BOM row)".into();
         }
         if let Some(w) = layout.warning {
             text.push_str(&format!(" (Warning: {w})"));
@@ -1227,6 +1253,7 @@ impl super::CadCraftApp {
         let k = key::size_for(dia)?;
         let l = d.num(1, "Key Length").unwrap_or(50.0);
         let ends = key_ends(d);
+        let keys = key_count(d);
         let mut element = crate::design::Element {
             command: KEY_ID.into(),
             values: d.values(),
@@ -1252,15 +1279,43 @@ impl super::CadCraftApp {
                 place = elements::align_x(&place, g.moved(&o.transform).direction());
             }
         }
-        // The hub's groove, built with the key.
+        // Flip Key: the key and its groove run the other way from the start
+        // plane (a half turn about the key's X keeps it on the groove's side).
+        if d.check(0, "Flip Key") {
+            place *= Transform3::new(Vector3::zeros(), Vector3::x() * std::f64::consts::PI);
+        }
+        // The hub's groove, built with the key (Hub Groove Option Create New).
         let hub = match d.refs.get("hub").and_then(|v| v.first()) {
-            Some(h) => {
+            Some(h) if d.index(0, "Hub Groove Option") == 0 => {
                 let hub_radius = self.axis_placement(d, "hub", "", false)?.1;
-                Some(self.hub_groove_work(h.occurrence(), &k, place, hub_radius)?)
+                Some(self.hub_groove_work(h, &k, place, hub_radius)?)
             }
-            None => None,
+            _ => None,
+        };
+        // The shaft's groove (Shaft Groove Option Create New): one per key,
+        // cut into a copy of the picked shaft's part on the worker.
+        let mut note = None;
+        let shaft = match d.refs.get("shaft").and_then(|v| v.first()) {
+            Some(s) if d.index(0, "Shaft Groove Option") == 0 && s.occurrence() != ASSEMBLY => {
+                let r = radius.ok_or("pick the shaft's cylindrical face to cut its groove")?;
+                let a = self.assembly().ok_or("no assembly is open")?;
+                let linked = self.linked();
+                let t = crate::assembly::generated::cut_target(&self.project, &linked, a, s)
+                    .map_err(|e| format!("the shaft's groove: {e}"))?;
+                let locals: Vec<Transform3> = (0..keys)
+                    .map(|n| t.world.inverse() * place * key_turn(n))
+                    .collect();
+                Some((t.component, t.part, locals, r))
+            }
+            None if d.index(0, "Shaft Groove Option") == 0 => {
+                note = Some("no shaft picked: the key is placed without a groove");
+                None
+            }
+            _ => None,
         };
         let work_hub = hub.as_ref().map(|h| h.work.clone());
+        let work_shaft = shaft.as_ref().map(|s| (s.1.clone(), s.2.clone(), s.3));
+        let shaft_ref = shaft.map(|s| s.0);
         self.generator_job(
             "Parallel Key",
             d,
@@ -1273,9 +1328,25 @@ impl super::CadCraftApp {
                     crate::part::progress::stage("the hub groove");
                     built.push(w.build(&k)?);
                 }
+                if let Some((mut part, locals, r)) = work_shaft {
+                    crate::part::progress::stage("the shaft groove");
+                    for at in &locals {
+                        crate::design::gear_model::cut_shaft_keyway(
+                            &mut part, at, r, k.b, k.t1, l, ends,
+                        )
+                        .map_err(|e| format!("the shaft's groove: {e}"))?;
+                    }
+                    built.push(part);
+                }
                 Ok(built)
             },
-            move |app, d, built| app.key_place(d, built, place, dia, k, l, hub),
+            move |app, d, built| {
+                let mut text = app.key_place(d, built, place, dia, k, l, hub, shaft_ref)?;
+                if let Some(n) = note {
+                    text.push_str(&format!(" (Note: {n})"));
+                }
+                Ok(text)
+            },
         );
         Ok(())
     }
@@ -1293,15 +1364,13 @@ impl super::CadCraftApp {
         k: key::KeySize,
         l: f64,
         hub: Option<HubGroove>,
+        shaft: Option<crate::document::DocRef>,
     ) -> Result<String, String> {
         let mut built = built.into_iter();
         let part = built.next().ok_or("the key was not built")?;
         let asm_id = self.part_id;
-        let keys = d
-            .num(0, "Number of Keys")
-            .unwrap_or(1.0)
-            .round()
-            .clamp(1.0, 2.0) as u32;
+        let keys = key_count(d);
+        let mut lk = (*self.linked()).clone();
         let shaft_ref = d.refs.get("shaft").and_then(|v| v.first()).cloned();
         let start_ref = d.refs.get("start").and_then(|v| v.first()).cloned();
         let shaft_occ = shaft_ref
@@ -1312,10 +1381,7 @@ impl super::CadCraftApp {
         let mut occs = Vec::new();
         for n in 0..keys {
             // A second key opposite the first.
-            let turn = Transform3::new(
-                Vector3::zeros(),
-                Vector3::z() * (std::f64::consts::PI * f64::from(n)),
-            );
+            let turn = key_turn(n);
             let floor = Transform3::new(Vector3::new(dia / 2.0 - k.t1, 0.0, 0.0), Vector3::zeros());
             occs.push(self.place_generated(
                 &mut trial,
@@ -1342,10 +1408,11 @@ impl super::CadCraftApp {
         }
         // The hub's groove: a gear made by Spur Gears gets it in its bore and
         // turns with the shaft.
+        let grooved_hub = hub.is_some();
         if let Some(h) = hub {
             let hub_part = built.next().ok_or("the hub's groove was not built")?;
             let hub_occ = h.occ;
-            self.hub_groove_place(&mut trial, h, hub_part, shaft_occ, place)?;
+            self.hub_groove_place(&mut trial, &mut lk, h, hub_part, shaft_occ, place)?;
             if let Some(DocumentData::Part(p)) = trial
                 .document_mut(part_doc_of(&trial, asm_id, occs[0])?)
                 .map(|x| &mut x.data)
@@ -1354,10 +1421,18 @@ impl super::CadCraftApp {
                 e.extra.insert("hub".into(), f64::from(hub_occ));
             }
         }
+        // The shaft's grooves, cut into its part where it is.
+        let grooved_shaft = shaft.is_some();
+        if let Some(r) = shaft {
+            let grooved = built.next().ok_or("the shaft's groove was not built")?;
+            crate::assembly::generated::put_part(&mut trial, &mut lk, r, grooved)?;
+        }
         self.history.break_coalescing();
         self.checkpoint("Parallel Key");
         self.project = trial;
         self.history.break_coalescing();
+        self.asm.libs.forget_linked();
+        self.note_linked_bases();
         self.asm_solve(None);
         self.asm.sel = occs;
         self.asm.sub.clear();
@@ -1366,6 +1441,12 @@ impl super::CadCraftApp {
             "Key: DIN 6885 A {} × {} × {l} placed for a Ø{dia:.1} shaft",
             k.b, k.h
         );
+        match (grooved_shaft, grooved_hub) {
+            (true, true) => text.push_str(", shaft and hub grooves cut"),
+            (true, false) => text.push_str(", shaft groove cut"),
+            (false, true) => text.push_str(", hub groove cut"),
+            (false, false) => {}
+        }
         for n in notes {
             text.push_str(&format!(" (Note: {n})"));
         }
@@ -1378,27 +1459,35 @@ impl super::CadCraftApp {
     /// a UCS at the key's place in the hub's coordinates.
     fn hub_groove_work(
         &self,
-        hub: u32,
+        pick: &crate::assembly::GeomRef,
         k: &key::KeySize,
         key_place: Transform3,
         hub_radius: Option<f64>,
     ) -> Result<HubGroove, String> {
         let asm_id = self.part_id;
-        let doc = part_doc_of(&self.project, asm_id, hub)?;
-        let Some(old) = element_in(&self.project, doc).filter(|e| e.command == GEAR_ID) else {
+        let hub = pick.occurrence();
+        let gear_doc = if pick.sub().is_empty() {
+            part_doc_of(&self.project, asm_id, hub).ok()
+        } else {
+            None
+        };
+        let gear = gear_doc
+            .and_then(|doc| element_in(&self.project, doc).filter(|e| e.command == GEAR_ID).map(|e| (doc, e)));
+        let Some((doc, old)) = gear else {
+            // Any other part (of this file, in a subassembly or a linked
+            // file): the groove cut through it.
             let a = self.assembly().ok_or("no assembly is open")?;
-            let t = a.find(hub).ok_or("the hub is gone")?.transform;
             let r = hub_radius.ok_or("pick the hub's bore (a cylindrical face)")?;
-            let Some(DocumentData::Part(p)) = self.project.document(doc).map(|x| &x.data) else {
-                return Err("the hub is not a part".into());
-            };
+            let linked = self.linked();
+            let t = crate::assembly::generated::cut_target(&self.project, &linked, a, pick)
+                .map_err(|e| format!("the hub's groove: {e}"))?;
             return Ok(HubGroove {
                 occ: hub,
-                doc,
+                component: t.component,
                 gear: false,
                 work: HubWork::Cut {
-                    part: Box::new(p.clone()),
-                    at: t.inverse() * key_place,
+                    part: Box::new(t.part),
+                    at: t.world.inverse() * key_place,
                     r,
                 },
             });
@@ -1418,7 +1507,7 @@ impl super::CadCraftApp {
         e.extra.insert("hub_t2".into(), k.t2);
         Ok(HubGroove {
             occ: hub,
-            doc,
+            component: crate::document::DocRef::local(doc),
             gear: true,
             work: HubWork::Gear {
                 pair,
@@ -1437,6 +1526,7 @@ impl super::CadCraftApp {
     fn hub_groove_place(
         &self,
         trial: &mut crate::document::Project,
+        lk: &mut crate::assembly::tree::Linked,
         h: HubGroove,
         part: PartDocument,
         shaft: Option<u32>,
@@ -1444,10 +1534,8 @@ impl super::CadCraftApp {
     ) -> Result<(), String> {
         let asm_id = self.part_id;
         let hub = h.occ;
-        let Some(x) = trial.document_mut(h.doc) else {
-            return Err("the hub's part no longer exists".into());
-        };
-        x.data = DocumentData::Part(part);
+        crate::assembly::generated::put_part(trial, lk, h.component, part)
+            .map_err(|e| format!("the hub's part: {e}"))?;
         if !h.gear {
             return Ok(());
         }
@@ -1532,10 +1620,10 @@ impl super::CadCraftApp {
 /// A hub's groove for Key's OK (`hub_groove_work`): which part, and how it
 /// is built on the worker.
 struct HubGroove {
-    /// The hub occurrence.
+    /// The hub's top occurrence.
     occ: u32,
-    /// Its part's document.
-    doc: DocumentId,
+    /// Its part (in the top file's terms).
+    component: crate::document::DocRef,
     /// Whether it is a gear made by Spur Gears (turned onto the key).
     gear: bool,
     work: HubWork,
@@ -1584,6 +1672,22 @@ impl HubWork {
             }
         }
     }
+}
+
+/// The number of keys (1 or 2, the second opposite the first).
+fn key_count(d: &PartDialog) -> u32 {
+    d.num(0, "Number of Keys")
+        .unwrap_or(1.0)
+        .round()
+        .clamp(1.0, 2.0) as u32
+}
+
+/// Key `n`'s turn about the shaft from the first (the second opposite it).
+fn key_turn(n: u32) -> Transform3 {
+    Transform3::new(
+        Vector3::zeros(),
+        Vector3::z() * (std::f64::consts::PI * f64::from(n)),
+    )
 }
 
 /// The groove ends chosen on the panel.
@@ -1782,9 +1886,39 @@ impl super::CadCraftApp {
                 crate::assembly::relation::Geom::Cylinder { r, .. } => Some(2.0 * r),
                 _ => None,
             });
+        // Key: a newly picked shaft made by the Shaft Generator with a keyway
+        // proposes Select Existing (its groove is there); any other shaft
+        // Create New. Once per pick: the user's choice stands after it.
+        let shaft_seen = if d.kind == Planned::Asm(AsmPlanned::Key) {
+            let pick = d.ref_of("shaft").cloned();
+            let seen = format!("{pick:?}");
+            (seen != d.gear.picks).then(|| {
+                let has_keyway = pick.as_ref().is_some_and(|r| {
+                    self.assembly()
+                        .and_then(|a| {
+                            let linked = self.linked();
+                            crate::assembly::generated::cut_target(&self.project, &linked, a, r)
+                                .ok()
+                        })
+                        .is_some_and(|t| {
+                            matches!(&t.part.generator, Some(crate::design::Generator::Shaft { design, .. })
+                                if design.sections.iter().any(|s| s.keyway.is_some()))
+                        })
+                });
+                (seen, pick.is_some(), has_keyway)
+            })
+        } else {
+            None
+        };
         let Some(d) = self.part_planned.as_mut() else {
             return;
         };
+        if let Some((seen, picked, has_keyway)) = shaft_seen {
+            d.gear.picks = seen;
+            if picked {
+                d.set_index(0, "Shaft Groove Option", usize::from(has_keyway));
+            }
+        }
         if let Some(r) = radius
             && d.num(tab, row).is_some_and(|v| (v - 2.0 * r).abs() > 1e-6)
         {
@@ -2248,4 +2382,9 @@ fn spring_extra(
 
 /// A built gear part, its place, which gear it is (0 / 1) and, for a
 /// Feature, the occurrence and document whose part it replaces.
-type GearBuilt = (PartDocument, Transform3, usize, Option<(u32, DocumentId)>);
+type GearBuilt = (
+    PartDocument,
+    Transform3,
+    usize,
+    Option<super::gear_window::FeatureTarget>,
+);

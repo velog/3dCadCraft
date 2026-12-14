@@ -564,8 +564,20 @@ const TABLE: &[(&str, &str)] = &[
         "Разстоянието между валовете; с Design Guide Total Unit Correction корекциите следват от него.",
     ),
     (
-        "What is made for the first gear; Component (a part placed in the assembly), Feature or No Model.",
-        "Какво се създава за първото колело: Component (детайл в сглобката), Feature или No Model.",
+        "What is made for the first gear; Component (a part placed in the assembly), Feature (the teeth cut into the picked part), No Model (calculation only, no BOM row) or Existing (the picked part is the gear).",
+        "Какво се създава за първото колело: Component (детайл в сглобката), Feature (зъбите се изрязват в избрания детайл), No Model (само изчисление, без ред в спецификацията) или Existing (избраният детайл е колелото).",
+    ),
+    (
+        "Create New cuts the key's groove into the picked shaft; Select Existing places the key in a groove the shaft has (its +X side); No Groove cuts nothing.",
+        "Create New изрязва канала на шпонката в избрания вал; Select Existing поставя шпонката в канал, който валът вече има (от страната на +X); No Groove не изрязва нищо.",
+    ),
+    (
+        "Create New cuts the groove through the picked hub's bore; Select Existing and No Groove leave the hub as it is.",
+        "Create New изрязва канала през отвора на избраната главина; Select Existing и No Groove оставят главината както е.",
+    ),
+    (
+        "Runs the key and its groove from the start plane the other way along the shaft.",
+        "Шпонката и каналът ѝ тръгват от началната равнина в обратна посока по вала.",
     ),
     (
         "What is made for the second gear.",

@@ -576,6 +576,102 @@ pub fn cut_hub_groove(
     Ok(id)
 }
 
+/// Cuts a parallel key's shaft groove (Inventor: Shaft Groove, Create New)
+/// into any part with a shaft: `at` is the key's frame in the part's
+/// coordinates — on the shaft's axis in the start plane, Z along the shaft
+/// (the key runs from 0 to `l`), X towards the groove — `r` the shaft's
+/// radius, `b` × `t1` the groove (DIN 6885 width and depth from the shaft's
+/// surface), `ends` its outline (form A rounded, end-milled; form B square).
+/// A hidden UCS in the air above the groove, its Z towards the axis; the
+/// groove's outline sketched on its XY plane and cut 1 mm + t1 deep: the
+/// floor lies flat at r − t1 from the axis, where the key's bottom sits.
+/// Returns the Extrude's id; the part is unchanged on failure.
+#[allow(clippy::too_many_arguments)]
+pub fn cut_shaft_keyway(
+    part: &mut PartDocument,
+    at: &crate::kernel::Transform3,
+    r: f64,
+    b: f64,
+    t1: f64,
+    l: f64,
+    ends: Ends,
+) -> Result<String, String> {
+    use crate::kernel::{Point3, Transform3, Vector3};
+    use crate::part::work::WorkFeature;
+    if !(r > 0.0 && b > 0.0 && b < 2.0 * r && t1 > 0.0 && t1 < r) {
+        return Err(format!(
+            "a {b} × {t1} keyway does not fit a Ø{} shaft",
+            2.0 * r
+        ));
+    }
+    if l.is_nan() || l <= b {
+        return Err(format!("the groove must be longer than its width ({b} mm)"));
+    }
+    let lift = 1.0;
+    // X' along the key, Y' across it, Z' from the air towards the axis.
+    let above = at
+        * Transform3::new(
+            Vector3::new(r + lift, 0.0, 0.0),
+            Vector3::y() * (-std::f64::consts::FRAC_PI_2),
+        );
+    let mut trial = part.clone();
+    let mut w = WorkFeature::new(crate::assembly::elements::ucs_def_of(&above));
+    w.visible = false;
+    let ucs = trial.add_work(w).map_err(|e| e.to_string())?;
+    trial.regenerate().map_err(|e| e.to_string())?;
+    let placement = SketchPlacement {
+        plane: crate::part::PlaneRef::Work(format!("{ucs}:XY")),
+        ..Default::default()
+    };
+    let k = trial
+        .create_sketch(placement, &opts())
+        .map_err(|e| e.to_string())?;
+    let pl = trial.sketches[k].sketch.plane.clone();
+    let p = |x: f64, y: f64| {
+        let q = pl.project(&(above * Point3::new(x, y, 0.0)));
+        Point2::new(q.x, q.y)
+    };
+    let sk = &mut trial.sketches[k].sketch;
+    let err = |e: crate::sketch::SketchError| e.to_string();
+    match ends {
+        Ends::Rounded => {
+            sk.add_slot_overall(p(0.0, 0.0), p(l, 0.0), b).map_err(err)?;
+        }
+        Ends::Square => {
+            let c: Vec<PointId> = [
+                p(0.0, -b / 2.0),
+                p(l, -b / 2.0),
+                p(l, b / 2.0),
+                p(0.0, b / 2.0),
+            ]
+            .into_iter()
+            .map(|q| sk.add_point(q))
+            .collect();
+            for i in 0..4 {
+                sk.add_line_between(c[i], c[(i + 1) % 4]).map_err(err)?;
+            }
+        }
+    }
+    let seed = p(l / 2.0, 0.0);
+    let regions = trial.sketches[k].sketch.regions();
+    let reg = regions
+        .iter()
+        .find(|g| g.contains(seed))
+        .ok_or("the groove's outline is not closed")?;
+    let mut e = ExtrudeFeature::new(vec![ProfileRef::of(reg, seed)], lift + t1);
+    e.operation = crate::part::Operation::Cut;
+    if pl.normal.dot(&(above * Vector3::z())) < 0.0 {
+        e.direction = crate::part::ExtentDirection::Flipped;
+    }
+    let id = trial.add_extrude(k, e).map_err(|e| e.to_string())?;
+    trial.regenerate().map_err(|e| e.to_string())?;
+    if let Some((_, msg)) = trial.feature_health.iter().next() {
+        return Err(msg.clone());
+    }
+    *part = trial;
+    Ok(id)
+}
+
 /// Spur Gears' Feature model (Inventor: the teeth cut into an existing
 /// part): gear `i`'s tooth spaces cut into `part`, whose cylinder of radius
 /// `outside` stands on the gear's axis. `at` is the gear's frame in the
@@ -960,5 +1056,57 @@ mod tests {
         // A cylinder inside the root circle has no teeth to cut.
         let mut p = cylinder();
         assert!(cut_gear_teeth(&mut p, &Transform3::identity(), &pair, &g, 0, 10.0).is_err());
+    }
+
+    /// Shaft groove (Key, Create New): a square groove removes the strip of
+    /// the shaft's section beyond the floor (r − t1) times its length; a
+    /// rounded one less, by the corners its round ends leave; flipped along
+    /// the axis the same. The floor stands at r − t1.
+    #[test]
+    fn keyway_cut_into_a_shaft() {
+        use crate::kernel::{Transform3, Vector3};
+        let r = 20.0_f64;
+        let shaft = || {
+            let mut part = PartDocument::default();
+            let k = part
+                .create_sketch(SketchPlacement::on_origin_plane(OriginPlane::XY), &opts())
+                .unwrap();
+            part.sketches[k]
+                .sketch
+                .add_circle(Point2::origin(), r)
+                .unwrap();
+            let regions = part.sketches[k].sketch.regions();
+            let e = ExtrudeFeature::new(vec![ProfileRef::of(&regions[0], Point2::origin())], 80.0);
+            part.add_extrude(k, e).unwrap();
+            part
+        };
+        let whole = volume(&mut shaft());
+        let k = size_for(2.0 * r).unwrap();
+        let (b, t1, l) = (k.b, k.t1, 40.0);
+        // The strip's section: ∫ (√(r² − y²) − (r − t1)) dy over |y| ≤ b/2.
+        let prim = |y: f64| (y * (r * r - y * y).sqrt() + r * r * (y / r).asin()) / 2.0;
+        let section = prim(b / 2.0) - prim(-b / 2.0) - b * (r - t1);
+        let square = section * l;
+        for at in [
+            Transform3::new(Vector3::new(0.0, 0.0, 20.0), Vector3::z() * 0.4),
+            Transform3::new(Vector3::new(0.0, 0.0, 60.0), Vector3::x() * PI),
+        ] {
+            let mut p = shaft();
+            cut_shaft_keyway(&mut p, &at, r, b, t1, l, Ends::Square).unwrap();
+            let v = whole - volume(&mut p);
+            assert!((v - square).abs() / square < 3e-3, "{v} vs {square}");
+            let mut p = shaft();
+            cut_shaft_keyway(&mut p, &at, r, b, t1, l, Ends::Rounded).unwrap();
+            let v = whole - volume(&mut p);
+            // The round ends leave (1 − π/4)·b² of the outline, at most t1 deep.
+            let corners = (1.0 - PI / 4.0) * b * b;
+            assert!(v < square && v > square - corners * t1 * 1.01, "{v} vs {square}");
+        }
+        // Too deep or too short: refused, the part unchanged.
+        let mut p = shaft();
+        let n = p.features.len();
+        assert!(cut_shaft_keyway(&mut p, &Transform3::identity(), r, b, r, l, Ends::Square).is_err());
+        assert!(cut_shaft_keyway(&mut p, &Transform3::identity(), r, b, t1, b, Ends::Square).is_err());
+        assert_eq!(p.features.len(), n);
     }
 }
