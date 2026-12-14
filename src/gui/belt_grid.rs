@@ -16,7 +16,7 @@ use super::part_planned::{PartDialog, Row};
 use super::valuefield::ExprValue;
 use crate::command::flow::Flow;
 use crate::design::belt;
-use crate::design::belt_layout::{self as layout, Kind, Place};
+use crate::design::belt_layout::{self as layout, Kind, Place, Source};
 use crate::design::belt_library::{self as lib, Entry};
 use crate::design::belt_model::DriveKind;
 use crate::design::chain;
@@ -196,10 +196,14 @@ fn describe(which: Which, i: usize, r: &layout::Row, size: f64) -> String {
     };
     let side = if r.outside { ", on the back" } else { "" };
     let role = if i == 0 { " (driver)" } else { "" };
+    let place = match r.source {
+        Source::Component => r.place.name(),
+        Source::Existing => "Existing",
+        Source::Virtual => "Virtual",
+    };
     format!(
-        "{}{role}: {what} {size}{side} · {}",
+        "{}{role}: {what} {size}{side} · {place}",
         bw::member_name(which, r.kind == Kind::Flat, i),
-        r.place.name()
     )
 }
 
@@ -632,6 +636,28 @@ impl PartDialog {
             .unwrap_or(r.size);
         ui.label(RichText::new(bw::member_name(which, r.kind == Kind::Flat, i)).strong());
         ui.end_row();
+        // Inventor's pulley source: a new part, a part already in the
+        // assembly, or calculation only.
+        super::explain::plabel_help(ui, "Source", g);
+        let mut si = r.source.index();
+        egui::ComboBox::from_id_salt(("belt_member_source", i))
+            .selected_text(super::i18n::tr(r.source.name()))
+            .show_ui(ui, |ui| {
+                for x in Source::ALL {
+                    ui.selectable_value(&mut si, x.index(), super::i18n::tr(x.name()));
+                }
+            });
+        ui.end_row();
+        let source = Source::ALL[si];
+        if source != r.source {
+            if source == Source::Existing {
+                // It stands where it is: on geometry, and the next click
+                // picks it.
+                r.place = Place::Geometry;
+                self.active = Some(bw::SHAFT);
+            }
+            r.source = source;
+        }
         super::explain::plabel_help(ui, "Pulley Type", g);
         let types = [
             match which {
@@ -692,18 +718,30 @@ impl PartDialog {
             }
         });
         ui.end_row();
+        // A bore only for a part this drive makes.
         super::explain::plabel_help(ui, "Bore", g);
-        ui.add(ExprValue::new(&mut r.bore).suffix(" mm").cursor("Bore"));
+        ui.add_enabled(
+            r.source.makes_part(),
+            ExprValue::new(&mut r.bore).suffix(" mm").cursor("Bore"),
+        )
+        .on_disabled_hover_text(super::i18n::tr("Only a pulley the drive makes gets a bore"));
         ui.end_row();
         super::explain::plabel_help(ui, "Placement", g);
         let mut pk = r.place.index();
-        egui::ComboBox::from_id_salt(("belt_member_place", i))
-            .selected_text(super::i18n::tr(r.place.name()))
-            .show_ui(ui, |ui| {
-                for p in Place::ALL {
-                    ui.selectable_value(&mut pk, p.index(), super::i18n::tr(p.name()));
-                }
-            });
+        let existing = r.source == Source::Existing;
+        ui.add_enabled_ui(!existing, |ui| {
+            egui::ComboBox::from_id_salt(("belt_member_place", i))
+                .selected_text(super::i18n::tr(r.place.name()))
+                .show_ui(ui, |ui| {
+                    for p in Place::ALL {
+                        ui.selectable_value(&mut pk, p.index(), super::i18n::tr(p.name()));
+                    }
+                });
+        })
+        .response
+        .on_disabled_hover_text(super::i18n::tr(
+            "An existing pulley stands where it is, on its own axis",
+        ));
         ui.end_row();
         let place = Place::ALL[pk];
         if place == Place::Rotation
@@ -732,12 +770,22 @@ impl PartDialog {
             }
             if shaft.is_none() {
                 super::panels::plabel(ui, "");
-                ui.label(
-                    RichText::new(super::i18n::tr(
-                        "Until a shaft is picked the pulley stands at X / Y",
-                    ))
-                    .weak()
-                    .italics(),
+                let (text, warn) = if existing {
+                    (
+                        "Pick the existing pulley's cylindrical face or circular edge",
+                        true,
+                    )
+                } else {
+                    ("Until a shaft is picked the pulley stands at X / Y", false)
+                };
+                let t = RichText::new(super::i18n::tr(text)).italics();
+                ui.add(
+                    egui::Label::new(if warn {
+                        t.color(super::theme::tokens().warning)
+                    } else {
+                        t.weak()
+                    })
+                    .wrap(),
                 );
                 ui.end_row();
             }

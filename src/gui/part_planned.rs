@@ -2209,6 +2209,10 @@ pub(super) struct PartDialog {
     /// Model): OK makes the run again and removes this one
     /// (`assembly::generated`, `gui/generated.rs`).
     pub replace_run: Option<u32>,
+    /// The error the generator window's Messages line shows and the picks
+    /// it was said for: a later pick replacing them clears it
+    /// (`stale_message`).
+    pub msg_picks: Option<(String, u64)>,
     /// A background job builds (a generator's OK on a worker,
     /// `CadCraftApp::generator_job`): OK waits. Set every frame.
     pub busy: bool,
@@ -2457,6 +2461,7 @@ impl PartDialog {
             simplify_preset: None,
             element_edit: Vec::new(),
             replace_run: None,
+            msg_picks: None,
             busy: false,
             bearing: Default::default(),
             copy_props: false,
@@ -3524,7 +3529,18 @@ impl PartDialog {
         }
         match *row {
             Head(t) => {
-                ui.label(RichText::new(t).strong());
+                // In the label column: wrapped when longer than it (Bolted
+                // Connection's "Plates Material" was cut), as `plabel` does.
+                let w = super::panels::label_width(ui.ctx());
+                let text = RichText::new(t).strong();
+                let height = super::panels::label_cell_height(ui, text.clone(), w);
+                let layout = egui::Layout::left_to_right(egui::Align::Center);
+                ui.allocate_ui_with_layout(egui::vec2(w, height), layout, |ui| {
+                    ui.set_min_width(w);
+                    ui.set_max_width(w);
+                    let l = super::panels::label_fitting(ui, text, w);
+                    ui.add(l);
+                });
                 ui.end_row();
             }
             Note(t) if t == super::beam_window::LIST && super::beam_window::is_beam(self) => {
@@ -4201,6 +4217,9 @@ impl CadCraftApp {
                     .weak()
                     .italics(),
             );
+            if stale_message(&mut d, self.file_status.as_ref()) {
+                self.file_status = None;
+            }
             let status = match &self.file_status {
                 Some(Err(e)) => Some(e.clone()),
                 _ => None,
@@ -4224,12 +4243,19 @@ impl CadCraftApp {
             } else {
                 0
             };
+            // The work area: the screen above the status bar (at 1700 × 1000
+            // the grown window covered it).
             let screen = ctx.content_rect();
+            let status_h = self.layout.s.status_height.unwrap_or(26.0);
+            let work = egui::Rect::from_min_max(
+                screen.min,
+                egui::pos2(screen.right(), screen.bottom() - status_h),
+            );
             let mut min = egui::vec2(420.0, 240.0);
             if since < GROW_FRAMES
                 && let Some(n) = need
             {
-                min = min.max(n.min(screen.size() - egui::vec2(24.0, 130.0)));
+                min = min.max(n.min(work.size() - egui::vec2(24.0, 110.0)));
             }
             let w = egui::Window::new(title)
                 .id(egui::Id::new("design_generator_window"))
@@ -4264,7 +4290,8 @@ impl CadCraftApp {
                     super::spring_window::which_of(&d).and_then(|_| Self::spring_preview_state())
                 });
             self.layout
-                .place(key, ctx.content_rect(), true, w)
+                .place(key, work, true, w)
+                .constrain_to(work)
                 .show(&ctx, |ui| {
                     let whole = ui.max_rect();
                     // The bottom first (messages, OK row), then the rest
@@ -4756,6 +4783,46 @@ pub(super) fn component_status(kind: Planned, status: usize) -> (Option<Icon>, &
         (0, false) => (Some(Icon::AsmCopy), "Copy"),
         (1, _) => (Some(Icon::ChangeReuse), "Reuse"),
         _ => (None, "Exclude"),
+    }
+}
+
+/// A hash of every pick of panel `d` (its selectors' and a pulley list's
+/// per-row picks).
+fn picks_signature(d: &PartDialog) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut keys: Vec<&&'static str> = d.refs.keys().collect();
+    keys.sort();
+    for k in keys {
+        k.hash(&mut h);
+        format!("{:?}", d.refs[*k]).hash(&mut h);
+    }
+    format!("{:?}{:?}{:?}", d.belt.shafts, d.belt.arms, d.belt.slides).hash(&mut h);
+    h.finish()
+}
+
+/// Whether the generator window's red message is stale: it was said for
+/// other picks than the panel holds now (the pick that caused it was
+/// replaced), so the caller clears it. An error said again after the new
+/// pick (a check run every frame) shows again at once.
+fn stale_message(d: &mut PartDialog, status: Option<&Result<String, String>>) -> bool {
+    let Some(Err(e)) = status else {
+        d.msg_picks = None;
+        return false;
+    };
+    let sig = picks_signature(d);
+    match &d.msg_picks {
+        Some((said, at)) if said == e => {
+            if *at != sig {
+                d.msg_picks = None;
+                return true;
+            }
+            false
+        }
+        _ => {
+            d.msg_picks = Some((e.clone(), sig));
+            false
+        }
     }
 }
 

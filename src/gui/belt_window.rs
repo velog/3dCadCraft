@@ -13,7 +13,7 @@ use super::part_planned::{Page, Row};
 use crate::assembly::GeomRef;
 use crate::command::flow::PickKind;
 use crate::design::belt::{self, Path, SyncLoad, VBeltLoad};
-use crate::design::belt_layout::{self as layout, Place};
+use crate::design::belt_layout::{self as layout, Place, Source};
 use crate::design::belt_model::{Drive, DriveKind};
 use crate::design::chain::{self, ChainLoad, LinkRule};
 
@@ -773,6 +773,18 @@ pub(super) fn sel_hidden(d: &super::part_planned::PartDialog, key: &str) -> bool
             .is_none_or(|r| r.place != want)
 }
 
+/// The occurrences standing for pulleys of panel `d` (Source Existing):
+/// a generator run lists them as used, never removed.
+pub(super) fn existing_occurrences(d: &super::part_planned::PartDialog) -> Vec<u32> {
+    if which_of(d).is_none() {
+        return Vec::new();
+    }
+    (0..d.belt.rows.len())
+        .filter(|&i| d.belt.rows[i].source == Source::Existing)
+        .filter_map(|i| d.belt.shaft_of(i).map(|g| g.occurrence()))
+        .collect()
+}
+
 /// Row `i`'s name in the list and the results: `Pulley 2`, `Idler 3`
 /// (`Sprocket` for chains), the first one `(driver)`.
 pub(super) fn member_name(which: Which, flat: bool, i: usize) -> String {
@@ -1240,9 +1252,28 @@ impl super::CadCraftApp {
             // drive's plane; the others on coordinate systems where they are.
             let mut panel = d.belt.clone();
             panel.ensure();
+            // Each row's source: an existing part needs its pick.
+            let sources: Vec<(Source, Option<GeomRef>)> = panel
+                .rows
+                .iter()
+                .enumerate()
+                .map(|(i, r)| (r.source, panel.shaft_of(i).cloned()))
+                .collect();
+            for (i, (s, pick)) in sources.iter().enumerate() {
+                if *s == Source::Existing && pick.is_none() {
+                    return Err(format!(
+                        "{} = Existing: pick the existing part's cylindrical face or circular edge",
+                        member_name(which, panel.rows[i].kind == layout::Kind::Flat, i)
+                    ));
+                }
+            }
+            let made: Vec<Source> = sources.iter().map(|s| s.0).collect();
             let seats: Vec<crate::assembly::belt_drive::Seat> = (0..drive.members.len())
                 .map(|i| {
-                    let s = panel.shaft_of(i).cloned();
+                    let s = panel
+                        .shaft_of(i)
+                        .cloned()
+                        .filter(|_| panel.rows[i].source == Source::Component);
                     let plane = s.as_ref().and(d.ref_of("plane").cloned());
                     (s, plane)
                 })
@@ -1262,7 +1293,7 @@ impl super::CadCraftApp {
                 .rows
                 .iter()
                 .enumerate()
-                .filter(|(_, r)| r.place == Place::Rotation)
+                .filter(|(_, r)| r.place == Place::Rotation && r.source == Source::Component)
                 .map(|(i, r)| (i, r.pivot))
                 .collect();
             let arm_seats: Vec<crate::assembly::belt_drive::Seat> = arm_rows
@@ -1278,7 +1309,7 @@ impl super::CadCraftApp {
                 title,
                 d,
                 move || {
-                    let mut out = super::belt_picture::build_parts(&build)?;
+                    let mut out = super::belt_picture::build_parts(&build, &made)?;
                     // The belt carries the element too (index n), so Edit
                     // finds it with its pulleys.
                     for (i, part) in out.iter_mut().take(n + 1).enumerate() {
@@ -1333,17 +1364,27 @@ impl super::CadCraftApp {
                         Which::Sync => ("Timing Pulley", "Timing Belt"),
                         Which::Chain => ("Sprocket", "Chain"),
                     };
-                    let parts = parts.into_iter().map(Some).collect();
-                    let placed = match &edit {
+                    use crate::assembly::belt_drive::MemberPart;
+                    let parts: Vec<MemberPart> = parts
+                        .into_iter()
+                        .zip(&sources)
+                        .map(|(p, (s, pick))| match (s, pick) {
+                            (Source::Component, _) => MemberPart::Part(Box::new(p)),
+                            (Source::Existing, Some(g)) => MemberPart::Existing(g.clone()),
+                            _ => MemberPart::Virtual,
+                        })
+                        .collect();
+                    let lk = std::rc::Rc::new((*app.linked()).clone());
+                    let placed = crate::assembly::elements::with_linked(lk, || match &edit {
                         // Edit: the old drive gives way to the new one in its
                         // plane, on its seats.
-                        Some(old) => crate::assembly::belt_drive::replace_with(
+                        Some(old) => crate::assembly::belt_drive::replace_members(
                             &mut trial, asm_id, old, &drive, parts, belt, names, &seats, arms,
-                        )?,
-                        None => crate::assembly::belt_drive::place_with(
+                        ),
+                        None => crate::assembly::belt_drive::place_members(
                             &mut trial, asm_id, &frame, &drive, parts, belt, names, &seats, arms,
-                        )?,
-                    };
+                        ),
+                    })?;
                     app.history.break_coalescing();
                     if edit.is_some() {
                         app.checkpoint(&format!("Edit {}", d.kind.title()));
@@ -1362,6 +1403,15 @@ impl super::CadCraftApp {
                         placed.pulleys.len() + usize::from(placed.belt.is_some()),
                         if edit.is_some() { "rebuilt" } else { "placed" }
                     );
+                    if !placed.existing.is_empty() {
+                        text.push_str(&format!(", {} existing linked", placed.existing.len()));
+                    }
+                    let virtuals = sources.iter().filter(|s| s.0 == Source::Virtual).count();
+                    if virtuals > 0 {
+                        text.push_str(&format!(
+                            ", {virtuals} virtual (calculation only, no BOM row)"
+                        ));
+                    }
                     let (_, warn, _) = record_rows(which, d);
                     if let Some(w) = warn.first() {
                         text.push_str(&format!(" (Warning: {w})"));

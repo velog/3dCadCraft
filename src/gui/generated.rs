@@ -52,10 +52,18 @@ impl CadCraftApp {
             });
             if let Some(id) = run {
                 generated::extend(&mut self.project, old, linked, asm_id, id);
+                let picks = run_picks_of(d);
+                if let Some(DocumentData::Assembly(a)) =
+                    self.project.document_mut(asm_id).map(|x| &mut x.data)
+                    && let Some(s) = a.generated.iter_mut().find(|s| s.id == id)
+                {
+                    s.picks = picks;
+                }
             }
             return;
         }
-        let existing = super::gear_window::existing_occurrences(d);
+        let mut existing = super::gear_window::existing_occurrences(d);
+        existing.extend(super::belt_window::existing_occurrences(d));
         let mut set = generated::record(old, &self.project, linked, asm_id, command, &existing);
         if set.occurrences.is_empty() {
             set.element = Some(crate::design::Element {
@@ -63,12 +71,10 @@ impl CadCraftApp {
                 values: d.values(),
                 ..Default::default()
             });
-            set.picks = d
-                .refs
-                .iter()
-                .flat_map(|(k, v)| v.iter().map(move |g| ((*k).to_owned(), g.clone())))
-                .collect();
         }
+        // Every pick is kept, so Edit shows what the run stood on even where
+        // no relationship tells it (an Existing gear or pulley, a Feature).
+        set.picks = run_picks_of(d);
         let title = d.kind.title();
         let Some(id) = generated::add(&mut self.project, asm_id, set, title) else {
             return;
@@ -175,14 +181,7 @@ impl CadCraftApp {
         };
         let mut d = PartDialog::new(kind);
         d.set_values(&e.values);
-        let keys = super::part_planned::selector_defs(Planned::Asm(kind));
-        for (k, g) in &set.picks {
-            let Some(key) = keys.iter().map(|s| s.0).find(|x| x == k) else {
-                continue;
-            };
-            let label = self.geom_label(g);
-            d.add_ref(key, label, g.clone());
-        }
+        self.fill_run_picks(&mut d, &set.picks);
         d.replace_run = Some(id);
         d.active = None;
         if kind == super::asm_planned::AsmPlanned::SpurGear {
@@ -193,6 +192,38 @@ impl CadCraftApp {
             "Edit {}: change the inputs, OK makes it again",
             set.name
         )));
+    }
+
+    /// Each run's seats: the coordinate systems it made in the assembly's
+    /// tools part to seat its elements on (`GeneratedCut`s of the tools
+    /// part), less those a belt drive lists under its belt. Cheap: read off
+    /// the records, no walk of the parts.
+    pub(super) fn run_seats(&mut self) -> Vec<(u32, Vec<String>)> {
+        let drives = self.drive_seat_map();
+        let Some(a) = self.assembly() else {
+            return Vec::new();
+        };
+        let Some(tools) = a
+            .features
+            .as_ref()
+            .and_then(|f| a.find(f.occurrence))
+            .map(|o| o.component)
+        else {
+            return Vec::new();
+        };
+        a.generated
+            .iter()
+            .filter_map(|s| {
+                let ids: Vec<String> = s
+                    .cuts
+                    .iter()
+                    .filter(|c| c.component == tools)
+                    .flat_map(|c| c.features.iter().cloned())
+                    .filter(|id| !drives.iter().any(|(_, v)| v.contains(id)))
+                    .collect();
+                (!ids.is_empty()).then_some((s.id, ids))
+            })
+            .collect()
     }
 
     /// The rows under a run's node.
@@ -263,6 +294,22 @@ impl CadCraftApp {
         rows
     }
 
+    /// Under a run's node: the folder of the coordinate systems its
+    /// elements stand on (Inventor keeps them out of the assembly's own
+    /// work features; a belt's are under its belt).
+    fn run_seats_folder(&mut self, ui: &mut egui::Ui, run: u32, ids: &[String]) {
+        egui::CollapsingHeader::new(super::i18n::tr("Seats"))
+            .id_salt(("run_seats", run))
+            .default_open(false)
+            .show(ui, |ui| {
+                self.asm_work_rows(ui, &|id| ids.iter().any(|x| x == id));
+            })
+            .header_response
+            .on_hover_text(super::i18n::tr(
+                "The coordinate systems the generated components stand on",
+            ));
+    }
+
     /// The browser's Design Accelerator folder: a node per generator run.
     pub(super) fn generated_tree(&mut self, ui: &mut egui::Ui) {
         let Some(a) = self.assembly() else {
@@ -273,6 +320,7 @@ impl CadCraftApp {
         }
         let sets = a.generated.clone();
         let rows: Vec<Vec<Row>> = sets.iter().map(|s| self.generated_rows(s)).collect();
+        let seats = self.run_seats();
         let visible = |app: &Self, occ: u32| {
             app.assembly()
                 .and_then(|a| a.find(occ))
@@ -324,6 +372,14 @@ impl CadCraftApp {
                         r.context_menu(|ui| menu(ui, &mut edit, &mut delete, &mut hide));
                     })
                     .body(|ui| {
+                        if let Some((_, ids)) = seats.iter().find(|(r, _)| *r == s.id) {
+                            ui.horizontal(|ui| {
+                                ui.add_space(18.0);
+                                ui.vertical(|ui| {
+                                    self.run_seats_folder(ui, s.id, ids);
+                                });
+                            });
+                        }
                         for row in rows {
                             ui.horizontal(|ui| {
                                 ui.add_space(18.0);
@@ -355,4 +411,91 @@ impl CadCraftApp {
             self.generated_delete(id);
         }
     }
+
+    /// Edit: the selectors still empty take the picks run `occ` belongs to
+    /// kept (`GeneratedSet::picks`): what no relationship tells — an Existing
+    /// gear's or pulley's part, a Feature's cylinder — shows again instead of
+    /// being asked for. Picks the panel already holds stay.
+    pub(super) fn run_picks_for(&self, d: &mut PartDialog, occ: u32) {
+        let Some(picks) = self
+            .assembly()
+            .and_then(|a| generated::of_occurrence(a, occ))
+            .map(|s| s.picks.clone())
+        else {
+            return;
+        };
+        self.fill_run_picks(d, &picks);
+    }
+
+    /// Fills `d`'s empty selectors from `picks` (`run_picks_of`'s keys: a
+    /// selector's key, or `<row selector>:<row>` for a pulley list's row).
+    fn fill_run_picks(&self, d: &mut PartDialog, picks: &[(String, crate::assembly::GeomRef)]) {
+        let keys = super::part_planned::selector_defs(d.kind);
+        let a = self.assembly();
+        let alive =
+            |g: &crate::assembly::GeomRef| a.is_some_and(|a| a.find(g.occurrence()).is_some());
+        for (k, g) in picks {
+            if !alive(g) {
+                continue;
+            }
+            if let Some((sel, row)) = k.split_once(':')
+                && let Ok(i) = row.parse::<usize>()
+                && let Some(key) = super::belt_window::ROW_SELECTORS
+                    .iter()
+                    .copied()
+                    .find(|x| *x == sel)
+            {
+                d.belt.ensure();
+                let label = self.geom_label(g);
+                let slot = d.belt.picks_of(key);
+                if let Some(s) = slot.get_mut(i)
+                    && s.is_none()
+                {
+                    *s = Some((label, g.clone()));
+                    if key == super::belt_window::SHAFT && i < d.belt.proposed.len() {
+                        // Its place is read again, its sizes stay as stored.
+                        d.belt.proposed[i] = format!("{g:?}|");
+                    }
+                    d.belt.shown = None;
+                }
+                continue;
+            }
+            let Some(key) = keys.iter().map(|s| s.0).find(|x| x == k) else {
+                continue;
+            };
+            if d.refs.get(key).is_some_and(|v| !v.is_empty()) {
+                continue;
+            }
+            let label = self.geom_label(g);
+            d.add_ref(key, label, g.clone());
+        }
+    }
+}
+
+/// Every pick of panel `d` by selector key, and a pulley list's per-row
+/// picks as `<row selector>:<row>` (what a run keeps for Edit).
+fn run_picks_of(d: &PartDialog) -> Vec<(String, crate::assembly::GeomRef)> {
+    let mut keys: Vec<&&'static str> = d.refs.keys().collect();
+    keys.sort();
+    let mut out: Vec<(String, crate::assembly::GeomRef)> = keys
+        .into_iter()
+        .flat_map(|k| d.refs[*k].iter().map(move |g| ((*k).to_owned(), g.clone())))
+        .collect();
+    if super::belt_window::which_of(d).is_some() {
+        // The row selectors show only the current row's pick: the rows' own
+        // lists hold them all.
+        out.retain(|(k, _)| !super::belt_window::ROW_SELECTORS.contains(&k.as_str()));
+        for (key, list) in [
+            (super::belt_window::SHAFT, &d.belt.shafts),
+            (super::belt_window::ARM, &d.belt.arms),
+            (super::belt_window::SLIDE, &d.belt.slides),
+        ] {
+            for (i, p) in list.iter().enumerate() {
+                if let Some((_, g)) = p {
+                    out.push((format!("{key}:{i}"), g.clone()));
+                }
+            }
+        }
+    }
+    out
 }

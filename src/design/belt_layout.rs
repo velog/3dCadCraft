@@ -71,6 +71,45 @@ impl Place {
     }
 }
 
+/// What stands for a row's pulley in the assembly (Inventor's pulley
+/// source on the Design tab).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Source {
+    /// A new part (pulley, idler or sprocket) placed and linked.
+    #[default]
+    Component,
+    /// A part already in the assembly, picked by its cylindrical face or
+    /// circular edge: it stands where it is, is linked and checked; nothing
+    /// is made for it.
+    Existing,
+    /// Calculation only: no part, no BOM row; the belt still runs round it.
+    Virtual,
+}
+
+impl Source {
+    /// Every source, in the panel's order.
+    pub const ALL: [Source; 3] = [Source::Component, Source::Existing, Source::Virtual];
+
+    /// Its name in the panel (Inventor's).
+    pub fn name(self) -> &'static str {
+        match self {
+            Source::Component => "Component",
+            Source::Existing => "Existing",
+            Source::Virtual => "Virtual",
+        }
+    }
+
+    /// Its index in [`Source::ALL`].
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|s| *s == self).unwrap_or(0)
+    }
+
+    /// Whether a part is made for it.
+    pub fn makes_part(self) -> bool {
+        self == Source::Component
+    }
+}
+
 /// One row of the list.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Row {
@@ -91,6 +130,8 @@ pub struct Row {
     pub angle: f64,
     /// Rotation driven: the arm's centre, mm.
     pub pivot: P2,
+    /// What stands for it in the assembly.
+    pub source: Source,
 }
 
 impl Row {
@@ -105,6 +146,7 @@ impl Row {
             at,
             angle: 0.0,
             pivot: [at[0], at[1] - 100.0],
+            source: Source::Component,
         }
     }
 
@@ -157,6 +199,29 @@ pub fn default_size(kind: &DriveKind, second: bool, bore: f64) -> f64 {
                 return z;
             }
             z.max((std::f64::consts::PI / (size.pitch / need).asin()).ceil())
+        }
+    }
+}
+
+/// The size a row takes from an existing pulley's picked diameter `d`
+/// (mm, its cylindrical face or rim): a flat pulley's or V-pulley's diameter
+/// as it is (the datum within the groove's depth of the rim: the user
+/// corrects it when known), a toothed pulley's or sprocket's teeth from the
+/// pitch circle nearest that diameter.
+pub fn size_from_diameter(kind: &DriveKind, row_kind: Kind, d: f64) -> f64 {
+    let d = d.max(0.0);
+    if row_kind == Kind::Flat {
+        return (d * 100.0).round() / 100.0;
+    }
+    match kind {
+        DriveKind::VBelt { .. } => (d * 100.0).round() / 100.0,
+        DriveKind::Sync { profile, .. } => (std::f64::consts::PI * d / profile.pitch)
+            .round()
+            .max(f64::from(profile.min_teeth.min(10))),
+        DriveKind::Chain { size, .. } => {
+            // Pitch diameter p / sin(180° / z) = d.
+            let z = std::f64::consts::PI / (size.pitch / d.max(size.pitch)).clamp(-1.0, 1.0).asin();
+            z.round().max(6.0)
         }
     }
 }
@@ -538,6 +603,14 @@ pub fn rows_to_values(rows: &[Row]) -> Vec<crate::design::ElementValue> {
             num: None,
             ..num(key("Placement"), 0.0)
         });
+        if r.source != Source::Component {
+            // Only when not a new part: drives saved before keep their values.
+            out.push(V {
+                index: Some(r.source.index()),
+                num: None,
+                ..num(key("Source"), 0.0)
+            });
+        }
         for (f, x) in [
             ("Size", r.size),
             ("Bore", r.bore),
@@ -581,6 +654,7 @@ pub fn rows_from_values(values: &[crate::design::ElementValue]) -> Option<Vec<Ro
                 num(&key("Pivot X")).unwrap_or(at[0]),
                 num(&key("Pivot Y")).unwrap_or(at[1] - 100.0),
             ],
+            source: Source::ALL[idx(&key("Source")).unwrap_or(0).min(2)],
         });
     }
     Some(rows)
@@ -612,6 +686,39 @@ mod tests {
             section: v_section("SPA").unwrap_or_else(|| panic!("SPA")),
             belts: 1,
         }
+    }
+
+    /// A row's source survives the stored values; a Component row stores
+    /// none (drives saved before read as they were); an existing pulley's
+    /// size comes from its picked diameter.
+    #[test]
+    fn sources_are_stored_and_sizes_come_from_a_pick() {
+        let mut rows = default_rows(300.0);
+        let plain = rows_to_values(&rows);
+        assert!(!plain.iter().any(|v| v.label.ends_with("Source")));
+        rows[0].source = Source::Existing;
+        rows[1].source = Source::Virtual;
+        let back = rows_from_values(&rows_to_values(&rows)).unwrap_or_else(|| panic!("rows"));
+        assert_eq!(back, rows);
+        assert_eq!(
+            rows_from_values(&plain).map(|r| r[0].source),
+            Some(Source::Component)
+        );
+        assert!(!Source::Existing.makes_part() && Source::Component.makes_part());
+        assert_eq!(size_from_diameter(&vkind(), Kind::Pulley, 125.004), 125.0);
+        let sync = DriveKind::Sync {
+            profile: sync_profile("5M").unwrap_or_else(|| panic!("5M")),
+            width: 15.0,
+        };
+        // 5 mm pitch: a Ø63.66 pitch circle has 40 teeth.
+        assert_eq!(size_from_diameter(&sync, Kind::Pulley, 63.66), 40.0);
+        let ch = DriveKind::Chain {
+            size: chain("08B").unwrap_or_else(|| panic!("08B")),
+            strands: 1,
+        };
+        // 12.7 mm pitch, 19 teeth: d = p / sin(180° / z) = 77.16 mm.
+        assert_eq!(size_from_diameter(&ch, Kind::Pulley, 77.16), 19.0);
+        assert_eq!(size_from_diameter(&ch, Kind::Flat, 50.0), 50.0);
     }
 
     /// Four pulleys round a rectangle: a belt, each pulley's ratio by its

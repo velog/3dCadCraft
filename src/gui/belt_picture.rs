@@ -13,7 +13,7 @@ use super::belt_window::{Which, sized, which_of};
 use super::part_planned::PartDialog;
 use super::valuefield::ExprValue;
 use crate::assembly::relation::{ASSEMBLY, Geom};
-use crate::design::belt_layout::Place;
+use crate::design::belt_layout::{Place, Source};
 use crate::design::belt_model::{Drive, DriveKind};
 use crate::kernel::{Point3, Transform3, Vector3};
 use crate::part::PartDocument;
@@ -468,10 +468,21 @@ fn edit_box(d: &mut PartDialog, ctx: &egui::Context) {
 }
 
 /// Builds every part of `drive`: the pulleys in its order, then the belt.
-pub(super) fn build_parts(drive: &Drive) -> Result<Vec<PartDocument>, String> {
+/// A member whose source is Existing gets no part (an empty stand-in: the
+/// assembly's own part is the pulley, whatever its size); a Virtual one is
+/// tried for the preview's ghost, an empty stand-in when its size cannot be
+/// made (it never becomes a part).
+pub(super) fn build_parts(drive: &Drive, sources: &[Source]) -> Result<Vec<PartDocument>, String> {
     let mut out = Vec::with_capacity(drive.members.len() + 1);
     for i in 0..drive.members.len() {
-        out.push(super::background::regenerated(drive.member_part(i)?)?);
+        out.push(match sources.get(i).copied().unwrap_or_default() {
+            Source::Component => super::background::regenerated(drive.member_part(i)?)?,
+            Source::Existing => PartDocument::default(),
+            Source::Virtual => drive
+                .member_part(i)
+                .and_then(super::background::regenerated)
+                .unwrap_or_default(),
+        });
     }
     out.push(super::background::regenerated(drive.belt_part()?)?);
     Ok(out)
@@ -747,13 +758,22 @@ impl super::CadCraftApp {
                 Err(e) => self.file_status = Some(Err(format!("{}: {e}", d.kind.title()))),
             }
         }
+        let kind = super::belt_window::drive_kind(which, &*d).ok().map(|k| k.0);
         for (i, q, bore) in moves {
             let r = &mut d.belt.rows[i];
             let shift = [q[0] - r.at[0], q[1] - r.at[1]];
             r.at = q;
             r.pivot = [r.pivot[0] + shift[0], r.pivot[1] + shift[1]];
             if let Some(b) = bore {
-                r.bore = b;
+                // A shaft's diameter is the bore; an existing pulley's is its
+                // size (sizes from picks, once per pick).
+                if r.source == crate::design::belt_layout::Source::Existing {
+                    if let Some(k) = kind {
+                        r.size = crate::design::belt_layout::size_from_diameter(&k, r.kind, b);
+                    }
+                } else {
+                    r.bore = b;
+                }
             }
             if let Some(g) = d.belt.shaft_of(i) {
                 d.belt.proposed[i] = format!("{g:?}|{fkey}");
@@ -808,7 +828,8 @@ impl super::CadCraftApp {
         let (Ok((drive, ..)), Ok(frame)) = (sized(which, d), self.belt_frame(d)) else {
             return;
         };
-        let key = format!("{drive:?}");
+        let sources: Vec<Source> = d.belt.rows.iter().map(|r| r.source).collect();
+        let key = format!("{drive:?}{sources:?}");
         let Ok(mut slot) = preview().lock() else {
             return;
         };
@@ -817,8 +838,8 @@ impl super::CadCraftApp {
         if !current && slot.running.is_none() {
             slot.running = Some(key.clone());
             std::thread::spawn(move || {
-                let built =
-                    build_parts(&drive).map(|v| v.into_iter().map(Arc::new).collect::<Vec<_>>());
+                let built = build_parts(&drive, &sources)
+                    .map(|v| v.into_iter().map(Arc::new).collect::<Vec<_>>());
                 if let Ok(mut slot) = preview().lock() {
                     slot.running = None;
                     slot.done = Some((key, (drive, built)));
@@ -883,7 +904,15 @@ impl super::CadCraftApp {
         let Some((_, (drive, Ok(parts)))) = slot.done.as_ref() else {
             return;
         };
+        use crate::design::belt_layout::Source;
         for (i, part) in parts.iter().enumerate() {
+            // An existing pulley is there already; a virtual one is only a
+            // ghost (nothing is made for it).
+            let source = d.belt.rows.get(i).map_or(Source::Component, |r| r.source);
+            if source == Source::Existing {
+                continue;
+            }
+            let alpha = if source == Source::Virtual { 0.2 } else { 0.55 };
             let (place, tint) = match drive.members.get(i) {
                 Some(m) => (
                     frame
@@ -901,7 +930,7 @@ impl super::CadCraftApp {
                 ),
                 None => (frame, [0.95, 0.7, 0.3]),
             };
-            super::material::add_part_meshes_seen(g, part, Some(&place), Some(tint), Some(0.55));
+            super::material::add_part_meshes_seen(g, part, Some(&place), Some(tint), Some(alpha));
         }
     }
 

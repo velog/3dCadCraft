@@ -6285,6 +6285,26 @@ pub(super) fn set_label_width_override(ctx: &egui::Context, w: Option<f32>) {
     });
 }
 
+/// While on, `plabel` (and `explain::plabel_help`) draw nothing: a row's
+/// value alone goes into a cell of a table whose own label column names it
+/// (Spur Gears' Gear 1 / Gear 2 table).
+pub(super) fn set_labels_off(ctx: &egui::Context, off: bool) {
+    let id = egui::Id::new("plabel_labels_off");
+    ctx.data_mut(|d| {
+        if off {
+            d.insert_temp(id, true);
+        } else {
+            d.remove::<bool>(id);
+        }
+    });
+}
+
+/// Whether `set_labels_off` is on.
+pub(super) fn labels_off(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(egui::Id::new("plabel_labels_off")))
+        .unwrap_or(false)
+}
+
 /// Sets the width from the saved layout (until the user drags it).
 pub(super) fn seed_label_width(ctx: &egui::Context, w: f32) {
     ctx.data_mut(|d| {
@@ -6379,6 +6399,9 @@ pub(super) fn psection<R>(
 /// Its right border drags the column wider or narrower in every panel
 /// (the width is remembered in the layout).
 pub(super) fn plabel(ui: &mut egui::Ui, text: &str) {
+    if labels_off(ui.ctx()) {
+        return;
+    }
     let color = ui.visuals().weak_text_color();
     let w = label_width(ui.ctx());
     // The panel's warning concerns this row (spec 0.21 P9): a red marker.
