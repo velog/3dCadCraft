@@ -478,6 +478,12 @@ pub struct AssemblyDocument {
     /// holes stay in the parts as ordinary Hole features).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pin_holes: Vec<crate::assembly::pin_holes::PinHoles>,
+    /// One record per generator run (spec 6.2-design-calculators §4e): what
+    /// it placed, related and cut, so the browser groups it under one node
+    /// and Delete removes it whole. Older builds ignore it (the components,
+    /// relationships and cuts stay as ordinary ones).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub generated: Vec<crate::assembly::generated::GeneratedSet>,
     /// View and positional representations and model states (spec 3.9). Older
     /// builds ignore them: the assembly opens as it was saved.
     #[serde(
@@ -849,6 +855,7 @@ mod tests {
             features: None,
             bolts: Vec::new(),
             pin_holes: Vec::new(),
+            generated: Vec::new(),
         })
     }
 

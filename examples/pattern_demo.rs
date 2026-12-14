@@ -104,6 +104,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             features: None,
             bolts: Vec::new(),
             pin_holes: Vec::new(),
+            generated: Vec::new(),
         }),
     );
     project.save(std::path::Path::new(&path))?;

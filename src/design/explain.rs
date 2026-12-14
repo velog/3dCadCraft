@@ -590,7 +590,7 @@ pub const INPUTS: &[Entry] = &[
         "Gear 1",
         "",
         "",
-        "What is made for the first gear; Component (a part placed in the assembly), Feature or No Model.",
+        "What is made for the first gear; Component (a part placed in the assembly), Feature (the teeth cut into the picked part), No Model (calculation only, no BOM row) or Existing (the picked part is the gear).",
         "Component.",
         "—",
         "—"
@@ -1261,10 +1261,30 @@ pub const INPUTS: &[Entry] = &[
     ),
     e!(
         KEY,
+        "Shaft Groove Option",
+        "",
+        "",
+        "Create New cuts the key's groove into the picked shaft; Select Existing places the key in a groove the shaft has (its +X side); No Groove cuts nothing.",
+        "Create New; Select Existing for a shaft made with a keyway.",
+        "—",
+        "—"
+    ),
+    e!(
+        KEY,
+        "Hub Groove Option",
+        "",
+        "",
+        "Create New cuts the groove through the picked hub's bore; Select Existing and No Groove leave the hub as it is.",
+        "Create New when a hub is picked.",
+        "—",
+        "—"
+    ),
+    e!(
+        KEY,
         "Flip Key",
         "",
         "",
-        "Puts the key on the other side of the shaft.",
+        "Runs the key and its groove from the start plane the other way along the shaft.",
         "Off.",
         "—",
         "—"

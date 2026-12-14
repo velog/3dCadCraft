@@ -123,6 +123,7 @@ mod gear_key;
 mod gear_more;
 mod gear_picture;
 mod gear_window;
+mod generated;
 mod hole;
 mod hole_dims;
 mod hole_panel;

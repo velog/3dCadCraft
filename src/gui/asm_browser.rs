@@ -325,6 +325,7 @@ impl CadCraftApp {
                 self.asm_works_tree(ui);
                 self.asm_features_tree(ui);
                 self.bolts_tree(ui);
+                self.generated_tree(ui);
                 let doc = self.part_id;
                 self.calcs_tree(ui, doc);
             }

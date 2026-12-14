@@ -109,6 +109,16 @@ pub struct KeyCheck {
     pub pressure_safety: f64,
 }
 
+impl KeyCheck {
+    /// The hub's safety against the same contact pressure (the key's part
+    /// above the shaft bears on the hub's groove wall): `allowed_hub` / p.
+    /// Inventor checks the hub's groove against the hub material's own
+    /// allowed pressure (a cast-iron hub is weaker than the key).
+    pub fn hub_safety(&self, allowed_hub: f64) -> f64 {
+        allowed_hub / self.pressure
+    }
+}
+
 /// Checks `keys` keys of size `k` and length `l` on a shaft of diameter `d`
 /// under torque `t` (N·mm) against the allowed shear and pressure (MPa). Two
 /// keys are taken to carry 0.75 of twice one key's share (they never share
@@ -198,6 +208,8 @@ mod tests {
         assert!((c.shear - 20_000.0 / (12.0 * 38.0)).abs() < 1e-9);
         assert!((c.pressure - 20_000.0 / (3.0 * 38.0)).abs() < 1e-9);
         assert!(c.pressure_safety > 1.0 && c.pressure_safety < 1.2);
+        // A cast-iron hub allowed 80 MPa: 80 / 175.4.
+        assert!((c.hub_safety(80.0) - 80.0 / (20_000.0 / 114.0)).abs() < 1e-9);
         // Two keys: 1.5 times one.
         let two = check(&k, 40.0, 50.0, Ends::Rounded, 2, 400e3, 80.0, 200.0).unwrap();
         assert!((two.pressure * 1.5 - c.pressure).abs() < 1e-9);

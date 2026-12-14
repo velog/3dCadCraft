@@ -2205,6 +2205,10 @@ pub(super) struct PartDialog {
     /// Edit of generated machine elements (gears, key, bearing, spring): the
     /// occurrences and their part documents OK rebuilds (`gui/gear_key.rs`).
     pub element_edit: Vec<(u32, crate::document::DocumentId)>,
+    /// Edit of a generator run that placed no component (Feature cuts, No
+    /// Model): OK makes the run again and removes this one
+    /// (`assembly::generated`, `gui/generated.rs`).
+    pub replace_run: Option<u32>,
     /// A background job builds (a generator's OK on a worker,
     /// `CadCraftApp::generator_job`): OK waits. Set every frame.
     pub busy: bool,
@@ -2452,6 +2456,7 @@ impl PartDialog {
             beam: Default::default(),
             simplify_preset: None,
             element_edit: Vec::new(),
+            replace_run: None,
             busy: false,
             bearing: Default::default(),
             copy_props: false,
