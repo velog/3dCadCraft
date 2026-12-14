@@ -137,29 +137,29 @@ solidcraft-doc = { path = "vendor/solidcraft-doc" }
 solidcraft-kernel-solidcore = { path = "vendor/solidcraft-kernel-solidcore" }
 # SolidCraft carries solidcore as a subtree (solidcore main d0689e4, 2026-12-10); every solidcore
 # crate is our fork's instead: that commit plus our fixes (branch solidcore-update6 of our fork
-# velog/solidcore, here its local clone until it is pushed; vendor/README.md lists them).
+# velog/solidcore, pinned by rev; vendor/README.md lists them).
 # Drop it when upstream has them.
-solidcore = { path = "G:/bs/score6/crates/solidcore" }
-solidcore-kernel = { path = "G:/bs/score6/crates/solidcore-kernel" }
-solidcore-blend = { path = "G:/bs/score6/crates/solidcore-blend" }
-solidcore-sweep = { path = "G:/bs/score6/crates/solidcore-sweep" }
-solidcore-offset = { path = "G:/bs/score6/crates/solidcore-offset" }
-solidcore-deform = { path = "G:/bs/score6/crates/solidcore-deform" }
-solidcore-develop = { path = "G:/bs/score6/crates/solidcore-develop" }
-solidcore-local = { path = "G:/bs/score6/crates/solidcore-local" }
-solidcore-threads = { path = "G:/bs/score6/crates/solidcore-threads" }
-solidcore-forms = { path = "G:/bs/score6/crates/solidcore-forms" }
-solidcore-hlr = { path = "G:/bs/score6/crates/solidcore-hlr" }
-solidcore-meshfit = { path = "G:/bs/score6/crates/solidcore-meshfit" }
-solidcore-numerics = { path = "G:/bs/score6/crates/solidcore-numerics" }
-solidcore-failure = { path = "G:/bs/score6/crates/solidcore-failure" }
-solidcore-convert = { path = "G:/bs/score6/crates/solidcore-convert" }
-cad-values = { path = "G:/bs/score6/crates/cad-values" }
-cad-refusals = { path = "G:/bs/score6/crates/cad-refusals" }
-cad-mesh = { path = "G:/bs/score6/crates/cad-mesh" }
-cad-geom = { path = "G:/bs/score6/crates/cad-geom" }
-solidcore-nurbs = { path = "G:/bs/score6/crates/solidcore-nurbs" }
-solidcore-record = { path = "G:/bs/score6/crates/solidcore-record" }
-solidcore-ops = { path = "G:/bs/score6/crates/solidcore-ops" }
-solidcore-tess = { path = "G:/bs/score6/crates/solidcore-tess" }
-solidcore-step = { path = "G:/bs/score6/crates/solidcore-step" }
+solidcore = { git = "https://github.com/velog/solidcore", rev = "d59018d6ec90e42a471c037cf2c545e017ec04f5" }
+solidcore-kernel = { git = "https://github.com/velog/solidcore", rev = "d59018d6ec90e42a471c037cf2c545e017ec04f5" }
+solidcore-blend = { git = "https://github.com/velog/solidcore", rev = "d59018d6ec90e42a471c037cf2c545e017ec04f5" }
+solidcore-sweep = { git = "https://github.com/velog/solidcore", rev = "d59018d6ec90e42a471c037cf2c545e017ec04f5" }
+solidcore-offset = { git = "https://github.com/velog/solidcore", rev = "d59018d6ec90e42a471c037cf2c545e017ec04f5" }
+solidcore-deform = { git = "https://github.com/velog/solidcore", rev = "d59018d6ec90e42a471c037cf2c545e017ec04f5" }
+solidcore-develop = { git = "https://github.com/velog/solidcore", rev = "d59018d6ec90e42a471c037cf2c545e017ec04f5" }
+solidcore-local = { git = "https://github.com/velog/solidcore", rev = "d59018d6ec90e42a471c037cf2c545e017ec04f5" }
+solidcore-threads = { git = "https://github.com/velog/solidcore", rev = "d59018d6ec90e42a471c037cf2c545e017ec04f5" }
+solidcore-forms = { git = "https://github.com/velog/solidcore", rev = "d59018d6ec90e42a471c037cf2c545e017ec04f5" }
+solidcore-hlr = { git = "https://github.com/velog/solidcore", rev = "d59018d6ec90e42a471c037cf2c545e017ec04f5" }
+solidcore-meshfit = { git = "https://github.com/velog/solidcore", rev = "d59018d6ec90e42a471c037cf2c545e017ec04f5" }
+solidcore-numerics = { git = "https://github.com/velog/solidcore", rev = "d59018d6ec90e42a471c037cf2c545e017ec04f5" }
+solidcore-failure = { git = "https://github.com/velog/solidcore", rev = "d59018d6ec90e42a471c037cf2c545e017ec04f5" }
+solidcore-convert = { git = "https://github.com/velog/solidcore", rev = "d59018d6ec90e42a471c037cf2c545e017ec04f5" }
+cad-values = { git = "https://github.com/velog/solidcore", rev = "d59018d6ec90e42a471c037cf2c545e017ec04f5" }
+cad-refusals = { git = "https://github.com/velog/solidcore", rev = "d59018d6ec90e42a471c037cf2c545e017ec04f5" }
+cad-mesh = { git = "https://github.com/velog/solidcore", rev = "d59018d6ec90e42a471c037cf2c545e017ec04f5" }
+cad-geom = { git = "https://github.com/velog/solidcore", rev = "d59018d6ec90e42a471c037cf2c545e017ec04f5" }
+solidcore-nurbs = { git = "https://github.com/velog/solidcore", rev = "d59018d6ec90e42a471c037cf2c545e017ec04f5" }
+solidcore-record = { git = "https://github.com/velog/solidcore", rev = "d59018d6ec90e42a471c037cf2c545e017ec04f5" }
+solidcore-ops = { git = "https://github.com/velog/solidcore", rev = "d59018d6ec90e42a471c037cf2c545e017ec04f5" }
+solidcore-tess = { git = "https://github.com/velog/solidcore", rev = "d59018d6ec90e42a471c037cf2c545e017ec04f5" }
+solidcore-step = { git = "https://github.com/velog/solidcore", rev = "d59018d6ec90e42a471c037cf2c545e017ec04f5" }

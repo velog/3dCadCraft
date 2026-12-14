@@ -20,8 +20,8 @@ spell out the inherited fields the same way.
 The pin moved from `f0aff3c` to `b8e4b1b912` (SolidCraft main, 2026-12-10, "Merge #29352"), together
 with solidcore: its `solidcore/` subtree is solidcore main `d0689e4` (the same tree). Upstream renamed
 `cad-nurbs` to `solidcore-nurbs` and moved code into new crates (`solidcore-develop`, `-local`,
-`-threads`, `-meshfit`, `-hlr`, `-forms`); the `[patch]` maps every crate of the subtree, by the local
-path of our fork's clone (`G:/bs/score6`, branch `solidcore-update6`) until the branch is pushed.
+`-threads`, `-meshfit`, `-hlr`, `-forms`); the `[patch]` maps every crate of the subtree to our fork
+`velog/solidcore`, branch `solidcore-update6`, pinned by rev `d59018d6e` (pushed 2026-12-14).
 
 - `solidcore-update6` = upstream `d0689e4` + our 12 fixes of `solidcore-update5` (all kept: upstream
   has none of them; every cherry-pick applied cleanly) + `914a85a` (`Stitch::cover_joins`: a capped
