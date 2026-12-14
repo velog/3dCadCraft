@@ -182,6 +182,9 @@ pub enum AppCmd {
     OpenLogsFolder,
     /// Tools › AI Connector: the window that allows AI agents to connect (spec 0.7 §3.9).
     AiConnector,
+    /// Design › Engineer's Handbook: the calculators' methods, formulas,
+    /// tables and sources (spec 6.2-mechanical-calculators §3.7).
+    Handbook,
     /// Slice Graphics (F7, in a sketch).
     SliceGraphics,
     /// Select All (Ctrl+A).
@@ -471,6 +474,7 @@ const A_WORK: Place = Place::Ribbon("Assemble", "Work Features");
 const A_SKETCH: Place = Place::Ribbon("Assemble", "Sketch");
 const A_SIMPLIFY: Place = Place::Ribbon("Assemble", "Simplification");
 const I_INTERFERENCE: Place = Place::Ribbon("Inspect", "Interference");
+const I_TOLERANCE: Place = Place::Ribbon("Inspect", "Tolerance Analysis");
 const X_FASTEN: Place = Place::Ribbon("Design", "Fasten");
 const X_FRAME: Place = Place::Ribbon("Design", "Frame");
 const X_POWER: Place = Place::Ribbon("Design", "Power Transmission");
@@ -2640,6 +2644,64 @@ pub static COMMANDS: &[Command] = &[
         .spec("6.2-calculators.md")
         .tip("A calculator: checks the joint, places nothing; OK keeps the calculation")
         .at(&[X_POWER]),
+    ap("design.tolerance_calc", "Tolerance Calculator", "Калкулатор на допуски", Icon::ToleranceCalc, Ap::ToleranceCalc)
+        .alias(&["TOL"])
+        .spec("6.2-mechanical-calculators.md")
+        .tip("A chain of dimensions: the closing dimension worst case and statistically, or the members' limits it needs")
+        .at(&[X_POWER]),
+    ap("design.separated_hub", "Separated Hub Calculator", "Калкулатор на разглобяема главина", Icon::SeparatedHub, Ap::SeparatedHub)
+        .short("Separated Hub")
+        .alias(&["SHB"])
+        .spec("6.2-mechanical-calculators.md")
+        .tip("A calculator: places nothing; OK keeps the calculation")
+        .at(&[X_POWER]),
+    ap("design.slotted_hub", "Slotted Hub Calculator", "Калкулатор на прорязана главина", Icon::SlottedHub, Ap::SlottedHub)
+        .short("Slotted Hub")
+        .alias(&["SLH"])
+        .spec("6.2-mechanical-calculators.md")
+        .tip("A calculator: places nothing; OK keeps the calculation")
+        .at(&[X_POWER]),
+    ap("design.drum_brake", "Drum Brake Calculator", "Калкулатор на барабанна спирачка", Icon::DrumBrake, Ap::DrumBrake)
+        .short("Drum Brake")
+        .alias(&["DRB"])
+        .spec("6.2-mechanical-calculators.md")
+        .tip("A calculator: places nothing; OK keeps the calculation")
+        .at(&[X_POWER]),
+    ap("design.disc_brake", "Disc Brake Calculator", "Калкулатор на дискова спирачка", Icon::DiscBrake, Ap::DiscBrake)
+        .short("Disc Brake")
+        .alias(&["DSB"])
+        .spec("6.2-mechanical-calculators.md")
+        .tip("A calculator: places nothing; OK keeps the calculation")
+        .at(&[X_POWER]),
+    ap("design.cone_brake", "Cone Brake Calculator", "Калкулатор на конусна спирачка", Icon::ConeBrake, Ap::ConeBrake)
+        .short("Cone Brake")
+        .alias(&["TCB"])
+        .spec("6.2-mechanical-calculators.md")
+        .tip("A calculator: places nothing; OK keeps the calculation")
+        .at(&[X_POWER]),
+    ap("design.band_brake", "Band Brake Calculator", "Калкулатор на лентова спирачка", Icon::BandBrake, Ap::BandBrake)
+        .short("Band Brake")
+        .alias(&["BNB"])
+        .spec("6.2-mechanical-calculators.md")
+        .tip("A calculator: places nothing; OK keeps the calculation")
+        .at(&[X_POWER]),
+    ap("design.bearing_calc", "Bearing Calculator", "Калкулатор на лагер", Icon::BearingCalc, Ap::BearingCalc)
+        .alias(&["BRC"])
+        .spec("6.2-mechanical-calculators.md")
+        .tip("A rolling bearing's life and static safety; places nothing, OK keeps the calculation")
+        .at(&[X_POWER]),
+    c("design.handbook", "Engineer's Handbook", "Наръчник на инженера", Icon::Handbook)
+        .env(ASSEMBLY)
+        .alias(&["EHB"])
+        .spec("6.2-mechanical-calculators.md")
+        .tip("The calculators' methods, formulas, tables and their sources")
+        .run(Action::App(AppCmd::Handbook))
+        .at(&[X_POWER]),
+    ap("inspect.tolerance_analysis", "Tolerance Analysis", "Анализ на допуски", Icon::ToleranceAnalysis, Ap::ToleranceAnalysis)
+        .alias(&["TAN"])
+        .spec("3.5a-tolerance-analysis.md")
+        .tip("A stack of parallel faces across the components: the gap's limits worst case and statistically")
+        .at(&[I_TOLERANCE]),
     ap("design.insert_frame", "Insert Frame", "Вмъкване на рамка", Icon::InsertFrame, Ap::InsertFrame)
         .alias(&["IFR"])
         .at(&[X_FRAME]),

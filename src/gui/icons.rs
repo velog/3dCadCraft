@@ -662,6 +662,26 @@ pub enum Icon {
     PowerScrew,
     /// Limits and Fits (two tolerance zones on a zero line).
     LimitsFits,
+    /// Tolerance Calculator (a chain of dimension arrows and its closing one).
+    ToleranceCalc,
+    /// Tolerance Analysis (stacked blocks and the gap they leave).
+    ToleranceAnalysis,
+    /// Separated Hub Calculator (a hub in two halves drawn by bolts).
+    SeparatedHub,
+    /// Slotted Hub Calculator (a ring with a slot and a bolt across it).
+    SlottedHub,
+    /// Drum Brake Calculator (a drum between two shoes).
+    DrumBrake,
+    /// Disc Brake Calculator (a disc and its caliper).
+    DiscBrake,
+    /// Cone Brake Calculator (a cone in its cup).
+    ConeBrake,
+    /// Band Brake Calculator (a band round a drum, its lever).
+    BandBrake,
+    /// Bearing Calculator (a bearing's section and a sum sign).
+    BearingCalc,
+    /// Engineer's Handbook (an open book).
+    Handbook,
     /// Insert Frame (an L profile along a line).
     InsertFrame,
     FrameChange,
@@ -4001,6 +4021,98 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, k: &Palette) {
             p.line(&[(1.0, 9.0), (15.0, 9.0)], ink);
             p.fill(&[(2.5, 4.0), (7.0, 4.0), (7.0, 9.0), (2.5, 9.0)], acc);
             p.fill(&[(9.0, 10.5), (13.5, 10.5), (13.5, 14.0), (9.0, 14.0)], hot);
+        }
+        ToleranceCalc => {
+            p.line(&[(2.0, 3.0), (2.0, 13.0)], ink);
+            p.line(&[(9.0, 6.0), (9.0, 9.0)], ink);
+            p.line(&[(14.0, 3.0), (14.0, 13.0)], ink);
+            p.line(&[(2.5, 5.0), (8.5, 5.0)], acc);
+            p.head((8.5, 5.0), (1.0, 0.0), acc);
+            p.line(&[(9.5, 7.5), (13.5, 7.5)], acc);
+            p.head((13.5, 7.5), (1.0, 0.0), acc);
+            p.dashed((2.5, 11.5), (13.5, 11.5), hot);
+            p.head((13.5, 11.5), (1.0, 0.0), hot);
+        }
+        ToleranceAnalysis => {
+            p.fill(&[(1.5, 9.0), (6.0, 9.0), (6.0, 14.0), (1.5, 14.0)], soft);
+            p.rect(1.5, 9.0, 6.0, 14.0, ink);
+            p.fill(
+                &[(6.0, 11.0), (10.5, 11.0), (10.5, 14.0), (6.0, 14.0)],
+                soft,
+            );
+            p.rect(6.0, 11.0, 10.5, 14.0, ink);
+            p.rect(12.5, 6.0, 15.0, 14.0, ink);
+            p.line(&[(10.8, 4.0), (10.8, 8.0)], hot);
+            p.line(&[(12.2, 4.0), (12.2, 8.0)], hot);
+            p.line(&[(1.5, 3.0), (10.5, 3.0)], acc);
+            p.head((10.5, 3.0), (1.0, 0.0), acc);
+        }
+        SeparatedHub => {
+            p.arc(8.0, 8.0, 6.0, 0.0, 180.0, ink);
+            p.arc(8.0, 8.0, 6.0, 180.0, 360.0, ink);
+            p.line(&[(1.5, 7.3), (14.5, 7.3)], ink);
+            p.line(&[(1.5, 8.7), (14.5, 8.7)], ink);
+            p.disc(8.0, 8.0, 2.6, acc);
+            p.line(&[(3.0, 3.5), (3.0, 12.5)], hot);
+            p.line(&[(13.0, 3.5), (13.0, 12.5)], hot);
+        }
+        SlottedHub => {
+            p.arc(7.0, 8.0, 5.5, 20.0, 340.0, ink);
+            p.line(&[(12.2, 6.1), (15.0, 6.1)], ink);
+            p.line(&[(12.2, 9.9), (15.0, 9.9)], ink);
+            p.disc(7.0, 8.0, 2.6, acc);
+            p.line(&[(14.0, 3.5), (14.0, 12.5)], hot);
+        }
+        DrumBrake => {
+            p.circle(8.0, 8.0, 4.5, ink);
+            p.disc(8.0, 8.0, 1.0, ink);
+            p.arc(8.0, 8.0, 6.0, 120.0, 240.0, acc);
+            p.arc(8.0, 8.0, 6.0, -60.0, 60.0, acc);
+            p.line(&[(2.0, 1.5), (2.0, 14.5)], hot);
+            p.line(&[(14.0, 1.5), (14.0, 14.5)], hot);
+        }
+        DiscBrake => {
+            p.circle(7.0, 8.0, 6.0, ink);
+            p.disc(7.0, 8.0, 1.2, ink);
+            p.fill(&[(10.0, 3.0), (15.0, 3.0), (15.0, 8.0), (10.0, 8.0)], acc);
+            p.rect(9.5, 2.5, 15.5, 8.5, hot);
+        }
+        ConeBrake => {
+            p.closed(&[(2.0, 3.0), (9.0, 5.0), (9.0, 11.0), (2.0, 13.0)], acc);
+            p.line(&[(4.0, 2.0), (11.0, 4.0), (14.5, 4.0)], ink);
+            p.line(&[(4.0, 14.0), (11.0, 12.0), (14.5, 12.0)], ink);
+            p.line(&[(1.0, 8.0), (15.0, 8.0)], soft);
+        }
+        BandBrake => {
+            p.circle(7.0, 7.0, 4.5, ink);
+            p.disc(7.0, 7.0, 1.0, ink);
+            p.arc(7.0, 7.0, 5.6, -100.0, 190.0, acc);
+            p.line(&[(1.4, 8.0), (2.0, 14.0)], acc);
+            p.line(&[(6.0, 12.6), (6.0, 14.0)], acc);
+            p.line(&[(1.0, 14.0), (15.0, 14.0)], hot);
+        }
+        BearingCalc => {
+            p.rect(1.5, 2.0, 10.5, 5.0, ink);
+            p.rect(1.5, 11.0, 10.5, 14.0, ink);
+            p.circle(6.0, 8.0, 2.4, acc);
+            p.line(
+                &[
+                    (15.0, 3.0),
+                    (11.8, 3.0),
+                    (13.6, 6.0),
+                    (11.8, 9.0),
+                    (15.0, 9.0),
+                ],
+                hot,
+            );
+        }
+        Handbook => {
+            p.fill(&[(1.5, 3.5), (8.0, 4.5), (8.0, 14.0), (1.5, 13.0)], soft);
+            p.closed(&[(1.5, 3.5), (8.0, 4.5), (8.0, 14.0), (1.5, 13.0)], ink);
+            p.closed(&[(8.0, 4.5), (14.5, 3.5), (14.5, 13.0), (8.0, 14.0)], ink);
+            p.line(&[(9.5, 6.5), (13.0, 6.0)], acc);
+            p.line(&[(9.5, 9.0), (13.0, 8.5)], acc);
+            p.line(&[(3.0, 6.5), (6.5, 7.0)], acc);
         }
         InsertFrame => {
             let l = [

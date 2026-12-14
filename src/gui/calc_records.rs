@@ -127,6 +127,15 @@ pub(super) fn planned_of(command: &str) -> Option<AsmPlanned> {
         crate::design::explain_calcs::CONE => AsmPlanned::ConeJoint,
         crate::design::explain_calcs::SCREW => AsmPlanned::PowerScrew,
         crate::design::explain_calcs::FITS => AsmPlanned::LimitsFits,
+        crate::design::explain_mech::TOLERANCE => AsmPlanned::ToleranceCalc,
+        crate::design::explain_mech::STACK => AsmPlanned::ToleranceAnalysis,
+        crate::design::explain_mech::SPLIT_HUB => AsmPlanned::SeparatedHub,
+        crate::design::explain_mech::SLOTTED_HUB => AsmPlanned::SlottedHub,
+        crate::design::explain_mech::DRUM => AsmPlanned::DrumBrake,
+        crate::design::explain_mech::DISC => AsmPlanned::DiscBrake,
+        crate::design::explain_mech::CONE_BRAKE => AsmPlanned::ConeBrake,
+        crate::design::explain_mech::BAND => AsmPlanned::BandBrake,
+        crate::design::explain_mech::BEARING_CALC => AsmPlanned::BearingCalc,
         _ => return None,
     })
 }
@@ -147,6 +156,8 @@ fn dialog_inputs(d: &PartDialog) -> serde_json::Value {
         values: d.values(),
         extra: if super::beam_window::is_beam(d) {
             d.beam.to_extra()
+        } else if super::mech_calc::has_chain(d) {
+            d.chain.to_extra()
         } else {
             Default::default()
         },
@@ -162,6 +173,15 @@ fn dialog_from(p: AsmPlanned, e: &crate::design::Element) -> PartDialog {
         && let Some(b) = super::beam_window::BeamList::from_extra(&e.extra)
     {
         d.beam = b;
+    }
+    if matches!(p, AsmPlanned::ToleranceCalc | AsmPlanned::ToleranceAnalysis) {
+        if let Some(c) = super::mech_calc::ChainList::from_extra(&e.extra) {
+            d.chain = c;
+        } else if p == AsmPlanned::ToleranceAnalysis {
+            d.chain.rows.clear();
+        }
+        // The stored members stand: the faces are not picked again.
+        d.chain.seen = format!("{:?}", d.refs.get("stack").cloned().unwrap_or_default());
     }
     d
 }
@@ -200,6 +220,11 @@ pub(super) fn revision_from_dialog(d: &PartDialog, inputs: serde_json::Value) ->
     }
     if beam && !super::beam_window::tab_hidden(d, 1) {
         for (label, text) in d.beam.input_lines() {
+            rev.input(&label, "", &text, "");
+        }
+    }
+    if super::mech_calc::has_chain(d) {
+        for (label, text) in d.chain.input_lines() {
             rev.input(&label, "", &text, "");
         }
     }
@@ -298,6 +323,15 @@ fn kind_icon(kind: &str) -> Icon {
         crate::design::explain_calcs::CONE => Icon::ConeJoint,
         crate::design::explain_calcs::SCREW => Icon::PowerScrew,
         crate::design::explain_calcs::FITS => Icon::LimitsFits,
+        crate::design::explain_mech::TOLERANCE => Icon::ToleranceCalc,
+        crate::design::explain_mech::STACK => Icon::ToleranceAnalysis,
+        crate::design::explain_mech::SPLIT_HUB => Icon::SeparatedHub,
+        crate::design::explain_mech::SLOTTED_HUB => Icon::SlottedHub,
+        crate::design::explain_mech::DRUM => Icon::DrumBrake,
+        crate::design::explain_mech::DISC => Icon::DiscBrake,
+        crate::design::explain_mech::CONE_BRAKE => Icon::ConeBrake,
+        crate::design::explain_mech::BAND => Icon::BandBrake,
+        crate::design::explain_mech::BEARING_CALC => Icon::BearingCalc,
         _ => Icon::CalcReport,
     }
 }

@@ -1,0 +1,19 @@
+{
+  "calculator": "design.tolerance",
+  "cases": [
+    { "id": "three-member-chain", "source": "Arithmetic of limits: 60 ±0.1 − 20 ±0.05 − 39.5 ±0.05 closes 0.5 ±0.2 worst case; RSS √(0.2² + 0.1² + 0.1²)",
+      "calc": "chain", "inputs": { "n1": 60.0, "u1": 0.1, "l1": -0.1, "s1": 1, "n2": 20.0, "u2": 0.05, "l2": -0.05, "s2": -1, "n3": 39.5, "u3": 0.05, "l3": -0.05, "s3": -1 },
+      "expected": [ { "output": "nominal", "value": 0.5, "unit": "mm", "tolerance": 1e-9, "why": "exact" },
+                    { "output": "tolerance", "value": 0.4, "unit": "mm", "tolerance": 1e-9, "why": "exact" },
+                    { "output": "rss", "value": 0.244949, "unit": "mm", "tolerance": 1e-5, "why": "√0.06" } ] },
+    { "id": "nist-rss-four", "source": "NIST/SEMATECH e-Handbook §2.5.5: independent errors add in quadrature; four equal ±0.1 members",
+      "calc": "chain", "inputs": { "n1": 10.0, "u1": 0.1, "l1": -0.1, "s1": 1, "n2": 10.0, "u2": 0.1, "l2": -0.1, "s2": 1, "n3": 10.0, "u3": 0.1, "l3": -0.1, "s3": 1, "n4": 10.0, "u4": 0.1, "l4": -0.1, "s4": 1 },
+      "expected": [ { "output": "tolerance", "value": 0.8, "unit": "mm", "tolerance": 1e-9, "why": "exact" },
+                    { "output": "rss", "value": 0.4, "unit": "mm", "tolerance": 1e-9, "why": "√4 · 0.2" } ] },
+    { "id": "resultant", "source": "Inverse task of a closed chain: 0.5 +0.4/0 required, the third member resultant, worst case (Tr = Tc − Σ T)",
+      "calc": "resultant", "inputs": { "n1": 60.0, "u1": 0.1, "l1": -0.1, "s1": 1, "n2": 20.0, "u2": 0.05, "l2": -0.05, "s2": -1, "n3": 39.5, "u3": 0.0, "l3": 0.0, "s3": -1, "cn": 0.5, "cu": 0.4, "cl": 0.0 },
+      "expected": [ { "output": "t3", "value": 0.1, "unit": "mm", "tolerance": 1e-9, "why": "0.4 − 0.2 − 0.1" },
+                    { "output": "u3", "value": -0.15, "unit": "mm", "tolerance": 1e-9, "why": "centred on the mean the closing needs" },
+                    { "output": "l3", "value": -0.25, "unit": "mm", "tolerance": 1e-9, "why": "centred on the mean the closing needs" } ] }
+  ]
+}

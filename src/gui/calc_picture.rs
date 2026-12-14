@@ -70,6 +70,19 @@ pub(super) fn picture(d: &mut PartDialog, ui: &mut egui::Ui) {
         Calc::Cone => cone(d, &painter, area, ink),
         Calc::Screw => screw(d, &painter, area, ink),
         Calc::Fits => fits(d, &painter, area, ink),
+        c => super::mech_picture::draw(
+            d,
+            c,
+            &painter,
+            area,
+            super::mech_picture::Ink {
+                line: ink.line,
+                faint: ink.faint,
+                part: ink.part,
+                hot: ink.weld,
+                load: ink.load,
+            },
+        ),
     };
     match drawn {
         Ok(dims) => dims_ui(d, ui, &painter, dims),

@@ -123,6 +123,7 @@ mod gear_key;
 mod gear_more;
 mod gear_picture;
 mod gear_window;
+mod handbook;
 mod hole;
 mod hole_dims;
 mod hole_panel;
@@ -145,6 +146,8 @@ mod manip;
 mod material;
 mod measure;
 mod measure_pick;
+mod mech_calc;
+mod mech_picture;
 mod mini_bar;
 mod motion;
 mod move_bodies;
@@ -1132,6 +1135,8 @@ struct CadCraftApp {
     bg: Option<background::BgJob>,
     /// Tools › AI Connector: the app as an agent's MCP server (spec 0.7 §3.9).
     ai: ai_connector::AiUi,
+    /// Engineer's Handbook window.
+    handbook: handbook::HandbookUi,
     /// Application Options › Assembly › Frame member file names (pattern).
     frame_member_naming: String,
     /// Application Options › Display: the projection at start.
@@ -1677,6 +1682,7 @@ impl CadCraftApp {
             background_ok: !cfg!(test),
             bg: None,
             ai: Default::default(),
+            handbook: Default::default(),
             frame_member_naming: crate::assembly::frame::DEFAULT_NAMING.into(),
             default_projection: Default::default(),
             default_visual_style: Default::default(),
@@ -5315,6 +5321,7 @@ impl CadCraftApp {
             AppCmd::SaveDiagnostics => self.open_dialog(files::DialogPurpose::Diagnostics),
             AppCmd::OpenLogsFolder => self.open_logs_folder(),
             AppCmd::AiConnector => self.ai.window = !self.ai.window,
+            AppCmd::Handbook => self.handbook.open = !self.handbook.open,
             AppCmd::SliceGraphics => {
                 if self.editing.is_some() {
                     self.slice = !self.slice;
@@ -9775,6 +9782,7 @@ impl eframe::App for CadCraftApp {
             let _t = frame_trace::span("files and import windows");
             self.files_ui(&ctx);
             self.ai_window(&ctx);
+            self.handbook_window(&ctx);
             self.import_ask_ui(&ctx);
             self.import_ui(&ctx);
             self.import_report_ui(&ctx);

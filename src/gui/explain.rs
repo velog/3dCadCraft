@@ -231,6 +231,15 @@ pub(super) fn generator_of(d: &super::part_planned::PartDialog) -> Option<&'stat
         Planned::Asm(A::ConeJoint) => Some(crate::design::explain_calcs::CONE),
         Planned::Asm(A::PowerScrew) => Some(crate::design::explain_calcs::SCREW),
         Planned::Asm(A::LimitsFits) => Some(crate::design::explain_calcs::FITS),
+        Planned::Asm(A::ToleranceCalc) => Some(crate::design::explain_mech::TOLERANCE),
+        Planned::Asm(A::ToleranceAnalysis) => Some(crate::design::explain_mech::STACK),
+        Planned::Asm(A::SeparatedHub) => Some(crate::design::explain_mech::SPLIT_HUB),
+        Planned::Asm(A::SlottedHub) => Some(crate::design::explain_mech::SLOTTED_HUB),
+        Planned::Asm(A::DrumBrake) => Some(crate::design::explain_mech::DRUM),
+        Planned::Asm(A::DiscBrake) => Some(crate::design::explain_mech::DISC),
+        Planned::Asm(A::ConeBrake) => Some(crate::design::explain_mech::CONE_BRAKE),
+        Planned::Asm(A::BandBrake) => Some(crate::design::explain_mech::BAND),
+        Planned::Asm(A::BearingCalc) => Some(crate::design::explain_mech::BEARING_CALC),
         _ => None,
     }
 }
@@ -289,6 +298,15 @@ mod tests {
             (A::ConeJoint, crate::design::explain_calcs::CONE),
             (A::PowerScrew, crate::design::explain_calcs::SCREW),
             (A::LimitsFits, crate::design::explain_calcs::FITS),
+            (A::ToleranceCalc, crate::design::explain_mech::TOLERANCE),
+            (A::ToleranceAnalysis, crate::design::explain_mech::STACK),
+            (A::SeparatedHub, crate::design::explain_mech::SPLIT_HUB),
+            (A::SlottedHub, crate::design::explain_mech::SLOTTED_HUB),
+            (A::DrumBrake, crate::design::explain_mech::DRUM),
+            (A::DiscBrake, crate::design::explain_mech::DISC),
+            (A::ConeBrake, crate::design::explain_mech::CONE_BRAKE),
+            (A::BandBrake, crate::design::explain_mech::BAND),
+            (A::BearingCalc, crate::design::explain_mech::BEARING_CALC),
         ] {
             for page in kind.pages() {
                 for r in page.1 {

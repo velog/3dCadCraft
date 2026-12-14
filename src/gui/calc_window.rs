@@ -32,12 +32,21 @@ pub(super) enum Calc {
     Cone,
     Screw,
     Fits,
+    Tolerance,
+    Stack,
+    SplitHub,
+    SlottedHub,
+    Drum,
+    Disc,
+    ConeBrake,
+    Band,
+    BearingLife,
 }
 
 impl Calc {
     /// Every calculator.
     #[cfg(test)]
-    pub(super) const ALL: [Calc; 9] = [
+    pub(super) const ALL: [Calc; 18] = [
         Calc::Butt,
         Calc::FilletPlane,
         Calc::FilletSpatial,
@@ -47,6 +56,15 @@ impl Calc {
         Calc::Cone,
         Calc::Screw,
         Calc::Fits,
+        Calc::Tolerance,
+        Calc::Stack,
+        Calc::SplitHub,
+        Calc::SlottedHub,
+        Calc::Drum,
+        Calc::Disc,
+        Calc::ConeBrake,
+        Calc::Band,
+        Calc::BearingLife,
     ];
 
     /// Its generator id (explanations, records).
@@ -61,6 +79,7 @@ impl Calc {
             Calc::Cone => ex::CONE,
             Calc::Screw => ex::SCREW,
             Calc::Fits => ex::FITS,
+            c => super::mech_calc::generator(c),
         }
     }
 
@@ -77,6 +96,15 @@ impl Calc {
             Calc::Cone => CONE_PAGES,
             Calc::Screw => SCREW_PAGES,
             Calc::Fits => FITS_PAGES,
+            Calc::Tolerance => super::mech_calc::TOLERANCE_PAGES,
+            Calc::Stack => super::mech_calc::STACK_PAGES,
+            Calc::SplitHub => super::mech_calc::SPLIT_PAGES,
+            Calc::SlottedHub => super::mech_calc::SLOTTED_PAGES,
+            Calc::Drum => super::mech_calc::DRUM_PAGES,
+            Calc::Disc => super::mech_calc::DISC_PAGES,
+            Calc::ConeBrake => super::mech_calc::CONE_PAGES,
+            Calc::Band => super::mech_calc::BAND_PAGES,
+            Calc::BearingLife => super::mech_calc::BEARING_PAGES,
         }
     }
 }
@@ -447,6 +475,11 @@ pub(super) trait Values {
     fn index(&self, tab: usize, label: &str) -> usize;
     /// A check box.
     fn check(&self, tab: usize, label: &str) -> bool;
+    /// The dimension chain (Tolerance Calculator, Tolerance Analysis); a
+    /// default chain when the values hold none.
+    fn chain(&self) -> Option<&super::mech_calc::ChainList> {
+        None
+    }
 }
 
 impl Values for PartDialog {
@@ -458,6 +491,9 @@ impl Values for PartDialog {
     }
     fn check(&self, tab: usize, label: &str) -> bool {
         PartDialog::check(self, tab, label)
+    }
+    fn chain(&self) -> Option<&super::mech_calc::ChainList> {
+        Some(&self.chain)
     }
 }
 
@@ -474,6 +510,15 @@ pub(super) fn which_of(d: &PartDialog) -> Option<Calc> {
         Planned::Asm(A::ConeJoint) => Some(Calc::Cone),
         Planned::Asm(A::PowerScrew) => Some(Calc::Screw),
         Planned::Asm(A::LimitsFits) => Some(Calc::Fits),
+        Planned::Asm(A::ToleranceCalc) => Some(Calc::Tolerance),
+        Planned::Asm(A::ToleranceAnalysis) => Some(Calc::Stack),
+        Planned::Asm(A::SeparatedHub) => Some(Calc::SplitHub),
+        Planned::Asm(A::SlottedHub) => Some(Calc::SlottedHub),
+        Planned::Asm(A::DrumBrake) => Some(Calc::Drum),
+        Planned::Asm(A::DiscBrake) => Some(Calc::Disc),
+        Planned::Asm(A::ConeBrake) => Some(Calc::ConeBrake),
+        Planned::Asm(A::BandBrake) => Some(Calc::Band),
+        Planned::Asm(A::BearingCalc) => Some(Calc::BearingLife),
         _ => None,
     }
 }
@@ -761,12 +806,16 @@ pub(super) fn hidden(c: Calc, v: &dyn Values, ti: usize, label: &str) -> bool {
                 && !v.check(0, "Screw in Compression")
         }
         Calc::Spot | Calc::Fits => false,
+        c => super::mech_calc::hidden(c, v, label),
     }
 }
 
 /// Options shown without their logic, with the reason.
 pub(super) fn row_off(d: &PartDialog, label: &str) -> Option<&'static str> {
-    which_of(d)?;
+    let c = which_of(d)?;
+    if let Some(r) = super::mech_calc::row_off(c, d, label) {
+        return Some(r);
+    }
     (label == "Calculate Fatigue").then_some(
         "The S-N curves of welded details come from sold standards (Eurocode 3, IIW): no free source to build on (spec 6.2-calculators §1)",
     )
@@ -837,6 +886,7 @@ pub(super) fn results(c: Calc, v: &dyn Values) -> Out {
         Calc::Cone => cone_rows(v, &mut rows, &mut warn),
         Calc::Screw => screw_rows(v, &mut rows, &mut warn),
         Calc::Fits => fits_rows(v, &mut rows, &mut warn),
+        c => super::mech_calc::rows(c, v, (&mut rows, &mut warn)),
     };
     match r {
         Ok(()) => (rows, warn, None),
@@ -1438,13 +1488,13 @@ impl super::CadCraftApp {
                     }
                 }
             }
-            Calc::PressFit | Calc::Cone | Calc::Fits => {
+            Calc::PressFit | Calc::Cone | Calc::Fits | Calc::SplitHub | Calc::SlottedHub => {
                 let key = if c == Calc::Fits { "feature" } else { "shaft" };
                 if d.ref_of(key).is_some()
                     && let Ok((_, Some(r))) = self.axis_placement(d, key, "", false)
                 {
                     let label = match c {
-                        Calc::PressFit => "Shaft Diameter",
+                        Calc::PressFit | Calc::SplitHub | Calc::SlottedHub => "Shaft Diameter",
                         Calc::Cone => "Major Diameter",
                         _ => "Basic Size",
                     };

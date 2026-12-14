@@ -884,6 +884,7 @@ const ESCAPE_CLOSES: &[&str] = &[
     "options",
     "design_doctor",
     "ai_connector",
+    "handbook",
     "color_schemes",
     "parameters",
     "materials",
@@ -1315,6 +1316,7 @@ impl CadCraftApp {
         match key {
             "options" => self.show_options = false,
             "ai_connector" => self.ai.window = false,
+            "handbook" => self.handbook.open = false,
             "color_schemes" => self.colors.editor = false,
             "parameters" => self.show_params = false,
             "offset" => self.offset_edit = None,

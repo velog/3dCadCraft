@@ -1881,6 +1881,15 @@ impl Planned {
                     | super::asm_planned::AsmPlanned::ConeJoint
                     | super::asm_planned::AsmPlanned::PowerScrew
                     | super::asm_planned::AsmPlanned::LimitsFits
+                    | super::asm_planned::AsmPlanned::ToleranceCalc
+                    | super::asm_planned::AsmPlanned::ToleranceAnalysis
+                    | super::asm_planned::AsmPlanned::SeparatedHub
+                    | super::asm_planned::AsmPlanned::SlottedHub
+                    | super::asm_planned::AsmPlanned::DrumBrake
+                    | super::asm_planned::AsmPlanned::DiscBrake
+                    | super::asm_planned::AsmPlanned::ConeBrake
+                    | super::asm_planned::AsmPlanned::BandBrake
+                    | super::asm_planned::AsmPlanned::BearingCalc
                     | super::asm_planned::AsmPlanned::Simplify
             ) | Planned::Part(
                 PartPlanned::Emboss
@@ -2200,6 +2209,8 @@ pub(super) struct PartDialog {
     pub gear: super::gear_window::GearPanel,
     /// Beam and Column Calculator's supports and loads.
     pub beam: super::beam_window::BeamList,
+    /// Tolerance Calculator / Tolerance Analysis: the dimension chain.
+    pub chain: super::mech_calc::ChainList,
     /// Simplify: the preset the fields were last filled from (`gui/simplify.rs`).
     pub simplify_preset: Option<usize>,
     /// Edit of generated machine elements (gears, key, bearing, spring): the
@@ -2396,7 +2407,7 @@ const POINT_KEYS: &[&str] = &[
 
 /// Selectors that keep taking component edges / faces: a pick never moves
 /// on to the next selector.
-const MANY_KEYS: &[&str] = &["edges", "places"];
+const MANY_KEYS: &[&str] = &["edges", "places", "stack"];
 
 /// Selectors of the design generators that take a list (every other one, an
 /// axis, a cylindrical face, a start or end plane, takes one input).
@@ -2445,6 +2456,7 @@ impl PartDialog {
             shaft: Default::default(),
             gear: Default::default(),
             beam: Default::default(),
+            chain: Default::default(),
             simplify_preset: None,
             element_edit: Vec::new(),
             busy: false,
@@ -3513,12 +3525,17 @@ impl PartDialog {
             return;
         }
         match *row {
+            // A heading whose rows the choices hide goes with them.
+            Head(t) if super::calc_window::row_hidden(self, at.0, t) => {}
             Head(t) => {
                 ui.label(RichText::new(t).strong());
                 ui.end_row();
             }
             Note(t) if t == super::beam_window::LIST && super::beam_window::is_beam(self) => {
                 super::beam_window::list_ui(self, ui);
+            }
+            Note(t) if t == super::mech_calc::CHAIN && super::mech_calc::has_chain(self) => {
+                super::mech_calc::chain_ui(self, ui);
             }
             Note(t) if t == super::repair::RESULTS && super::repair::is_repair(self) => {
                 super::repair::results_ui(self, ui);
@@ -3663,6 +3680,7 @@ impl PartDialog {
                     || super::cam_window::row_hidden(self, at.0, label)
                     || super::beam_window::row_hidden(self, at.0, label)
                     || super::calc_window::row_hidden(self, at.0, label) => {}
+            Radio(label, ..) if super::calc_window::row_hidden(self, at.0, label) => {}
             Check(label, on) => {
                 let off = self
                     .kind
@@ -4287,6 +4305,8 @@ impl CadCraftApp {
                                     super::pin_picture::picture(&mut d, ui);
                                     super::belt_picture::picture(&mut d, ui);
                                     super::spring_picture::picture(&mut d, ui);
+                                    super::beam_picture::picture(&mut d, ui);
+                                    super::calc_picture::picture(&mut d, ui);
                                     let r = d.ui(ui);
                                     res.0 |= r.0;
                                     res.1 |= r.1;
@@ -4636,7 +4656,16 @@ impl CadCraftApp {
                 | super::asm_planned::AsmPlanned::PressFit
                 | super::asm_planned::AsmPlanned::ConeJoint
                 | super::asm_planned::AsmPlanned::PowerScrew
-                | super::asm_planned::AsmPlanned::LimitsFits,
+                | super::asm_planned::AsmPlanned::LimitsFits
+                | super::asm_planned::AsmPlanned::ToleranceCalc
+                | super::asm_planned::AsmPlanned::ToleranceAnalysis
+                | super::asm_planned::AsmPlanned::SeparatedHub
+                | super::asm_planned::AsmPlanned::SlottedHub
+                | super::asm_planned::AsmPlanned::DrumBrake
+                | super::asm_planned::AsmPlanned::DiscBrake
+                | super::asm_planned::AsmPlanned::ConeBrake
+                | super::asm_planned::AsmPlanned::BandBrake
+                | super::asm_planned::AsmPlanned::BearingCalc,
             ) => {
                 if self.calc_ok(&d) {
                     self.part_planned = None;
