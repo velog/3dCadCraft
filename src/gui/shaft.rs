@@ -3011,8 +3011,20 @@ impl CadCraftApp {
                 return Ok((t, None));
             }
         }
-        let geom = |key: &str| -> Result<Option<Geom>, String> {
-            let Some(r) = d.ref_of(key) else {
+        self.axis_placement_of(d.ref_of(axis_key), d.ref_of(start_key), flip)
+    }
+
+    /// [`Self::axis_placement`] of picks given as geometry: an axis (a
+    /// cylindrical face, an axis or a circular edge) and a start plane.
+    pub(super) fn axis_placement_of(
+        &self,
+        axis: Option<&crate::assembly::GeomRef>,
+        start: Option<&crate::assembly::GeomRef>,
+        flip: bool,
+    ) -> Result<(Transform3, Option<f64>), String> {
+        let a = self.assembly().ok_or("no assembly")?;
+        let geom = |r: Option<&crate::assembly::GeomRef>| -> Result<Option<Geom>, String> {
+            let Some(r) = r else {
                 return Ok(None);
             };
             let g = self.asm_local_in(a, r)?;
@@ -3025,7 +3037,7 @@ impl CadCraftApp {
                 g.moved(&o.transform)
             }))
         };
-        crate::assembly::elements::axis_frame(geom(axis_key)?, geom(start_key)?, flip)
+        crate::assembly::elements::axis_frame(geom(axis)?, geom(start)?, flip)
     }
 
     /// Places `part` as a new document of the design file in the active

@@ -41,7 +41,12 @@ const HOVER: Color32 = Color32::from_rgb(255, 160, 50);
 fn is_frame(d: &PartDialog) -> bool {
     matches!(
         d.kind,
-        Planned::Asm(AsmPlanned::InsertFrame | AsmPlanned::FrameChange | AsmPlanned::EndCap)
+        Planned::Asm(
+            AsmPlanned::InsertFrame
+                | AsmPlanned::FrameChange
+                | AsmPlanned::EndCap
+                | AsmPlanned::BeamColumn
+        )
     )
 }
 

@@ -98,6 +98,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         import: None,
         features: None,
         bolts: Vec::new(),
+        pin_holes: Vec::new(),
     };
     if mates {
         use cadcraft3d::assembly::relation::{Constraint, ConstraintKind, GeomRef, OriginItem};

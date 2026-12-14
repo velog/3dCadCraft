@@ -156,34 +156,22 @@ pub fn coil(
                     Err("the kernel made ruled walls".to_owned())
                 }
             };
-            // A round section looks the same however it turns: a sweep
-            // along the centre's path (a rotation-minimising frame) is
-            // smooth for any number of turns.
-            let round = round_section(&region.outer);
-            let swept = if let Some(c) = round {
-                let pl = m.plane_at(plane, 0.0)?;
-                let steps = ((total / (std::f64::consts::PI / 36.0)).ceil() as usize).max(8);
-                let centre = plane.point_at(c.x, c.y);
-                let path: Vec<sg::Vec3> = (0..=steps)
-                    .map(|k| v3(&m.apply(total * k as Real / steps as Real, centre)))
-                    .collect();
-                guarded("coil", || sk::sweep_path(&pl, &region, &path)).and_then(smooth_only)
+            // No sweep along the centre's path: on solidcore a path of points is a
+            // polyline whose corners are mitred (a wall per line, 722 faces for a
+            // round section over 5 turns), which `smooth_only` always refused —
+            // after 92 s in the kernel (docs/PERF.md, 2026-12-12). A smooth loft
+            // through stations, else (too many turns) the faceted body below.
+            let steps = ((total / LOFT_STEP).ceil() as usize).clamp(2, LOFT_MAX);
+            if total / steps as Real > LOFT_COARSE + 1e-9 {
+                Err("too many turns for one loft".into())
             } else {
-                Err("not a round section".into())
-            };
-            swept.or_else(|_| {
-                let steps = ((total / LOFT_STEP).ceil() as usize).clamp(2, LOFT_MAX);
-                if total / steps as Real > LOFT_COARSE + 1e-9 {
-                    Err("too many turns for one loft".into())
-                } else {
-                    let mut secs = Vec::with_capacity(steps + 1);
-                    for k in 0..=steps {
-                        let a = total * k as Real / steps as Real;
-                        secs.push((m.plane_at(plane, a)?, region.outer.clone()));
-                    }
-                    guarded("coil", || sk::loft(&secs)).and_then(smooth_only)
+                let mut secs = Vec::with_capacity(steps + 1);
+                for k in 0..=steps {
+                    let a = total * k as Real / steps as Real;
+                    secs.push((m.plane_at(plane, a)?, region.outer.clone()));
                 }
-            })
+                guarded("coil", || sk::loft(&secs)).and_then(smooth_only)
+            }
         }
     };
     let start = m.plane_at(plane, 0.0)?;
@@ -234,25 +222,6 @@ pub fn coil(
         prefix,
     )?;
     Ok(out)
-}
-
-/// The centre of a loop made only of arcs of one circle.
-fn round_section(lp: &sg::Loop2) -> Option<nalgebra::Point2<Real>> {
-    let mut c: Option<(sg::Vec2, Real)> = None;
-    for s in &lp.segs {
-        let sg::Seg2::Arc { center, radius, .. } = *s else {
-            return None;
-        };
-        match c {
-            None => c = Some((center, radius)),
-            Some((c0, r0)) => {
-                if (c0 - center).len() > 1e-9 || (r0 - radius).abs() > 1e-9 {
-                    return None;
-                }
-            }
-        }
-    }
-    c.map(|(p, _)| nalgebra::Point2::new(p.x, p.y))
 }
 
 /// Names the planar faces lying on the first and last sections (on their

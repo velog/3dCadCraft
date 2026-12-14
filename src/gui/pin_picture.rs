@@ -250,7 +250,7 @@ impl super::CadCraftApp {
         if j.validate().is_err() {
             return;
         }
-        let Ok((frame, _)) = self.axis_placement(d, "hole", "start", false) else {
+        let Ok(frame) = self.pin_frame(d) else {
             return;
         };
         let key = format!("{j:?}");
@@ -288,7 +288,7 @@ impl super::CadCraftApp {
         let Some(d) = self.part_planned.as_ref().filter(|d| which_of(d).is_some()) else {
             return;
         };
-        let Ok((frame, _)) = self.axis_placement(d, "hole", "start", false) else {
+        let Ok(frame) = self.pin_frame(d) else {
             return;
         };
         let Ok(slot) = preview().lock() else {

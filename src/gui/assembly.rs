@@ -83,6 +83,10 @@ pub(super) struct AsmDrag {
 /// A picking mesh with the signature it was built for.
 type CachedMesh = (String, Arc<PickMesh>);
 
+/// Each belt or chain drive's seat coordinate systems: (belt occurrence, UCS
+/// ids of the Assembly Features part).
+pub(super) type DriveSeats = std::rc::Rc<Vec<(u32, Vec<String>)>>;
+
 /// The assembly environment's UI state.
 #[derive(Default)]
 pub(super) struct AsmUi {
@@ -166,6 +170,10 @@ pub(super) struct AsmUi {
     /// (`assembly::browser::key` + the linked files): rebuilt only when it
     /// changes, never walked per row.
     pub tree_rows: Option<(u64, std::rc::Rc<crate::assembly::browser::Rows>)>,
+    /// Each belt or chain drive's seat coordinate systems (belt occurrence,
+    /// UCS ids) and the key they were found for: listed under the belt in
+    /// the browser, found again only when the assembly changes (rule 20).
+    pub drive_seats: Option<(u64, DriveSeats)>,
     /// The (selection, hover) the scene was last built with.
     scene_state: (Vec<u32>, Option<u32>),
     /// The (hovered occurrence, hovered feature / face) the overlay was last built with.
@@ -2251,6 +2259,20 @@ impl CadCraftApp {
         if ids.is_empty() {
             return;
         }
+        // A pin's holes go with it (one Undo step with the Delete).
+        let pins = self.assembly().is_some_and(|a| {
+            ids.iter()
+                .any(|o| crate::assembly::pin_holes::of(a, *o).is_some())
+        });
+        if pins {
+            self.history.break_coalescing();
+            self.checkpoint("Delete");
+            if let Err(e) = self.pin_holes_remove(ids) {
+                self.history.cancel();
+                self.file_status = Some(Err(format!("Delete: the pin's holes: {e}")));
+                return;
+            }
+        }
         self.edit_assembly("Delete", |a| {
             for &i in ids {
                 a.remove(i);
@@ -2608,12 +2630,14 @@ impl CadCraftApp {
                         self.asm.sub.clear();
                         self.cons.selected = None;
                         self.cons.more.clear();
+                        self.cons.focus.link_sel = None;
                     }
                     None if !ctrl => {
                         self.asm.sel.clear();
                         self.asm.sub.clear();
                         self.cons.selected = None;
                         self.cons.more.clear();
+                        self.cons.focus.link_sel = None;
                     }
                     None => {}
                 },
@@ -2703,6 +2727,9 @@ impl CadCraftApp {
         }
         if self.asm.drag.is_some() && !response.dragged() {
             self.asm.drag = None;
+            // A belt follows the shafts or the tensioner the drag moved
+            // (never during the drag: rule 20); part of the drag's Undo step.
+            self.belt_drives_follow();
             self.history.break_coalescing();
             busy = false;
             // A drag's solves do not work out what stays free.
@@ -2824,6 +2851,8 @@ impl CadCraftApp {
             self.asm.scene_sub = sub;
             self.scene_dirty = true;
         }
+        // The relationship in focus is lit in the overlay (built when it changes).
+        self.rel_focus_tick();
         let painter = ui.painter_at(rect);
         self.render_view(ui, frame, rect, &painter);
         self.asm_sel_mode_window(ui.ctx(), rect);
@@ -2861,6 +2890,7 @@ impl CadCraftApp {
         let on_view = !on_cube && !modal;
         self.constrain_view(&painter, rect, pointer.filter(|_| on_view), constrain_click);
         self.dof_glyphs(&painter, rect);
+        self.rel_focus_view(&painter, rect);
         self.relation_glyphs(&painter, rect, pointer.filter(|_| on_view));
         self.asm_recognize_view(&painter, rect);
         self.relation_value_box(ui.ctx());
@@ -2875,6 +2905,7 @@ impl CadCraftApp {
         self.more_follow(&ctx);
         self.cam_follow(&ctx);
         self.pin_follow();
+        self.beam_follow();
         self.calc_follow();
         self.pin_preview_follow(&ctx);
         self.belt_follow(&ctx);
@@ -3416,6 +3447,7 @@ impl CadCraftApp {
         self.asm.sub.clear();
         self.cons.selected = None;
         self.cons.more.clear();
+        self.cons.focus.link_sel = None;
     }
 
     /// Grounded / Visibility / Open / Delete for occurrences (view and
@@ -3696,6 +3728,9 @@ impl CadCraftApp {
             return;
         }
         if self.constraint_properties(ui) {
+            return;
+        }
+        if self.motion_link_properties(ui) {
             return;
         }
         let Some(a) = self.assembly() else {

@@ -5725,7 +5725,7 @@ fn speed_budgets() {
             coil_part(5.0, false, false),
         ),
         (
-            "coil: Ø2 spring, 5 turns, closed ends (sweep along the path)",
+            "coil: Ø2 spring, 5 turns, closed ends (loft through stations)",
             1000.0,
             coil_part(5.0, true, false),
         ),
@@ -6901,6 +6901,7 @@ fn bolted_connection_within_budget() {
             holes: Vec::new(),
             drilled: Vec::new(),
             free_turn: false,
+            calc: None,
         },
     };
     let t = std::time::Instant::now();
