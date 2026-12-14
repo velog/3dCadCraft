@@ -3666,9 +3666,10 @@ impl PartDialog {
                     },
                 };
                 let icon = self.pick_icon(key);
+                // `selector_row_with` ends the row itself: a second
+                // `end_row` left an empty row under every selector (a gap
+                // above what follows it, e.g. a belt row's pick note).
                 selector_row_with(ui, s, flow.active == Some(i), &text, icon, ev);
-                // Copy / Mirror Components: the list follows its selector at once
-                // (`selector_row_with` ends the row itself).
                 let comp_list = key == "components"
                     && matches!(
                         self.kind,
@@ -3677,9 +3678,6 @@ impl PartDialog {
                                 | super::asm_planned::AsmPlanned::Mirror
                         )
                     );
-                if !comp_list {
-                    ui.end_row();
-                }
                 // Insert Frame: the picked lines as a list (spec 6.1 §3.1a).
                 if key == "edges"
                     && self.kind == Planned::Asm(super::asm_planned::AsmPlanned::InsertFrame)

@@ -527,6 +527,8 @@ pub fn old_drive(
     let mut arms = Vec::new();
     let mut existing = Vec::new();
     let mut seats = vec![(None, None); members.max(1)];
+    // The linked Mates read so far (a pulley's seat or an existing part's).
+    let mut seen = Vec::new();
     for o in &asm.occurrences {
         let Some(om) = elements::axis_mate(asm, o.id) else {
             continue;
@@ -537,8 +539,10 @@ pub fn old_drive(
         let Some((doc, e)) = element_of(project, asm, o.id) else {
             // A part of the assembly standing for a member (Existing).
             existing.push((o.id, om));
+            seen.push(om);
             continue;
         };
+        seen.push(om);
         if e.command != command {
             continue;
         }
@@ -563,8 +567,27 @@ pub fn old_drive(
             *slot = (Some(a), Some(s));
         }
     }
+    // An existing part held by a Mate of its round face (not of its own Z
+    // axis, `elements::existing_axis`): the linked Mate left over, the part
+    // its first selection.
+    for &m in &mates {
+        if seen.contains(&m) {
+            continue;
+        }
+        if let Some(c) = asm.constraint(m)
+            && c.kind == ConstraintKind::Mate
+            && c.a.occurrence() != super::relation::ASSEMBLY
+            && element_of(project, asm, c.a.occurrence()).is_none()
+        {
+            existing.push((c.a.occurrence(), m));
+        }
+    }
     pulleys.sort_by_key(|p| p.0);
-    let first = asm.find(pulleys.first()?.1)?.transform;
+    let lead = pulleys
+        .first()
+        .map(|p| p.1)
+        .or_else(|| existing.first().map(|e| e.0))?;
+    let first = asm.find(lead)?.transform;
     let at0 = first * crate::kernel::Point3::origin();
     let belt = asm
         .occurrences
@@ -910,21 +933,13 @@ pub fn drifts(project: &Project, asm: &AssemblyDocument) -> Vec<Drift> {
         let Some(old) = old_drive(project, asm, o.id, &e.command, n, "", stored[0].center) else {
             continue;
         };
-        if old.pulleys.len() != n || old.belt.map(|b| b.0) != Some(o.id) {
+        if old.belt.map(|b| b.0) != Some(o.id) {
             continue;
         }
         let inv = o.transform.inverse();
-        let now: Vec<crate::kernel::Point3> = old
-            .pulleys
-            .iter()
-            .filter_map(|(_, occ, _)| {
-                let t = asm.find(*occ)?.transform;
-                Some(inv * (t * crate::kernel::Point3::origin()))
-            })
-            .collect();
-        if now.len() != n {
+        let Some(now) = member_centres(project, asm, &old, &stored, &e.values, &inv) else {
             continue;
-        }
+        };
         let size = stored.iter().map(|p| p.radius).fold(1.0, f64::max);
         let tol = 1e-6 * size.max(100.0);
         let still = now.iter().zip(&stored).all(|(c, p)| {
@@ -981,6 +996,76 @@ pub fn drifts(project: &Project, asm: &AssemblyDocument) -> Vec<Drift> {
         });
     }
     out
+}
+
+/// Where each of the `stored.len()` members of drive `old` stands now, in
+/// the belt's plane (`inv`: assembly → belt): a placed pulley at its
+/// occurrence's origin, an existing part where its linked axis (the round
+/// face or edge it was picked by) crosses the plane, a Virtual member where
+/// the belt stored it (nothing in the assembly moves it). Existing parts are
+/// matched to the members the panel's rows say are Existing (all the
+/// unplaced ones for a drive saved without rows), nearest stored centre
+/// first. `None` when a member cannot be read.
+fn member_centres(
+    project: &Project,
+    asm: &AssemblyDocument,
+    old: &OldDrive,
+    stored: &[crate::design::belt::Pulley],
+    values: &[crate::design::ElementValue],
+    inv: &Transform3,
+) -> Option<Vec<crate::kernel::Point3>> {
+    use crate::design::belt_layout::{self as layout, Source};
+    use crate::kernel::Point3;
+    let n = stored.len();
+    let mut now: Vec<Option<Point3>> = vec![None; n];
+    for (i, occ, _) in &old.pulleys {
+        let t = asm.find(*occ)?.transform;
+        *now.get_mut(*i)? = Some(inv * (t * Point3::origin()));
+    }
+    let placed_z = {
+        let zs: Vec<f64> = now.iter().flatten().map(|p| p.z).collect();
+        if zs.is_empty() {
+            0.0
+        } else {
+            zs.iter().sum::<f64>() / zs.len() as f64
+        }
+    };
+    // The existing parts' axes where they cross the belt's plane.
+    let mut axes: Vec<Point3> = old
+        .existing
+        .iter()
+        .filter_map(|(_, m)| {
+            let c = asm.constraint(*m)?;
+            let (p, d) = elements::world(project, asm, &c.a).ok()?.line()?;
+            let (p, d) = (inv * p, inv * d);
+            (d.z.abs() > 1e-6).then(|| {
+                let q = p - d * (p.z / d.z);
+                Point3::new(q.x, q.y, placed_z)
+            })
+        })
+        .collect();
+    let rows = layout::rows_from_values(values).filter(|r| r.len() == n);
+    for i in 0..n {
+        if now[i].is_some() {
+            continue;
+        }
+        let source = rows.as_ref().map(|r| r[i].source);
+        if source != Some(Source::Virtual) && !axes.is_empty() {
+            let c = stored[i].center;
+            let k = (0..axes.len()).min_by(|&a, &b| {
+                let d = |p: &Point3| (p.x - c[0]).hypot(p.y - c[1]);
+                d(&axes[a]).total_cmp(&d(&axes[b]))
+            })?;
+            now[i] = Some(axes.swap_remove(k));
+        } else if source == Some(Source::Virtual) {
+            now[i] = Some(Point3::new(
+                stored[i].center[0],
+                stored[i].center[1],
+                placed_z,
+            ));
+        }
+    }
+    now.into_iter().collect()
 }
 
 /// What a belt whose pulleys moved apart does (`drifts`): with a sliding or
@@ -2146,5 +2231,151 @@ mod tests {
                 .iter()
                 .any(|c| c.kind == ConstraintKind::Rotational)
         );
+    }
+
+    /// A drive whose second member is an Existing part of the assembly
+    /// (picked by a round face, so it is held by a Mate of that face) and
+    /// whose third is Virtual: placed, nothing has drifted; the existing part
+    /// moved, the band follows it round the new centre while the virtual
+    /// member stays where the belt stored it.
+    #[test]
+    fn an_existing_member_is_followed_and_a_virtual_one_stays() {
+        use crate::design::belt_layout as layout;
+        let kind = DriveKind::VBelt {
+            section: v_section("SPZ").unwrap(),
+            belts: 1,
+        };
+        let mut rows = layout::default_rows(300.0);
+        let (j, r) = layout::new_pulley(kind, &rows);
+        rows.insert(j, r);
+        assert_eq!(rows.len(), 3);
+        // Nothing slides: the belt takes the length the pulleys give.
+        for r in rows.iter_mut() {
+            r.place = layout::Place::Coordinates;
+        }
+        rows[1].source = layout::Source::Existing;
+        rows[2].source = layout::Source::Virtual;
+        let drive = layout::drive(kind, &rows);
+        let path = drive.path().unwrap();
+        let mut values = layout::rows_to_values(&rows);
+        values.push(crate::design::ElementValue {
+            tab: 0,
+            label: layout::LOCK.into(),
+            num: None,
+            index: None,
+            check: Some(false),
+        });
+        let stamp = |index: usize, extra| crate::design::Element {
+            command: "design.v_belts".into(),
+            index,
+            values: values.clone(),
+            extra,
+        };
+        let mut p = Project::new("Test");
+        let a = p.add_document("Drive", DocumentData::Assembly(AssemblyDocument::default()));
+        // The existing part: a pulley of the user's (no generator element)
+        // standing at member 1's centre.
+        let mut q = drive.member_part(1).unwrap();
+        q.regenerate().unwrap();
+        let c1 = drive.members[1].center;
+        let doc = p.add_document("Mine", DocumentData::Part(q.clone()));
+        let occ = asm_mut(&mut p, a).unwrap().place(
+            DocRef::local(doc),
+            "Mine",
+            Transform3::new(Vector3::new(c1[0], c1[1], 0.0), Vector3::zeros()),
+            false,
+        );
+        let pick = q
+            .body
+            .faces()
+            .find_map(|(_, f)| {
+                let name = f.name.clone()?;
+                let hint = f.mesh.as_ref()?.positions.first().copied()?;
+                let g = GeomRef::Face {
+                    occurrence: occ,
+                    sub: Vec::new(),
+                    name,
+                    hint: [hint.x, hint.y, hint.z],
+                };
+                match crate::assembly::relation::resolve_local(&q.body, &g) {
+                    Ok(crate::assembly::Geom::Cylinder { p, d, .. })
+                        if d.normalize().cross(&Vector3::z()).norm() < 1e-9
+                            && p.x.hypot(p.y) < 1e-6 =>
+                    {
+                        Some(g)
+                    }
+                    _ => None,
+                }
+            })
+            .expect("a round face on the pulley's axis");
+        let mut first = drive.member_part(0).unwrap();
+        first.element = Some(stamp(0, Default::default()));
+        first.regenerate().unwrap();
+        let mut belt = drive.belt_part().unwrap();
+        belt.element = Some(stamp(3, belt_extra(&drive, path.length())));
+        belt.regenerate().unwrap();
+        let placed = place_members(
+            &mut p,
+            a,
+            &Transform3::identity(),
+            &drive,
+            vec![
+                MemberPart::Part(Box::new(first)),
+                MemberPart::Existing(pick),
+                MemberPart::Virtual,
+            ],
+            Some(belt),
+            ("V-Belt Pulley", "V-Belt"),
+            &[],
+            Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(placed.existing.len(), 1);
+        let asm = asm_of(&p, a);
+        // The existing part is found by its Mate of the round face.
+        let old = old_drive(
+            &p,
+            &asm,
+            placed.belt.unwrap(),
+            "design.v_belts",
+            3,
+            "",
+            [0.0; 2],
+        )
+        .unwrap();
+        assert_eq!(old.existing.len(), 1);
+        assert_eq!(old.existing[0].0, occ);
+        assert!(drifts(&p, &asm).is_empty());
+        // The existing part 30 mm along X: the band follows it.
+        let mut moved = asm.clone();
+        let t = moved.find(occ).unwrap().transform;
+        moved.find_mut(occ).unwrap().transform =
+            Transform3::new(Vector3::new(30.0, 0.0, 0.0), Vector3::zeros()) * t;
+        let d = drifts(&p, &moved);
+        assert_eq!(d.len(), 1);
+        assert!(d[0].place.is_none());
+        let rb = d[0].rebuild.clone().expect("the band is made again");
+        assert!(
+            (rb.centres[1][0] - (c1[0] + 30.0)).abs() < 1e-6,
+            "{:?}",
+            rb.centres
+        );
+        assert!((rb.centres[1][1] - c1[1]).abs() < 1e-6);
+        for i in [0, 2] {
+            let c = drive.members[i].center;
+            assert!((rb.centres[i][0] - c[0]).abs() < 1e-6, "member {i}");
+            assert!((rb.centres[i][1] - c[1]).abs() < 1e-6, "member {i}");
+        }
+        assert!(
+            d[0].change.as_ref().is_ok_and(|c| c.abs() > 0.1),
+            "{:?}",
+            d[0].change
+        );
+        if let Some(x) = p.document_mut(a) {
+            x.data = DocumentData::Assembly(moved);
+        }
+        follow(&mut p, a, &d[0]).unwrap();
+        // The band now stores the new centre: nothing has drifted any more.
+        assert!(drifts(&p, &asm_of(&p, a)).is_empty());
     }
 }

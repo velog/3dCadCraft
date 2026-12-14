@@ -913,6 +913,33 @@ impl super::CadCraftApp {
                 continue;
             }
             let alpha = if source == Source::Virtual { 0.2 } else { 0.55 };
+            // A virtual member is drawn as its pitch circle as well: its part
+            // may not be buildable at that size (an empty stand-in), and the
+            // circle is where the belt wraps it — on both faces of the band
+            // (extruded symmetric about the drive's plane), or the band hides it.
+            if source == Source::Virtual
+                && let Some(m) = drive.members.get(i)
+            {
+                let r = drive.pitch_radius(i);
+                let half = drive.band_size().2 / 2.0 + 0.5;
+                let ink = super::theme::scene_rgb(super::theme::canvas().model_edges);
+                for z in [-half, half] {
+                    let ring: Vec<Point3> = (0..=72)
+                        .map(|k| {
+                            let a = k as f64 * std::f64::consts::TAU / 72.0;
+                            frame
+                                * Point3::new(
+                                    m.center[0] + r * a.cos(),
+                                    m.center[1] + r * a.sin(),
+                                    z,
+                                )
+                        })
+                        .collect();
+                    for w in ring.windows(2) {
+                        g.add_line(&w[0], &w[1], ink);
+                    }
+                }
+            }
             let (place, tint) = match drive.members.get(i) {
                 Some(m) => (
                     frame

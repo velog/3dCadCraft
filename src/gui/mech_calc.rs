@@ -676,6 +676,53 @@ pub(super) fn row_off(c: Calc, v: &dyn Values, label: &str) -> Option<&'static s
     }
 }
 
+/// The values calculator `c` solves for in its current mode, by the label
+/// of the disabled field that shows them ([`row_off`]'s FOUND rows); empty
+/// when the calculation fails or nothing is solved.
+pub(super) fn solved_values(c: Calc, v: &dyn Values) -> Vec<(&'static str, f64)> {
+    match c {
+        Calc::Drum | Calc::Disc | Calc::ConeBrake | Calc::Band => {
+            let b = brake_of(c, v);
+            let Ok(r) = b.calculate() else {
+                return Vec::new();
+            };
+            vec![match b.solve {
+                Solve::Force => ("Input Force (N)", r.force),
+                Solve::Friction => ("Friction Factor", r.friction),
+                Solve::Torque => ("Brake Torque (N·m)", r.torque / 1000.0),
+                Solve::Diameter => ("Outside Diameter", r.diameter),
+            }]
+        }
+        Calc::SplitHub | Calc::SlottedHub => {
+            let h = hub_of(c, v);
+            let Ok(r) = h.calculate() else {
+                return Vec::new();
+            };
+            match h.mode {
+                HubMode::HubLength => vec![("Hub Length", r.length)],
+                HubMode::ShaftDiameter => vec![("Shaft Diameter", r.d), ("Hub Length", r.length)],
+                HubMode::Check => Vec::new(),
+            }
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Writes the solved values into their disabled fields, so a field the
+/// calculation fills never shows a stale number (rounded to what the
+/// results show, so the field does not flicker in the last digits).
+pub(super) fn sync_solved(c: Calc, d: &mut PartDialog) {
+    for (label, x) in solved_values(c, &*d) {
+        if !x.is_finite() {
+            continue;
+        }
+        let x = (x * 1e4).round() / 1e4;
+        if d.num(0, label).is_none_or(|old| (old - x).abs() > 1e-9) {
+            d.set_num(0, label, x);
+        }
+    }
+}
+
 fn status(ok: bool) -> Status {
     if ok { Status::Ok } else { Status::Fail }
 }
@@ -1129,6 +1176,11 @@ impl super::CadCraftApp {
     /// the stack's members (their positions along the first face's normal),
     /// keeping each member's typed deviations.
     pub(super) fn stack_follow(&mut self) {
+        if let Some(d) = self.part_planned.as_mut()
+            && let Some(c) = super::calc_window::which_of(d)
+        {
+            sync_solved(c, d);
+        }
         let Some(d) = self.part_planned.as_ref() else {
             return;
         };
@@ -1253,5 +1305,48 @@ mod tests {
         assert!(row_off(Calc::Band, &p, "Input Force (N)").is_some());
         assert!(row_off(Calc::Band, &p, "Brake Torque (N·m)").is_none());
         assert!(hidden(Calc::Band, &p, "Arm b2"));
+    }
+
+    /// Every disabled solved field gets a value, and that value is the
+    /// result's (never the stale typed one).
+    #[test]
+    fn solved_values_fill_the_disabled_fields() {
+        for c in [Calc::Drum, Calc::Disc, Calc::ConeBrake, Calc::Band] {
+            for k in 0..4 {
+                let mut p = Panel::of(c);
+                p.idx.insert("Calculate".into(), k);
+                let got = solved_values(c, &p);
+                // A mode the defaults cannot solve (a cone's friction past
+                // its limits) shows the error in the results instead.
+                if brake_of(c, &p).calculate().is_err() {
+                    assert!(got.is_empty());
+                    continue;
+                }
+                assert_eq!(got.len(), 1, "{c:?} mode {k}");
+                let (label, x) = got[0];
+                assert!(row_off(c, &p, label).is_some(), "{c:?} {label}");
+                assert!(x.is_finite() && x > 0.0, "{c:?} {label} = {x}");
+            }
+        }
+        // Band brake solving the torque: the shown torque is the result's.
+        let mut p = Panel::of(Calc::Band);
+        p.nums.insert("Brake Torque (N·m)".into(), 12345.0);
+        let (_, t) = solved_values(Calc::Band, &p)[0];
+        let mut rows = Vec::new();
+        rows_of(Calc::Band, &p, &mut rows, &mut Vec::new());
+        let shown = rows.iter().find(|r| r.label == "Brake Torque").unwrap();
+        assert_eq!(shown.value, format!("{t:.1} N·m"));
+        assert!((t - 12345.0).abs() > 1.0);
+        for c in [Calc::SplitHub, Calc::SlottedHub] {
+            for (k, n) in [(0, 1), (1, 2), (2, 0)] {
+                let mut p = Panel::of(c);
+                p.idx.insert("Type of Strength Calculation".into(), k);
+                let got = solved_values(c, &p);
+                assert_eq!(got.len(), n, "{c:?} mode {k}");
+                for (label, _) in got {
+                    assert!(row_off(c, &p, label).is_some(), "{c:?} {label}");
+                }
+            }
+        }
     }
 }

@@ -2301,6 +2301,12 @@ impl CadCraftApp {
         // only straight edges for one that takes no curves.
         let (faces_too, straight_only) = geom_filter(kinds);
         let straight = |pts: &[crate::kernel::Point3]| !straight_only || pts.len() == 2;
+        // A selector of faces only picks through the face picker: an edge a
+        // few pixels away must not win over the face under the cursor
+        // (Tolerance Analysis took a frame member's edge for its face).
+        if face && !edge && !axis {
+            return self.face_under_pub(p, rect).ok_or(None);
+        }
         match self.geom_under_with(p, rect, &straight, faces_too) {
             Some(g @ GeomRef::Face { .. }) if face => Ok(g),
             Some(g @ GeomRef::Face { .. })

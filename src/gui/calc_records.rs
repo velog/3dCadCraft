@@ -680,13 +680,13 @@ impl CadCraftApp {
         let mut act = None;
         super::asm_browser::fold(ui, ("calc_folder", format!("{doc:?}")), false, |ui| {
             super::panels::tree_icon(ui, Icon::CalcReport);
-            ui.label("Calculations");
+            ui.label(super::i18n::tr("Calculations").into_owned());
         })
         .body(|ui| {
             for (kind, title, rows) in &folders {
                 super::asm_browser::fold(ui, ("calc_kind", kind.as_str()), true, |ui| {
                     super::panels::tree_icon(ui, kind_icon(kind));
-                    ui.label(title);
+                    ui.label(super::i18n::tr(title).into_owned());
                 })
                 .body(|ui| {
                     for (id, name, state, revs) in rows {

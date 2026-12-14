@@ -84,6 +84,17 @@ const TABLE: &[(&str, &str)] = &[
     ("Cone Brake Calculator", "Калкулатор на конусна спирачка"),
     ("Band Brake Calculator", "Калкулатор на лентова спирачка"),
     ("Bearing Calculator", "Калкулатор на лагер"),
+    // The browser's Calculations folders of these calculators (record::kind_title).
+    ("Calculations", "Изчисления"),
+    ("Tolerance Chains", "Вериги от допуски"),
+    ("Tolerance Analyses", "Анализи на допуски"),
+    ("Separated Hubs", "Разглобяеми главини"),
+    ("Slotted Hubs", "Прорязани главини"),
+    ("Drum Brakes", "Барабанни спирачки"),
+    ("Disc Brakes", "Дискови спирачки"),
+    ("Cone Brakes", "Конусни спирачки"),
+    ("Band Brakes", "Лентови спирачки"),
+    ("Bearing Calculations", "Изчисления на лагери"),
     ("Engineer's Handbook", "Наръчник на инженера"),
     ("Type of Calculation", "Вид на изчислението"),
     ("Design Calculation", "Проектно изчисление"),
@@ -2880,6 +2891,26 @@ mod tests {
             {
                 assert!(bg.starts_with(cmd), "{en} -> {bg}");
             }
+        }
+    }
+
+    /// The Calculations folders of the mechanical calculators are translated.
+    #[test]
+    fn calculator_record_folders_are_translated() {
+        use crate::design::explain_mech as m;
+        for kind in [
+            m::TOLERANCE,
+            m::STACK,
+            m::SPLIT_HUB,
+            m::SLOTTED_HUB,
+            m::DRUM,
+            m::DISC,
+            m::CONE_BRAKE,
+            m::BAND,
+            m::BEARING_CALC,
+        ] {
+            let title = crate::design::record::kind_title(kind);
+            assert!(TABLE.iter().any(|(en, _)| *en == title), "{title}");
         }
     }
 

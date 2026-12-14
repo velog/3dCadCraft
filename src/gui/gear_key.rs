@@ -123,12 +123,14 @@ pub(super) fn results_pane(d: &mut PartDialog, ui: &mut egui::Ui) {
         .id_salt("design_generator_results")
         .default_open(true)
         .show(ui, |ui| {
+            // Compact rows: Spur Gears' twenty-odd results and the
+            // Explanations fit the window's column at 1400 × 900.
+            ui.spacing_mut().item_spacing.y = 0.0;
             if let (Some(l), Some(g)) = (lines_of(d), super::explain::generator_of(d)) {
                 lines_body(ui, g, &l);
             }
         });
     if let Some(g) = super::explain::generator_of(d) {
-        ui.separator();
         super::explain::pane(ui, g);
     }
 }
@@ -360,7 +362,7 @@ fn lines_body(ui: &mut egui::Ui, generator: &str, l: &Lines) {
             ui.colored_label(tok.error, super::i18n::tr_value(e));
         }
         if !l.note.is_empty() {
-            ui.label(RichText::new(super::i18n::tr(l.note)).weak());
+            ui.label(RichText::new(super::i18n::tr(l.note)).weak().small());
         }
     }
 }

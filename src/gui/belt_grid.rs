@@ -718,18 +718,19 @@ impl PartDialog {
             }
         });
         ui.end_row();
-        // A bore only for a part this drive makes.
-        super::explain::plabel_help(ui, "Bore", g);
-        ui.add_enabled(
-            r.source.makes_part(),
-            ExprValue::new(&mut r.bore).suffix(" mm").cursor("Bore"),
-        )
-        .on_disabled_hover_text(super::i18n::tr("Only a pulley the drive makes gets a bore"));
-        ui.end_row();
-        super::explain::plabel_help(ui, "Placement", g);
+        // A bore only for a part this drive makes (an Existing or Virtual
+        // row has none: the row is left out, not greyed).
+        if r.source.makes_part() {
+            super::explain::plabel_help(ui, "Bore", g);
+            ui.add(ExprValue::new(&mut r.bore).suffix(" mm").cursor("Bore"));
+            ui.end_row();
+        }
         let mut pk = r.place.index();
         let existing = r.source == Source::Existing;
-        ui.add_enabled_ui(!existing, |ui| {
+        // An existing pulley stands where it is, on its own axis: no
+        // Placement choice, no X / Y, only the pick of its geometry.
+        if !existing {
+            super::explain::plabel_help(ui, "Placement", g);
             egui::ComboBox::from_id_salt(("belt_member_place", i))
                 .selected_text(super::i18n::tr(r.place.name()))
                 .show_ui(ui, |ui| {
@@ -737,12 +738,8 @@ impl PartDialog {
                         ui.selectable_value(&mut pk, p.index(), super::i18n::tr(p.name()));
                     }
                 });
-        })
-        .response
-        .on_disabled_hover_text(super::i18n::tr(
-            "An existing pulley stands where it is, on its own axis",
-        ));
-        ui.end_row();
+            ui.end_row();
+        }
         let place = Place::ALL[pk];
         if place == Place::Rotation
             && r.place != Place::Rotation
@@ -793,18 +790,20 @@ impl PartDialog {
         let start = if place.moves() { "Start X" } else { "X" };
         let start_y = if place.moves() { "Start Y" } else { "Y" };
         let typed_xy = !(place == Place::Geometry && shaft.is_some());
-        super::explain::plabel_help(ui, start, g);
-        ui.add_enabled(
-            typed_xy,
-            ExprValue::new(&mut r.at[0]).suffix(" mm").cursor(start),
-        );
-        ui.end_row();
-        super::explain::plabel_help(ui, start_y, g);
-        ui.add_enabled(
-            typed_xy,
-            ExprValue::new(&mut r.at[1]).suffix(" mm").cursor(start_y),
-        );
-        ui.end_row();
+        if !existing {
+            super::explain::plabel_help(ui, start, g);
+            ui.add_enabled(
+                typed_xy,
+                ExprValue::new(&mut r.at[0]).suffix(" mm").cursor(start),
+            );
+            ui.end_row();
+            super::explain::plabel_help(ui, start_y, g);
+            ui.add_enabled(
+                typed_xy,
+                ExprValue::new(&mut r.at[1]).suffix(" mm").cursor(start_y),
+            );
+            ui.end_row();
+        }
         // The row's own selector for its arm centre / sliding direction:
         // optional, a pick fills the numbers under it.
         let sel_key = match place {
