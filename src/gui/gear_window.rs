@@ -235,6 +235,8 @@ pub(super) struct GearLayout {
     pub items: Vec<(usize, Transform3, f64, Option<RackShape>)>,
     /// The gears cut as features into existing parts (Gear k = Feature).
     pub features: Vec<FeatureTarget>,
+    /// The existing parts standing as gears (Gear k = Existing).
+    pub existing: Vec<FeatureTarget>,
     /// The picked axes do not stand at the centre distance.
     pub warning: Option<String>,
 }
@@ -273,21 +275,40 @@ fn bore_for(
     0.0
 }
 
-/// A gear cut as a feature (Gear k = Feature): into the part of the picked
-/// cylinder's occurrence.
+/// A gear cut as a feature (Gear k = Feature) or standing as an existing
+/// part (Gear k = Existing): the part the picked cylinder lies on (a part of
+/// this file, inside a subassembly or in a linked file).
 #[derive(Clone, Debug)]
 pub(super) struct FeatureTarget {
     /// The gear (0, 1).
     pub k: usize,
-    /// The occurrence whose part takes the teeth.
-    pub occurrence: u32,
-    /// Its document.
-    pub doc: crate::document::DocumentId,
+    /// The pick (the cylinder the gear stands on).
+    pub pick: crate::assembly::GeomRef,
+    /// The part, in the top file's terms.
+    pub component: crate::document::DocRef,
+    /// The part as it stands (the teeth are cut into a copy).
+    pub part: Box<PartDocument>,
+    /// The gear's frame in the assembly.
+    pub place: Transform3,
     /// The gear's frame in the part's coordinates.
     pub local: Transform3,
     /// The cylinder's radius.
     pub radius: f64,
 }
+
+/// The occurrences standing as existing gears (Gear k = Existing).
+pub(super) fn existing_occurrences(d: &PartDialog) -> Vec<u32> {
+    if !is_spur(d) {
+        return Vec::new();
+    }
+    (0..2)
+        .filter(|&k| d.index(0, if k == 0 { "Gear 1" } else { "Gear 2" }) == EXISTING)
+        .filter_map(|k| d.ref_of(GEAR_KEYS[k].0).map(|r| r.occurrence()))
+        .collect()
+}
+
+/// The model choice Existing of a spur gear (`asm_planned::SPUR_MODEL`).
+pub(super) const EXISTING: usize = 3;
 
 impl GearLayout {
     /// What the parts are built from (not where they stand).
@@ -355,16 +376,18 @@ impl CadCraftApp {
         let mut features = Vec::new();
         let mut warning = None;
         let model = |k: usize| d.index(0, if k == 0 { "Gear 1" } else { "Gear 2" });
+        let mut existing = Vec::new();
         match model(0) {
             0 => items.push((0, base, bore_for(&g, &pair, 0, r1, &mut warning), None)),
             1 => features.push(self.gear_feature_target(d, 0, base, r1)?),
+            EXISTING => existing.push(self.gear_feature_target(d, 0, base, r1)?),
             _ => {}
         }
-        if model(1) < 2 {
+        if model(1) != 2 {
             if rack_mode {
-                if model(1) == 1 {
+                if model(1) != 0 {
                     return Err(
-                        "a rack cannot be cut as a feature yet: set Gear 2 to Component".into(),
+                        "a rack is made as a Component only: set Gear 2 to Component".into(),
                     );
                 }
                 let s = rack_shape(d, &typed);
@@ -399,11 +422,13 @@ impl CadCraftApp {
                         None => w,
                     });
                 }
-                if model(1) == 0 {
-                    let bore = bore_for(&g, &pair, 1, r2, &mut warning);
-                    items.push((1, place, bore, None));
-                } else {
-                    features.push(self.gear_feature_target(d, 1, place, r2)?);
+                match model(1) {
+                    0 => {
+                        let bore = bore_for(&g, &pair, 1, r2, &mut warning);
+                        items.push((1, place, bore, None));
+                    }
+                    1 => features.push(self.gear_feature_target(d, 1, place, r2)?),
+                    _ => existing.push(self.gear_feature_target(d, 1, place, r2)?),
                 }
             }
         }
@@ -412,12 +437,14 @@ impl CadCraftApp {
             geometry: g,
             items,
             features,
+            existing,
             warning,
         })
     }
 
-    /// Gear `k` = Feature: the part of its picked cylinder (a part of this
-    /// file placed directly in the assembly) and the gear's frame in it.
+    /// Gear `k` = Feature or Existing: the part of its picked cylinder (a
+    /// part of this file, one inside a subassembly — the pick's path — or a
+    /// part of a linked file) and the gear's frame in it.
     fn gear_feature_target(
         &self,
         d: &PartDialog,
@@ -426,32 +453,28 @@ impl CadCraftApp {
         radius: Option<f64>,
     ) -> Result<FeatureTarget, String> {
         let n = k + 1;
+        let kind = if d.index(0, if k == 0 { "Gear 1" } else { "Gear 2" }) == EXISTING {
+            "Existing"
+        } else {
+            "Feature"
+        };
         let r = d.ref_of(GEAR_KEYS[k].0).ok_or(format!(
-            "Gear {n} = Feature: pick the cylindrical face to cut the teeth into"
+            "Gear {n} = {kind}: pick the gear's cylindrical face"
         ))?;
         let radius = radius.ok_or(format!(
-            "Gear {n} = Feature: the pick must be a cylindrical face"
+            "Gear {n} = {kind}: the pick must be a cylindrical face"
         ))?;
         let a = self.assembly().ok_or("no assembly")?;
-        let o = a
-            .find(r.occurrence())
-            .filter(|_| r.sub().is_empty())
-            .ok_or(format!("Gear {n} = Feature: pick a part of this assembly"))?;
-        if o.component.library.is_some() {
-            return Err(format!(
-                "Gear {n} = Feature: the teeth cannot be cut into a library or linked part"
-            ));
-        }
-        let doc = o.component.base().document;
-        match self.project.document(doc).map(|x| &x.data) {
-            Some(crate::document::DocumentData::Part(_)) => {}
-            _ => return Err(format!("Gear {n} = Feature: the pick is not on a part")),
-        }
+        let linked = self.linked();
+        let t = crate::assembly::generated::cut_target(&self.project, &linked, a, r)
+            .map_err(|e| format!("Gear {n} = {kind}: {e}"))?;
         Ok(FeatureTarget {
             k,
-            occurrence: o.id,
-            doc,
-            local: o.transform.inverse() * place,
+            pick: r.clone(),
+            component: t.component,
+            part: Box::new(t.part),
+            place,
+            local: t.world.inverse() * place,
             radius,
         })
     }

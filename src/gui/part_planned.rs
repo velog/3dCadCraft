@@ -2216,6 +2216,10 @@ pub(super) struct PartDialog {
     /// Edit of generated machine elements (gears, key, bearing, spring): the
     /// occurrences and their part documents OK rebuilds (`gui/gear_key.rs`).
     pub element_edit: Vec<(u32, crate::document::DocumentId)>,
+    /// Edit of a generator run that placed no component (Feature cuts, No
+    /// Model): OK makes the run again and removes this one
+    /// (`assembly::generated`, `gui/generated.rs`).
+    pub replace_run: Option<u32>,
     /// A background job builds (a generator's OK on a worker,
     /// `CadCraftApp::generator_job`): OK waits. Set every frame.
     pub busy: bool,
@@ -2422,6 +2426,11 @@ const COLORS: [[u8; 3]; 5] = [
     colors::POINTS,
 ];
 
+/// How many frames after opening a generator window grows to its first
+/// page ([`PartDialog`]'s window in `part_planned_panel`): the first frame
+/// measures, the next ones apply it once the layout has settled.
+const GROW_FRAMES: u32 = 4;
+
 impl PartDialog {
     pub(super) fn new(kind: impl Into<Planned>) -> Self {
         let kind = kind.into();
@@ -2459,6 +2468,7 @@ impl PartDialog {
             chain: Default::default(),
             simplify_preset: None,
             element_edit: Vec::new(),
+            replace_run: None,
             busy: false,
             bearing: Default::default(),
             copy_props: false,
@@ -4217,14 +4227,38 @@ impl CadCraftApp {
             let mut open = true;
             let mut res = (false, false);
             let (pos, size) = super::shaft::element_window_place(ctx.content_rect());
+            // Each generator keeps its own place and size (a small Key window
+            // made the next Spur Gears window small too).
+            let key = super::explain::generator_of(&d).unwrap_or("design_generator");
+            // For its first frames after opening, the window grows to what
+            // its first page and picture took the frame before (measured
+            // below), within the screen; then it is the user's to resize.
+            let frame = ctx.cumulative_frame_nr();
+            let grow_id = egui::Id::new(("design_generator_grow", key));
+            let (last, since, need): (u64, u32, Option<egui::Vec2>) =
+                ctx.data(|m| m.get_temp(grow_id)).unwrap_or((0, 0, None));
+            let since = if last + 1 == frame {
+                since.saturating_add(1)
+            } else {
+                0
+            };
+            let screen = ctx.content_rect();
+            let mut min = egui::vec2(420.0, 240.0);
+            if since < GROW_FRAMES
+                && let Some(n) = need
+            {
+                min = min.max(n.min(screen.size() - egui::vec2(24.0, 130.0)));
+            }
             let w = egui::Window::new(title)
                 .id(egui::Id::new("design_generator_window"))
                 .open(&mut open)
                 .resizable(true)
                 .collapsible(false)
-                .min_size([420.0, 240.0])
+                .min_size(min)
                 .default_pos(pos)
                 .default_size(size);
+            let first_page = d.tab == 0;
+            let mut measured: Option<egui::Vec2> = None;
             let gears = super::gear_key::is_spur(&d) || super::gear_more::is_more(&d);
             let note = d
                 .gear
@@ -4248,8 +4282,9 @@ impl CadCraftApp {
                     super::spring_window::which_of(&d).and_then(|_| Self::spring_preview_state())
                 });
             self.layout
-                .place("design_generator", ctx.content_rect(), true, w)
+                .place(key, ctx.content_rect(), true, w)
                 .show(&ctx, |ui| {
+                    let whole = ui.max_rect();
                     // The bottom first (messages, OK row), then the rest
                     // scrolls in what is left: the window shrinks from every
                     // edge and the OK row stays on its bottom edge.
@@ -4332,16 +4367,19 @@ impl CadCraftApp {
                         &ctx,
                         Some((left_w * 0.5).clamp(110.0, 240.0)),
                     );
+                    let mut inputs_h = 0.0;
                     ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {
                         ui.set_clip_rect(left.intersect(ui.clip_rect()));
-                        egui::ScrollArea::vertical()
+                        inputs_h = egui::ScrollArea::vertical()
                             .id_salt("design_generator_inputs")
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
                                 let r = d.ui(ui);
                                 res.0 |= r.0;
                                 res.1 |= r.1;
-                            });
+                                ui.min_rect().height()
+                            })
+                            .inner;
                     });
                     super::panels::set_label_width_override(&ctx, None);
                     ui.scope_builder(egui::UiBuilder::new().max_rect(right), |ui| {
@@ -4350,6 +4388,7 @@ impl CadCraftApp {
                             .id_salt("design_generator_results")
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
+                                let top = ui.cursor().top();
                                 if super::gear_key::is_spur(&d) {
                                     super::gear_picture::picture(&mut d, ui);
                                 } else {
@@ -4361,7 +4400,17 @@ impl CadCraftApp {
                                 super::belt_picture::picture(&mut d, ui);
                                 super::spring_picture::picture(&mut d, ui);
                                 super::calc_picture::picture(&mut d, ui);
+                                let picture_h = ui.cursor().top() - top;
                                 super::gear_key::results_pane(&mut d, ui);
+                                // What the window needs for the first page's
+                                // rows and the picture beside them.
+                                if first_page {
+                                    let body = inputs_h.max(picture_h) + 8.0;
+                                    measured = Some(egui::vec2(
+                                        whole.width(),
+                                        whole.height() - rest.height() + body,
+                                    ));
+                                }
                             });
                     });
                     ui.advance_cursor_after_rect(rest);
@@ -4369,6 +4418,7 @@ impl CadCraftApp {
             if !open {
                 res.0 = true;
             }
+            ctx.data_mut(|m| m.insert_temp(grow_id, (frame, since, measured.or(need))));
             res
         } else {
             d.ui(ui)

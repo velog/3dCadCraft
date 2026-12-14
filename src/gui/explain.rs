@@ -79,14 +79,20 @@ pub(super) fn plabel_help(ui: &mut egui::Ui, label: &str, generator: Option<&str
     };
     let w = super::panels::label_width(ui.ctx());
     let color = ui.visuals().weak_text_color();
+    let h = super::panels::label_cell_height(ui, RichText::new(label), w - 16.0);
     ui.allocate_ui_with_layout(
-        egui::vec2(w, 18.0),
+        egui::vec2(w, h),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             ui.set_min_width(w);
             ui.set_max_width(w);
-            ui.allocate_ui(egui::vec2(w - 16.0, 18.0), |ui| {
-                ui.add(egui::Label::new(RichText::new(label).color(color)).truncate());
+            ui.allocate_ui(egui::vec2(w - 16.0, h), |ui| {
+                ui.set_max_width(w - 16.0);
+                ui.add(super::panels::label_fitting(
+                    ui,
+                    RichText::new(label).color(color),
+                    w - 16.0,
+                ));
             });
             help_button(ui, g, e);
         },

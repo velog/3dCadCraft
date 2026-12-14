@@ -667,8 +667,13 @@ fn ucs_def(at: &Transform3) -> WorkDef {
     let m = r.matrix();
     // Its axes are the columns of Rz·Ry·Rx (`UcsDef::Offsets`).
     let ry = (-m[(2, 0)]).clamp(-1.0, 1.0).asin();
-    let rx = m[(2, 1)].atan2(m[(2, 2)]);
-    let rz = m[(1, 0)].atan2(m[(0, 0)]);
+    // X along ±Z (gimbal lock): only one turn about that line is left; give
+    // it all to rx (rz 0), or the noise of m20.. m22 decides the angles.
+    let (rx, rz) = if m[(0, 0)].hypot(m[(1, 0)]) < 1e-9 {
+        ((-m[(1, 2)]).atan2(m[(1, 1)]), 0.0)
+    } else {
+        (m[(2, 1)].atan2(m[(2, 2)]), m[(1, 0)].atan2(m[(0, 0)]))
+    };
     let t = at.translation.vector;
     WorkDef::Ucs(UcsDef::Offsets {
         x: t.x,
@@ -866,6 +871,80 @@ pub fn axis_mate(asm: &AssemblyDocument, occ: u32) -> Option<u32> {
         .map(|c| c.id)
 }
 
+/// The axis Mate an existing part turns by, for a motion link (Spur Gears'
+/// Feature and Existing kinds: the part was there before the generator ran).
+/// `pick` is its round face or edge on the element's axis, `at` the element's
+/// frame (assembly coordinates, Z its axis). In this order: the part's own
+/// seat (a Mate of its Z axis, as generated parts have), a Mate of the
+/// user's that holds a round of the same occurrence and path coaxial with
+/// `at` (turned so the part is its first selection, as the seats are), else
+/// a new Mate of `pick` with the Z axis of a coordinate system at `at` — the
+/// part's turn stays free. Returns the Mate's id and whether it was made
+/// here.
+pub fn existing_axis(
+    project: &mut Project,
+    asm_id: DocumentId,
+    pick: &GeomRef,
+    at: &Transform3,
+) -> Result<(u32, bool), String> {
+    use crate::kernel::{Point3, Vector3};
+    let asm = match project.document(asm_id).map(|d| &d.data) {
+        Some(DocumentData::Assembly(a)) => a,
+        _ => return Err("not an assembly".into()),
+    };
+    let occ = pick.occurrence();
+    if pick.sub().is_empty()
+        && let Some(m) = axis_mate(asm, occ)
+    {
+        return Ok((m, false));
+    }
+    let (o, z) = (at * Point3::origin(), at * Vector3::z());
+    let coaxial = |g: &Geom| {
+        g.line().is_some_and(|(p, d)| {
+            let d = d.normalize();
+            let v = o - p;
+            d.cross(&z).norm() < 1e-6 && (v - d * d.dot(&v)).norm() < 1e-4
+        })
+    };
+    let mine = |r: &GeomRef| r.occurrence() == occ && r.sub() == pick.sub();
+    let found = asm.constraints.iter().find_map(|c| {
+        if c.kind != ConstraintKind::Mate {
+            return None;
+        }
+        let (ga, gb) = (
+            world(project, asm, &c.a).ok()?,
+            world(project, asm, &c.b).ok()?,
+        );
+        if !(ga.is_axis_like() && gb.is_axis_like()) {
+            return None;
+        }
+        if mine(&c.a) && coaxial(&ga) {
+            Some((c.id, false))
+        } else if mine(&c.b) && coaxial(&gb) {
+            Some((c.id, true))
+        } else {
+            None
+        }
+    });
+    if let Some((id, swap)) = found {
+        if swap
+            && let Some(DocumentData::Assembly(a)) =
+                project.document_mut(asm_id).map(|d| &mut d.data)
+            && let Some(c) = a.constraint_mut(id)
+        {
+            std::mem::swap(&mut c.a, &mut c.b);
+        }
+        return Ok((id, false));
+    }
+    let (ax, _) = ucs_seat(project, asm_id, at)?;
+    let q = project.clone();
+    let Some(DocumentData::Assembly(a)) = project.document_mut(asm_id).map(|d| &mut d.data) else {
+        return Err("not an assembly".into());
+    };
+    let id = hold(&q, a, pick.clone(), ax)?;
+    Ok((id, true))
+}
+
 /// Holds `key` in the frame of the part `shaft` names (any reference to it:
 /// its occurrence and, inside a subassembly, the path down to it — the
 /// shaft's own origin, never the subassembly's) as it stands: the key's XZ
@@ -908,6 +987,156 @@ pub fn hold_key(
     Ok(Some([x, y, z]))
 }
 
+/// What a meshing gear pair asks of its two axes (from the generator's
+/// geometry): checked after each solve by [`mesh_fault`], since Inventor
+/// re-checks the centre distance only at Edit and the teeth may have run
+/// into each other or apart since.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MeshNeed {
+    /// Spur or helical gears: parallel axes `distance` apart.
+    Parallel {
+        /// Centre distance, mm.
+        distance: Real,
+    },
+    /// Bevel gears: axes that meet at the shaft `angle` (radians).
+    Meeting {
+        /// Shaft angle.
+        angle: Real,
+    },
+    /// A worm and its wheel: axes crossing at `angle`, `distance` apart.
+    Crossed {
+        /// Centre distance, mm.
+        distance: Real,
+        /// Crossing angle (radians, 90° for a usual worm drive).
+        angle: Real,
+    },
+}
+
+/// A gear pair standing in an assembly: the Rotation link between the axis
+/// Mates of two generated gears and the gears' occurrences.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct MeshPair {
+    /// The motion link.
+    pub link: u32,
+    /// The driver's and the driven gear's occurrences.
+    pub occs: [u32; 2],
+}
+
+/// The gear pairs of `asm`: every Rotation link (not suppressed) whose two
+/// relationships are axis Mates of occurrences `is_gear` accepts (a belt's
+/// pulleys have such links too: the caller tells gears by their element).
+pub fn mesh_pairs(asm: &AssemblyDocument, is_gear: impl Fn(u32) -> bool) -> Vec<MeshPair> {
+    let gear_of = |mate: u32| {
+        let c = asm.constraint(mate)?;
+        let occ = c.a.occurrence();
+        (c.kind == ConstraintKind::Mate && c.a == origin(occ, OriginItem::ZAxis) && is_gear(occ))
+            .then_some(occ)
+    };
+    asm.motion
+        .links
+        .iter()
+        .filter(|l| l.kind == LinkKind::Rotation && !l.suppressed)
+        .filter_map(|l| {
+            Some(MeshPair {
+                link: l.id,
+                occs: [gear_of(l.driver)?, gear_of(l.driven)?],
+            })
+        })
+        .collect()
+}
+
+/// A line: a point and a direction.
+type Line = (crate::kernel::Point3, crate::kernel::Vector3);
+
+/// The angle between two lines (0 … 90°) and their distance (along the common
+/// normal; for parallel lines the distance between them).
+fn line_angle_distance(a: Line, b: Line) -> (Real, Real) {
+    let (da, db) = (a.1.normalize(), b.1.normalize());
+    let angle = da.dot(&db).abs().min(1.0).acos();
+    let w = b.0 - a.0;
+    let n = da.cross(&db);
+    let distance = if n.norm() < 1e-9 {
+        w.cross(&da).norm()
+    } else {
+        w.dot(&n).abs() / n.norm()
+    };
+    (angle, distance)
+}
+
+/// Why gear pair `pair` of `asm` no longer meshes as `need` asks (`None`: it
+/// does): its axes as the gears stand now, read off each gear's own Z axis
+/// (the axis its Mate turns about). Distances are held to 0.01 mm or 0.01 %
+/// of the centre distance, angles to 0.05°.
+pub fn mesh_fault(
+    project: &Project,
+    asm: &AssemblyDocument,
+    pair: &MeshPair,
+    need: MeshNeed,
+) -> Result<Option<String>, String> {
+    let line = |occ: u32| -> Result<Line, String> {
+        world(project, asm, &origin(occ, OriginItem::ZAxis))?
+            .line()
+            .ok_or_else(|| "a gear's axis cannot be read".to_string())
+    };
+    let (angle, distance) = line_angle_distance(line(pair.occs[0])?, line(pair.occs[1])?);
+    let dtol = |d: Real| (1e-4 * d).max(0.01);
+    let atol = 0.05_f64.to_radians();
+    let deg = |a: Real| a.to_degrees();
+    let want_angle = |a: Real| {
+        let a = a.rem_euclid(std::f64::consts::PI);
+        a.min(std::f64::consts::PI - a)
+    };
+    Ok(match need {
+        MeshNeed::Parallel { distance: want } => {
+            if angle > atol {
+                Some(format!(
+                    "the axes are no longer parallel ({:.2}° apart)",
+                    deg(angle)
+                ))
+            } else if (distance - want).abs() > dtol(want) {
+                Some(format!(
+                    "the centre distance is {distance:.3} mm, the gears need {want:.3} mm"
+                ))
+            } else {
+                None
+            }
+        }
+        MeshNeed::Meeting { angle: want } => {
+            let want = want_angle(want);
+            if (angle - want).abs() > atol {
+                Some(format!(
+                    "the shaft angle is {:.2}°, the gears need {:.2}°",
+                    deg(angle),
+                    deg(want)
+                ))
+            } else if distance > dtol(0.0) {
+                Some(format!("the axes no longer meet ({distance:.3} mm apart)"))
+            } else {
+                None
+            }
+        }
+        MeshNeed::Crossed {
+            distance: wd,
+            angle: wa,
+        } => {
+            let wa = want_angle(wa);
+            if (angle - wa).abs() > atol {
+                Some(format!(
+                    "the axes cross at {:.2}°, the worm drive needs {:.2}°",
+                    deg(angle),
+                    deg(wa)
+                ))
+            } else if (distance - wd).abs() > dtol(wd) {
+                Some(format!(
+                    "the centre distance is {distance:.3} mm, the worm drive needs {wd:.3} mm"
+                ))
+            } else {
+                None
+            }
+        }
+    })
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -916,6 +1145,32 @@ pub(crate) mod tests {
     use crate::document::DocRef;
     use crate::kernel::{Point3, Vector3};
     use std::f64::consts::PI;
+
+    /// A frame whose X runs along ±Z (gimbal lock of the UCS angles) comes
+    /// back as itself.
+    #[test]
+    fn ucs_angles_hold_at_gimbal_lock() {
+        for at in [
+            Transform3::new(
+                Vector3::new(1.0, 2.0, 3.0),
+                Vector3::y() * (-std::f64::consts::FRAC_PI_2),
+            ),
+            Transform3::new(Vector3::zeros(), Vector3::z() * 0.4)
+                * Transform3::new(Vector3::x(), Vector3::y() * (-std::f64::consts::FRAC_PI_2)),
+            Transform3::new(Vector3::zeros(), Vector3::x() * 2.0)
+                * Transform3::new(Vector3::x(), Vector3::y() * std::f64::consts::FRAC_PI_2),
+        ] {
+            let WorkDef::Ucs(UcsDef::Offsets { rx, ry, rz, .. }) = ucs_def(&at) else {
+                panic!("not a UCS");
+            };
+            let back = nalgebra::UnitQuaternion::from_axis_angle(&Vector3::z_axis(), rz)
+                * nalgebra::UnitQuaternion::from_axis_angle(&Vector3::y_axis(), ry)
+                * nalgebra::UnitQuaternion::from_axis_angle(&Vector3::x_axis(), rx);
+            for v in [Vector3::x(), Vector3::y(), Vector3::z()] {
+                assert!((back * v - at.rotation * v).norm() < 1e-9, "{at:?}");
+            }
+        }
+    }
 
     fn asm_of(p: &Project, id: DocumentId) -> &AssemblyDocument {
         match p.document(id).map(|d| &d.data) {
@@ -1054,6 +1309,85 @@ pub(crate) mod tests {
         assert!((d2 - want).abs() < 1e-6, "gear 2 turned {d2}, want {want}");
         let c2 = asm_of(&p, a).find(occ[1]).unwrap().transform * crate::kernel::Point3::origin();
         assert!((c2.x - g.center_distance).abs() < 1e-6 && c2.y.abs() < 1e-6);
+    }
+
+    /// The mesh check after a solve: the pair placed meshes; a gear's seat
+    /// moved 2 mm away or tilted is reported, back in place it is not; a
+    /// belt's Rotation link between pulleys is no gear pair.
+    #[test]
+    fn a_moved_gear_breaks_the_mesh() {
+        let pair = GearPair {
+            module: 2.0,
+            teeth: [18, 30],
+            face: [10.0, 10.0],
+            ..GearPair::default()
+        };
+        let g = pair.geometry().unwrap();
+        let mut p = Project::new("Test");
+        let a = p.add_document("Gears", DocumentData::Assembly(AssemblyDocument::default()));
+        let mut occ = [0u32; 2];
+        let places = [
+            Transform3::identity(),
+            Transform3::new(
+                Vector3::new(g.center_distance, 0.0, 0.0),
+                Vector3::z() * (PI + PI / 30.0),
+            ),
+        ];
+        for k in 0..2 {
+            let mut part = gear_part(&pair, &g, k, 8.0).unwrap();
+            part.regenerate().unwrap();
+            let d = p.add_document(format!("Gear{k}"), DocumentData::Part(part));
+            occ[k] = asm_mut(&mut p, a).place(DocRef::local(d), "Gear", places[k], false);
+        }
+        let mut mates = [0u32; 2];
+        for k in 0..2 {
+            let (ax, st) = ucs_seat(&mut p, a, &places[k]).unwrap();
+            let q = p.clone();
+            mates[k] = seat(&q, asm_mut(&mut p, a), occ[k], ax, st).unwrap().axis;
+        }
+        let q = p.clone();
+        let link = gear_link(&q, asm_mut(&mut p, a), mates[0], mates[1], pair.teeth).unwrap();
+        solve_apply(&mut p, a);
+        let gears = |o: u32| occ.contains(&o);
+        let pairs = mesh_pairs(asm_of(&p, a), gears);
+        assert_eq!(pairs, vec![MeshPair { link, occs: occ }]);
+        assert!(mesh_pairs(asm_of(&p, a), |_| false).is_empty());
+        let need = MeshNeed::Parallel {
+            distance: g.center_distance,
+        };
+        let fault = |p: &Project| mesh_fault(p, asm_of(p, a), &pairs[0], need).unwrap();
+        assert_eq!(fault(&p), None);
+        // Gear 2's seat moved 2 mm away along the centre line.
+        let (socc, ucs) = seat_ucs(&p, asm_of(&p, a), mates[1]).unwrap();
+        let at = places[1];
+        let moved = Transform3::new(Vector3::new(2.0, 0.0, 0.0), Vector3::zeros()) * at;
+        let mut q = p.clone();
+        move_seat_ucs(&mut q, a, socc, &ucs, &moved).unwrap();
+        solve_apply(&mut q, a);
+        let f = fault(&q).unwrap_or_else(|| panic!("no fault"));
+        assert!(
+            f.contains("centre distance") && f.contains(&format!("{:.3}", g.center_distance + 2.0)),
+            "{f}"
+        );
+        // Tilted by 1°: no longer parallel.
+        let tilted = at * Transform3::new(Vector3::zeros(), Vector3::x() * 1f64.to_radians());
+        let mut q = p.clone();
+        move_seat_ucs(&mut q, a, socc, &ucs, &tilted).unwrap();
+        solve_apply(&mut q, a);
+        assert!(fault(&q).is_some_and(|f| f.contains("parallel")));
+        // Moved along its own axis only: the mesh check sees the axes, so the
+        // pair still meshes as far as the centre distance goes.
+        let along = Transform3::new(Vector3::new(0.0, 0.0, 3.0), Vector3::zeros()) * at;
+        let mut q = p.clone();
+        move_seat_ucs(&mut q, a, socc, &ucs, &along).unwrap();
+        solve_apply(&mut q, a);
+        assert_eq!(fault(&q), None);
+        // Bevel and worm needs read the same lines.
+        let x = (Point3::origin(), Vector3::x());
+        let (ang, dist) = line_angle_distance(x, (Point3::new(0.0, 5.0, 7.0), Vector3::z()));
+        assert!((ang - PI / 2.0).abs() < 1e-12 && (dist - 5.0).abs() < 1e-12);
+        let (ang, dist) = line_angle_distance(x, (Point3::new(3.0, 4.0, 0.0), -Vector3::x()));
+        assert!(ang.abs() < 1e-7 && (dist - 4.0).abs() < 1e-12);
     }
 
     /// Turns the driver's axis Mate `mates[0]` by 0.3 rad through the motion

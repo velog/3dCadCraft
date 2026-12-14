@@ -380,12 +380,14 @@ pub(super) fn window_place(screen: Rect) -> (Pos2, Vec2) {
 /// opens: on a large screen as the shaft's; on a small one (under 1500 × 860)
 /// at the right, over Properties (which only says the generator is open) and
 /// the view's right edge, so the model in the middle of the view and its
-/// preview stay in sight.
+/// preview stay in sight. Wide enough for the inputs beside the picture
+/// (two columns from 640 px); the height then grows to the first page and
+/// the picture (`part_planned`'s window, `GROW_FRAMES`).
 pub(super) fn element_window_place(screen: Rect) -> (Pos2, Vec2) {
     if screen.width() >= 1500.0 && screen.height() >= 860.0 {
         return window_place(screen);
     }
-    let w = (screen.width() * 0.42).clamp(480.0, 620.0);
+    let w = (screen.width() * 0.55).clamp(480.0, 800.0);
     let h = (screen.height() - 140.0).max(360.0);
     let x = screen.right() - w - 8.0;
     let y = screen.top() + 100.0;
@@ -2522,11 +2524,35 @@ fn graphs_tab(p: &mut ShaftPanel, ui: &mut egui::Ui) {
         ui.label(RichText::new(title).strong());
         plot(ui, &r.z, v, k, unit, design);
     }
+    // Inventor's "ideal diameter": the solid diameter that just meets the
+    // required factor of safety (RP-1123 eq. 17), the shaft's own diameter
+    // drawn faint over it, so a section under the curve is too thin.
+    ui.label(RichText::new("Ideal Diameter (the shaft's diameter faint)").strong())
+        .on_hover_text(
+            "The solid diameter whose fatigue factor of safety (RP-1123 eq. 17) equals the \
+             required one at each place; where the shaft's outline lies under this curve the \
+             section is too thin",
+        );
+    plot_with(ui, &r.z, &r.ideal, Some(&r.d), 1.0, "mm", design);
 }
 
 /// One curve along the shaft, the shaft's outline faint behind it, the
 /// extremes written, the value under the cursor shown.
 fn plot(ui: &mut egui::Ui, z: &[f64], v: &[f64], k: f64, unit: &str, design: &ShaftDesign) {
+    plot_with(ui, z, v, None, k, unit, design);
+}
+
+/// [`plot`] with a second series `also` drawn faint under the curve, on the
+/// same scale.
+fn plot_with(
+    ui: &mut egui::Ui,
+    z: &[f64],
+    v: &[f64],
+    also: Option<&[f64]>,
+    k: f64,
+    unit: &str,
+    design: &ShaftDesign,
+) {
     let t = super::theme::tokens();
     let w = ui.available_width().max(200.0);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 90.0), egui::Sense::hover());
@@ -2534,8 +2560,12 @@ fn plot(ui: &mut egui::Ui, z: &[f64], v: &[f64], k: f64, unit: &str, design: &Sh
     p.rect_filled(rect, 3.0, t.field);
     let inner = rect.shrink2(Vec2::new(44.0, 12.0));
     let len = z.last().copied().unwrap_or(1.0).max(1e-9);
-    let lo = v.iter().fold(0.0f64, |a, &b| a.min(b * k));
-    let hi = v.iter().fold(0.0f64, |a, &b| a.max(b * k));
+    let both = v
+        .iter()
+        .chain(also.unwrap_or(&[]))
+        .filter(|b| b.is_finite());
+    let lo = both.clone().fold(0.0f64, |a, &b| a.min(b * k));
+    let hi = both.fold(0.0f64, |a, &b| a.max(b * k));
     let span = (hi - lo).max(1e-12);
     let x = |zz: f64| inner.left() + (zz / len) as f32 * inner.width();
     let y = |vv: f64| inner.bottom() - ((vv - lo) / span) as f32 * inner.height();
@@ -2565,9 +2595,18 @@ fn plot(ui: &mut egui::Ui, z: &[f64], v: &[f64], k: f64, unit: &str, design: &Sh
         ],
         Stroke::new(1.0, t.text_weak),
     );
+    if let Some(a) = also {
+        let pts: Vec<Pos2> = z
+            .iter()
+            .zip(a)
+            .map(|(&zz, &vv)| Pos2::new(x(zz), y(vv * k)))
+            .collect();
+        p.add(egui::Shape::line(pts, Stroke::new(1.0, t.text_weak)));
+    }
     let pts: Vec<Pos2> = z
         .iter()
         .zip(v)
+        .filter(|(_, vv)| vv.is_finite())
         .map(|(&zz, &vv)| Pos2::new(x(zz), y(vv * k)))
         .collect();
     p.add(egui::Shape::line(pts, Stroke::new(1.5, t.accent)));

@@ -82,7 +82,7 @@ pub(super) fn request_save(ctx: &egui::Context) {
 }
 
 /// The command's kind of a generator panel (`design.shaft`…).
-fn kind_of(d: &PartDialog) -> Option<&'static str> {
+pub(super) fn kind_of(d: &PartDialog) -> Option<&'static str> {
     if super::shaft::is_shaft(d) {
         Some(explain::SHAFT)
     } else {
@@ -1453,10 +1453,8 @@ impl CadCraftApp {
         ) -> Result<String, String>
         + 'static,
     ) {
-        let before: Vec<u32> = self
-            .assembly()
-            .map(|a| a.occurrences.iter().map(|o| o.id).collect())
-            .unwrap_or_default();
+        let before = self.assembly_occurrence_ids();
+        let snapshot = (self.project.clone(), (*self.linked()).clone());
         let d = d.clone();
         self.parts_job(command, work, move |app, r| {
             if app.part_planned.as_ref().map(|p| p.kind) != Some(d.kind) {
@@ -1471,6 +1469,7 @@ impl CadCraftApp {
                 Ok(text) => {
                     app.file_status = Some(Ok(text));
                     app.calc_after_ok(&d, &before);
+                    app.generated_after_ok(&d, &snapshot);
                     app.part_planned = None;
                 }
                 Err(e) => {
@@ -1486,10 +1485,8 @@ impl CadCraftApp {
     /// that build on a worker (`generator_job`) return false here and do
     /// both when their job ends.
     pub(super) fn design_ok(&mut self, d: &PartDialog) -> bool {
-        let before: Vec<u32> = self
-            .assembly()
-            .map(|a| a.occurrences.iter().map(|o| o.id).collect())
-            .unwrap_or_default();
+        let before = self.assembly_occurrence_ids();
+        let snapshot = (self.project.clone(), (*self.linked()).clone());
         let done = match d.kind {
             super::part_planned::Planned::Asm(AsmPlanned::Shaft) => self.shaft_ok(d),
             super::part_planned::Planned::Asm(AsmPlanned::SpurGear) => self.gear_ok(d),
@@ -1517,6 +1514,7 @@ impl CadCraftApp {
         };
         if done {
             self.calc_after_ok(d, &before);
+            self.generated_after_ok(d, &snapshot);
         }
         done
     }

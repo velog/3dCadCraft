@@ -84,6 +84,12 @@ const TOOL_FACE: &[PickKind] = &[PickKind::Face, PickKind::PlanarFace];
 const BOM: &[&str] = &["Normal", "Phantom", "Reference", "Purchased", "Inseparable"];
 const PLACEMENT: &[&str] = &["Linear", "Concentric", "On Point", "By Hole", "Circular"];
 const MODEL: &[&str] = &["Component", "Feature", "No Model"];
+/// Spur Gears' model kinds: Existing = a part already in the assembly is the
+/// gear (spec 6.2-design-calculators §4e; appended, so stored choices keep
+/// their meaning).
+/// Parallel Key's grooves (spec 6.2-design-calculators §4e).
+const GROOVE_OPTION: &[&str] = &["Create New", "Select Existing", "No Groove"];
+const SPUR_MODEL: &[&str] = &["Component", "Feature", "No Model", "Existing"];
 const STATUS: &[&str] = &["Mirror", "Reuse", "Exclude"];
 const DEST: &[&str] = &["Insert in Assembly", "Open in New Window"];
 const REMOVE: &[&str] = &["None", "All", "Range", "Preserve"];
@@ -1778,7 +1784,7 @@ impl AsmPlanned {
                         ),
                         Combo("Input Type", &["Number of Teeth", "Gear Ratio"], 0),
                         Head("Gear 1"),
-                        Combo("Gear 1", MODEL, 0),
+                        Combo("Gear 1", SPUR_MODEL, 0),
                         Sel(
                             "cyl1",
                             "Cylindrical Face 1",
@@ -1797,7 +1803,7 @@ impl AsmPlanned {
                         Num("Unit Correction 1", 0.0, ""),
                         Head("Gear 2"),
                         Combo("Gear 2 Type", &["Gear", "Rack"], 0),
-                        Combo("Gear 2", MODEL, 0),
+                        Combo("Gear 2", SPUR_MODEL, 0),
                         Sel(
                             "cyl2",
                             "Cylindrical Face 2",
@@ -2039,6 +2045,7 @@ impl AsmPlanned {
                     &[
                         Combo("Key", &["ISO 2491 A", "DIN 6885 A"], 0),
                         Head("Shaft Groove"),
+                        Combo("Shaft Groove Option", GROOVE_OPTION, 0),
                         Sel(
                             "shaft",
                             "Cylindrical Face",
@@ -2053,6 +2060,7 @@ impl AsmPlanned {
                         ),
                         Combo("Groove", &["Rounded ends", "Square ends"], 0),
                         Head("Hub Groove"),
+                        Combo("Hub Groove Option", GROOVE_OPTION, 0),
                         Sel(
                             "hub",
                             "Hub Face",

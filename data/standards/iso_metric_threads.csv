@@ -2,8 +2,9 @@
 # Sizes and pitches: ISO 261 / ISO 262 (coarse and the selected fine pitches).
 # minor = basic minor diameter of the internal thread, ISO 724: D1 = D - 1.082532 * P
 #         (from the ISO 68-1 basic profile: D1 = D - 2 * 5/8 * H, H = sqrt(3)/2 * P).
-# tap_drill = D - P (the usual drill for about 75 % thread engagement; ISO 2306 lists
-#         close values per tolerance class).
+# tap_drill = the workshop drill: D - P (about 75 % thread engagement; ISO 2306 lists
+#         close values per tolerance class), taken to the drill sold in 0.1 mm steps
+#         where D - P falls between two (M8 6.8, M10x1.25 8.8, M12 10.2, M12x1.25 10.8).
 # Classes: 6H (internal) and 6g (external) are the ISO 965-1 medium tolerance classes.
 # Edit freely, or copy this file to the user standards folder to override it.
 designation,series,size,major,pitch,tap_drill,minor,classes_internal,classes_external
@@ -19,9 +20,9 @@ M4,coarse,M4,4,0.7,3.3,3.242,6H;5H;7H,6g;6h;4h
 M5,coarse,M5,5,0.8,4.2,4.134,6H;5H;7H,6g;6h;4h
 M6,coarse,M6,6,1,5,4.917,6H;5H;7H,6g;6h;4h
 M7,coarse,M7,7,1,6,5.917,6H;5H;7H,6g;6h;4h
-M8,coarse,M8,8,1.25,6.75,6.647,6H;5H;7H,6g;6h;4h
+M8,coarse,M8,8,1.25,6.8,6.647,6H;5H;7H,6g;6h;4h
 M10,coarse,M10,10,1.5,8.5,8.376,6H;5H;7H,6g;6h;4h
-M12,coarse,M12,12,1.75,10.25,10.106,6H;5H;7H,6g;6h;4h
+M12,coarse,M12,12,1.75,10.2,10.106,6H;5H;7H,6g;6h;4h
 M14,coarse,M14,14,2,12,11.835,6H;5H;7H,6g;6h;4h
 M16,coarse,M16,16,2,14,13.835,6H;5H;7H,6g;6h;4h
 M18,coarse,M18,18,2.5,15.5,15.294,6H;5H;7H,6g;6h;4h
@@ -41,10 +42,10 @@ M56,coarse,M56,56,5.5,50.5,50.046,6H;5H;7H,6g;6h;4h
 M60,coarse,M60,60,5.5,54.5,54.046,6H;5H;7H,6g;6h;4h
 M64,coarse,M64,64,6,58,57.505,6H;5H;7H,6g;6h;4h
 M8x1,fine,M8,8,1,7,6.917,6H;5H;7H,6g;6h;4h
-M10x1.25,fine,M10,10,1.25,8.75,8.647,6H;5H;7H,6g;6h;4h
+M10x1.25,fine,M10,10,1.25,8.8,8.647,6H;5H;7H,6g;6h;4h
 M10x1,fine,M10,10,1,9,8.917,6H;5H;7H,6g;6h;4h
 M12x1.5,fine,M12,12,1.5,10.5,10.376,6H;5H;7H,6g;6h;4h
-M12x1.25,fine,M12,12,1.25,10.75,10.647,6H;5H;7H,6g;6h;4h
+M12x1.25,fine,M12,12,1.25,10.8,10.647,6H;5H;7H,6g;6h;4h
 M14x1.5,fine,M14,14,1.5,12.5,12.376,6H;5H;7H,6g;6h;4h
 M16x1.5,fine,M16,16,1.5,14.5,14.376,6H;5H;7H,6g;6h;4h
 M18x2,fine,M18,18,2,16,15.835,6H;5H;7H,6g;6h;4h

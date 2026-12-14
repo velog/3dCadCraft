@@ -1438,6 +1438,7 @@ impl super::CadCraftApp {
             said.get_or_insert(Err(text));
         }
         if let Some(w) = said {
+            self.drive_warning = Some(w.clone().unwrap_or_else(|e| e));
             self.file_status = Some(w);
         }
         if rebuilds.is_empty() {
@@ -1521,6 +1522,7 @@ impl super::CadCraftApp {
             self.asm_solve_once(None);
         }
         if let Some(w) = said {
+            self.drive_warning = Some(w.clone().unwrap_or_else(|e| e));
             self.file_status = Some(w);
         }
     }

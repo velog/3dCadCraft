@@ -1,6 +1,7 @@
 //! SolidCraft native, versioned binary geometry. No STEP conversion or display meshes.
 //! Exact: a decoded body is the encoded one, number for number, for the same producer.
 use crate::{Body, KernelError, Result, guard};
+use cad_geom::det::DetMath;
 use solidcore_record::native::{self as file, Runtime, Saved};
 
 mod metadata;
@@ -446,7 +447,7 @@ fn same_numbering(a: &solidcore_record::brep::Brep, b: &solidcore_record::brep::
 /// (the usual case), else the only one of `a`'s there; `None` unless that is a one-to-one map.
 fn same_places(a: &solidcore_record::brep::Brep, b: &solidcore_record::brep::Brep) -> Option<Vec<usize>> {
     let near = |x: &solidcore_record::brep::Vertex, y: &solidcore_record::brep::Vertex| {
-        let d = (0..3).map(|k| (x.point[k] - y.point[k]).powi(2)).sum::<f64>().sqrt();
+        let d = (0..3).map(|k| (x.point[k] - y.point[k]).det_powi(2)).sum::<f64>().sqrt();
         d <= x.tolerance + y.tolerance + a.tolerance + b.tolerance
     };
     let mut used = vec![false; a.vertices.len()];

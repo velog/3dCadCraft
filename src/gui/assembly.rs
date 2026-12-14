@@ -244,6 +244,13 @@ pub(super) struct AsmUi {
     pub menu_at: Option<(Pos2, Rect)>,
 }
 
+impl AsmUi {
+    /// A component is being dragged (its solves are not done yet).
+    pub(super) fn dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+}
+
 /// A part or subassembly edited in place (spec 3.10 §3.2).
 #[derive(Clone, Debug)]
 pub(super) struct InPlace {

@@ -1005,7 +1005,7 @@ impl LayoutUi {
             if sized {
                 w = w.default_size(r.size());
             }
-        } else if !OWN_FIRST_PLACE.contains(&key) {
+        } else if !OWN_FIRST_PLACE.contains(&key) && !key.starts_with("design.") {
             w = w
                 .pivot(egui::Align2::LEFT_TOP)
                 .default_pos(first_window_pos(screen));
