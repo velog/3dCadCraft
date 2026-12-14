@@ -957,7 +957,9 @@ impl super::CadCraftApp {
             text.push_str(&format!(", {stand} existing"));
         }
         if made_mates > 0 {
-            text.push_str(" (an existing part's axis was held on a coordinate system to turn by the link)");
+            text.push_str(
+                " (an existing part's axis was held on a coordinate system to turn by the link)",
+            );
         }
         if occs.len() + cut + stand == 0 {
             text = "Spur Gears: calculation only (No Model: nothing placed, no BOM row)".into();
@@ -1471,8 +1473,11 @@ impl super::CadCraftApp {
         } else {
             None
         };
-        let gear = gear_doc
-            .and_then(|doc| element_in(&self.project, doc).filter(|e| e.command == GEAR_ID).map(|e| (doc, e)));
+        let gear = gear_doc.and_then(|doc| {
+            element_in(&self.project, doc)
+                .filter(|e| e.command == GEAR_ID)
+                .map(|e| (doc, e))
+        });
         let Some((doc, old)) = gear else {
             // Any other part (of this file, in a subassembly or a linked
             // file): the groove cut through it.

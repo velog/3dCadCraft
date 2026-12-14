@@ -635,7 +635,8 @@ pub fn cut_shaft_keyway(
     let err = |e: crate::sketch::SketchError| e.to_string();
     match ends {
         Ends::Rounded => {
-            sk.add_slot_overall(p(0.0, 0.0), p(l, 0.0), b).map_err(err)?;
+            sk.add_slot_overall(p(0.0, 0.0), p(l, 0.0), b)
+                .map_err(err)?;
         }
         Ends::Square => {
             let c: Vec<PointId> = [
@@ -1100,13 +1101,20 @@ mod tests {
             let v = whole - volume(&mut p);
             // The round ends leave (1 − π/4)·b² of the outline, at most t1 deep.
             let corners = (1.0 - PI / 4.0) * b * b;
-            assert!(v < square && v > square - corners * t1 * 1.01, "{v} vs {square}");
+            assert!(
+                v < square && v > square - corners * t1 * 1.01,
+                "{v} vs {square}"
+            );
         }
         // Too deep or too short: refused, the part unchanged.
         let mut p = shaft();
         let n = p.features.len();
-        assert!(cut_shaft_keyway(&mut p, &Transform3::identity(), r, b, r, l, Ends::Square).is_err());
-        assert!(cut_shaft_keyway(&mut p, &Transform3::identity(), r, b, t1, b, Ends::Square).is_err());
+        assert!(
+            cut_shaft_keyway(&mut p, &Transform3::identity(), r, b, r, l, Ends::Square).is_err()
+        );
+        assert!(
+            cut_shaft_keyway(&mut p, &Transform3::identity(), r, b, t1, b, Ends::Square).is_err()
+        );
         assert_eq!(p.features.len(), n);
     }
 }

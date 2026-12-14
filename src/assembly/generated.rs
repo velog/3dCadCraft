@@ -240,7 +240,12 @@ pub fn record(
 }
 
 /// Adds `set` to assembly `asm_id` as a new node named `<title>:<n>`; its id.
-pub fn add(project: &mut Project, asm_id: DocumentId, mut set: GeneratedSet, title: &str) -> Option<u32> {
+pub fn add(
+    project: &mut Project,
+    asm_id: DocumentId,
+    mut set: GeneratedSet,
+    title: &str,
+) -> Option<u32> {
     let a = asm_in_mut(project, asm_id).ok()?;
     let id = a.generated.iter().map(|s| s.id).max().unwrap_or(0) + 1;
     let n = (1..)
@@ -296,7 +301,8 @@ fn prune_set(s: &mut GeneratedSet, a: &AssemblyDocument) {
     s.occurrences.retain(|o| a.find(*o).is_some());
     s.existing.retain(|o| a.find(*o).is_some());
     s.constraints.retain(|c| a.constraint(*c).is_some());
-    s.links.retain(|l| a.motion.links.iter().any(|x| x.id == *l));
+    s.links
+        .retain(|l| a.motion.links.iter().any(|x| x.id == *l));
 }
 
 /// The run occurrence `occ` belongs to (made by it or standing in it).
@@ -515,9 +521,12 @@ mod tests {
         let mut p = Project::new("Gen");
         let asm_id = p.add_document("Asm", DocumentData::Assembly(AssemblyDocument::default()));
         let base = p.add_document("Base", DocumentData::Part(box_part()));
-        let base_occ = asm_in_mut(&mut p, asm_id)
-            .expect("asm")
-            .place(DocRef::local(base), "Base", Transform3::identity(), true);
+        let base_occ = asm_in_mut(&mut p, asm_id).expect("asm").place(
+            DocRef::local(base),
+            "Base",
+            Transform3::identity(),
+            true,
+        );
         let before = p.clone();
         // The run: a new part seated on a UCS, a cut in the base part.
         let at = Transform3::new(
@@ -525,9 +534,10 @@ mod tests {
             crate::kernel::Vector3::zeros(),
         );
         let made = p.add_document("Gear", DocumentData::Part(box_part()));
-        let occ = asm_in_mut(&mut p, asm_id)
-            .expect("asm")
-            .place(DocRef::local(made), "Gear", at, false);
+        let occ =
+            asm_in_mut(&mut p, asm_id)
+                .expect("asm")
+                .place(DocRef::local(made), "Gear", at, false);
         let (ax, st) = elements::ucs_seat(&mut p, asm_id, &at).expect("ucs");
         let q = p.clone();
         let a = asm_in_mut(&mut p, asm_id).expect("asm");
@@ -546,7 +556,11 @@ mod tests {
         assert_eq!(set.occurrences, vec![occ]);
         assert_eq!(set.existing, vec![base_occ]);
         assert_eq!(set.constraints.len(), 2);
-        assert_eq!(set.documents, vec![made], "the gear (the tools part is shared)");
+        assert_eq!(
+            set.documents,
+            vec![made],
+            "the gear (the tools part is shared)"
+        );
         // The groove (UCS + extrusion) in the base part; the seat's UCS in the
         // tools part.
         assert_eq!(set.cuts.len(), 2);
@@ -554,7 +568,10 @@ mod tests {
         assert_eq!(set.cuts[1].features.len(), 1);
         let id = add(&mut p, asm_id, set, "Test").expect("added");
         assert_eq!(asm(&p, asm_id).generated[0].name, "Test:1");
-        assert_eq!(of_occurrence(asm(&p, asm_id), base_occ).map(|s| s.id), Some(id));
+        assert_eq!(
+            of_occurrence(asm(&p, asm_id), base_occ).map(|s| s.id),
+            Some(id)
+        );
         delete(&mut p, &Linked::new(), asm_id, id).expect("delete");
         let a = asm(&p, asm_id);
         assert!(a.generated.is_empty());

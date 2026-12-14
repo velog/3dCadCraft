@@ -154,7 +154,11 @@ impl CadCraftApp {
             self.element_edit(o);
             return;
         }
-        if let Some(&o) = set.occurrences.iter().find(|&&o| self.shaft_of(o).is_some()) {
+        if let Some(&o) = set
+            .occurrences
+            .iter()
+            .find(|&&o| self.shaft_of(o).is_some())
+        {
             self.shaft_edit(o);
             return;
         }
@@ -217,7 +221,10 @@ impl CadCraftApp {
         let tools = a.features.as_ref().map(|f| f.occurrence);
         for c in &s.cuts {
             // The seats' coordinate systems in the tools part are not shown.
-            if tools.and_then(|t| a.find(t)).is_some_and(|t| t.component == c.component) {
+            if tools
+                .and_then(|t| a.find(t))
+                .is_some_and(|t| t.component == c.component)
+            {
                 continue;
             }
             let part = generated::part_copy(&self.project, &linked, c.component);

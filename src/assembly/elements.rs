@@ -667,8 +667,13 @@ fn ucs_def(at: &Transform3) -> WorkDef {
     let m = r.matrix();
     // Its axes are the columns of Rz·Ry·Rx (`UcsDef::Offsets`).
     let ry = (-m[(2, 0)]).clamp(-1.0, 1.0).asin();
-    let rx = m[(2, 1)].atan2(m[(2, 2)]);
-    let rz = m[(1, 0)].atan2(m[(0, 0)]);
+    // X along ±Z (gimbal lock): only one turn about that line is left; give
+    // it all to rx (rz 0), or the noise of m20.. m22 decides the angles.
+    let (rx, rz) = if m[(0, 0)].hypot(m[(1, 0)]) < 1e-9 {
+        ((-m[(1, 2)]).atan2(m[(1, 1)]), 0.0)
+    } else {
+        (m[(2, 1)].atan2(m[(2, 2)]), m[(1, 0)].atan2(m[(0, 0)]))
+    };
     let t = at.translation.vector;
     WorkDef::Ucs(UcsDef::Offsets {
         x: t.x,
@@ -906,7 +911,10 @@ pub fn existing_axis(
         if c.kind != ConstraintKind::Mate {
             return None;
         }
-        let (ga, gb) = (world(project, asm, &c.a).ok()?, world(project, asm, &c.b).ok()?);
+        let (ga, gb) = (
+            world(project, asm, &c.a).ok()?,
+            world(project, asm, &c.b).ok()?,
+        );
         if !(ga.is_axis_like() && gb.is_axis_like()) {
             return None;
         }
@@ -987,6 +995,32 @@ pub(crate) mod tests {
     use crate::document::DocRef;
     use crate::kernel::{Point3, Vector3};
     use std::f64::consts::PI;
+
+    /// A frame whose X runs along ±Z (gimbal lock of the UCS angles) comes
+    /// back as itself.
+    #[test]
+    fn ucs_angles_hold_at_gimbal_lock() {
+        for at in [
+            Transform3::new(
+                Vector3::new(1.0, 2.0, 3.0),
+                Vector3::y() * (-std::f64::consts::FRAC_PI_2),
+            ),
+            Transform3::new(Vector3::zeros(), Vector3::z() * 0.4)
+                * Transform3::new(Vector3::x(), Vector3::y() * (-std::f64::consts::FRAC_PI_2)),
+            Transform3::new(Vector3::zeros(), Vector3::x() * 2.0)
+                * Transform3::new(Vector3::x(), Vector3::y() * std::f64::consts::FRAC_PI_2),
+        ] {
+            let WorkDef::Ucs(UcsDef::Offsets { rx, ry, rz, .. }) = ucs_def(&at) else {
+                panic!("not a UCS");
+            };
+            let back = nalgebra::UnitQuaternion::from_axis_angle(&Vector3::z_axis(), rz)
+                * nalgebra::UnitQuaternion::from_axis_angle(&Vector3::y_axis(), ry)
+                * nalgebra::UnitQuaternion::from_axis_angle(&Vector3::x_axis(), rx);
+            for v in [Vector3::x(), Vector3::y(), Vector3::z()] {
+                assert!((back * v - at.rotation * v).norm() < 1e-9, "{at:?}");
+            }
+        }
+    }
 
     fn asm_of(p: &Project, id: DocumentId) -> &AssemblyDocument {
         match p.document(id).map(|d| &d.data) {
