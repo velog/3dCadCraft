@@ -340,7 +340,7 @@ impl ThreadSpec {
             major: 8.0,
             pitch: 1.25,
             minor: 8.0 - 1.082532 * 1.25,
-            tap_drill: 6.75,
+            tap_drill: 6.8,
             full_depth: true,
             depth: 0.0,
             right_hand: true,
@@ -1096,7 +1096,7 @@ impl HoleSpec {
 
     /// The hole note as Inventor writes it on a drawing, one line per
     /// part: thread, drill, seat — e.g. `Ø6.6 THRU`,
-    /// `M8x1.25 - 6H ↧ 12` / `Ø6.75 ↧ 15`, `⌴ Ø11 ↧ 6.4`, `⌵ Ø12 X 90°`.
+    /// `M8x1.25 - 6H ↧ 12` / `Ø6.8 ↧ 15`, `⌴ Ø11 ↧ 6.4`, `⌵ Ø12 X 90°`.
     /// Numbers have at most two decimals.
     pub fn note(&self) -> String {
         self.note_lines(2).join("\n")
@@ -2009,8 +2009,8 @@ mod tests {
         let mut tap = HoleSpec::tapped(m8(), 15.0);
         tap.thread.as_mut().unwrap().full_depth = false;
         tap.thread.as_mut().unwrap().depth = 12.0;
-        assert_eq!(tap.note(), "M8x1.25 - 6H ↧ 12\nØ6.75 ↧ 15");
-        assert_eq!(tap.note_line(), "M8x1.25 - 6H ↧ 12 / Ø6.75 ↧ 15");
+        assert_eq!(tap.note(), "M8x1.25 - 6H ↧ 12\nØ6.8 ↧ 15");
+        assert_eq!(tap.note_line(), "M8x1.25 - 6H ↧ 12 / Ø6.8 ↧ 15");
         assert_eq!(tap.note_lines(1)[1], "Ø6.8 ↧ 15");
         tap.termination = Termination::ThroughAll;
         tap.thread.as_mut().unwrap().full_depth = true;

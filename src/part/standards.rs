@@ -472,7 +472,7 @@ mod tests {
         assert!(w.is_empty(), "{w:?}");
         let iso = s.thread_table(ISO_METRIC).unwrap();
         let m8 = iso.row("M8").unwrap();
-        assert_eq!((m8.major, m8.pitch, m8.tap_drill), (8.0, 1.25, 6.75));
+        assert_eq!((m8.major, m8.pitch, m8.tap_drill), (8.0, 1.25, 6.8));
         // D1 = D − 1.082532·P (ISO 724).
         assert!((m8.minor - (8.0 - 1.082532 * 1.25)).abs() < 1e-3);
         assert_eq!(m8.classes_internal[0], "6H");
