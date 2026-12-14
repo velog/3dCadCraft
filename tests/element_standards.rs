@@ -142,16 +142,16 @@ fn tap_drills_and_minor_diameters_are_iso() {
     for &(size, d, p, drill) in COARSE {
         let h = bolted::hole_sizes(st, ISO_METRIC, size, FastenerFit::Normal).expect(size);
         assert!(close(h.major, d) && close(h.pitch, p), "{size}");
-        // The table's rule is the exact D − P; the workshop drill is that
-        // rounded to the drill series (M8 6.8, M12 10.2), within 0.05.
+        // The table holds the workshop drill: D − P taken to the drill sold
+        // in 0.1 mm steps (M8 6.8, M12 10.2), within 0.05 of D − P.
         assert!(
-            close(h.tap_drill, d - p),
-            "{size}: {} vs D − P",
+            close(h.tap_drill, drill),
+            "{size}: {} vs drill {drill}",
             h.tap_drill
         );
         assert!(
-            (h.tap_drill - drill).abs() < 0.051,
-            "{size}: {} vs drill {drill}",
+            (h.tap_drill - (d - p)).abs() < 0.051,
+            "{size}: {} vs D − P",
             h.tap_drill
         );
         let s = bolted::tapped_spec(st, ISO_METRIC, size, 12.0).expect(size);
