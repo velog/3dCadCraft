@@ -2,7 +2,7 @@
 # `src/gui`: an edit in the interface then recompiles only the root package.
 [package]
 name = "cadcraft3d-core"
-version = "0.1.0"
+version = "0.2.1"
 edition = "2024"
 rust-version = "1.88" # let-chains
 description = "3DCadCraft below the GUI: B-Rep kernel, sketch solver, parts, assemblies, drawings, documents."
